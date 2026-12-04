@@ -4,7 +4,7 @@ Local-first, OpenAI-compatible privacy proxy for LLM applications.
 Intercepts prompt payloads to mask sensitive Indian personal data and API keys before forwarding upstream.
 Restores sensitive entities in real time on streaming and non-streaming model responses.
 
-> **Pre-release (0.2.x). Not independently security-reviewed. Try it with non-sensitive data first. Not legal advice; using it does not make a deployment compliant.**
+> **Pre-release (0.3.x). Not independently security-reviewed. Try it with non-sensitive data first. Not legal advice; using it does not make a deployment compliant.**
 
 ---
 
@@ -14,9 +14,11 @@ Restores sensitive entities in real time on streaming and non-streaming model re
 - Intercepts OpenAI-compatible chat completion requests locally and masks Indian personal data (Aadhaar, PAN, mobile numbers, UPI IDs, IFSC codes, email addresses) and generic API secrets using deterministic regex and checksum rules.
 - Restores original sensitive values on response streams (SSE) and JSON responses so the client receives unmasked output while upstream receives typed token placeholders like `[PAN_1]`.
 - Provides an optional secondary SLM layer (Gemma via Ollama or Gemini API) for unstructured personal names and postal addresses with concurrency control and fail-closed strict error handling.
+- Provides optional **Antardhan vision masking** (`VISION_ENABLED=true`, default `False`) to locally OCR inline images, redact detected sensitive entities with typed `[TYPE_N]` boxes, scan QR codes and prompt-injection patterns heuristically, and self-verify residual leaks before forwarding upstream.
 
 ### What it does not do:
 - Does not scrub background context, semantic clues, or unmasked identifying details in prompt prose (such as job titles, dates, or relationship references).
+- Does not assure 100% detection inside images when **Antardhan vision masking** is enabled: OCR accuracy depends on font clarity/resolution, faces/handwriting/unstructured image text are not redacted, and QR/prompt-injection checks are heuristic pattern-matching rather than ML classifiers or threat-intelligence feeds.
 - Does not translate non-standard vendor APIs (Azure OpenAI deployment-based endpoints and native Anthropic `/v1/messages` APIs are not supported).
 - Does not provide TLS termination or cryptographic access isolation on its own (runs over plain HTTP on `127.0.0.1`; using it does not make an application legally compliant).
 
@@ -160,6 +162,8 @@ vaultproxy init
 vaultproxy check "My PAN is ABCPB1234F and Aadhaar is 367598341203"
 # Or check a file for leaked secrets:
 vaultproxy check --file .env
+# Or dry-run Antardhan vision masking on a local image:
+vaultproxy check --image sample_doc.png
 ```
 
 **2. Check system health and diagnostics:**
@@ -185,7 +189,7 @@ The `vaultproxy` command-line interface provides zero-dependency developer tools
 | `run` | `vaultproxy run [--host 127.0.0.1] [--port 8000] [--upstream URL] [--strict] [--workers 1]` | Starts the proxy server |
 | `init` | `vaultproxy init` | Generates a `.env` with a secure random token (never overwrites) |
 | `doctor` | `vaultproxy doctor [--port 8000]` | Diagnostics for Python version, port, upstream, auth token, and SLM |
-| `check` | `vaultproxy check "<text>" [--file <path>] [--fail-on-secrets] [--json]` | Dry-run entity detection without upstream calls |
+| `check` | `vaultproxy check "<text>" [--file <path>] [--image <path>] [--fail-on-secrets] [--json]` | Dry-run entity detection without upstream calls |
 | `scan` | `vaultproxy scan [<path>] [--fail-on-secrets] [--json]` | Scans files and directories for leaked secrets and credentials |
 | `version` | `vaultproxy version` | Prints package version |
 
@@ -471,16 +475,26 @@ MISSED GSTIN                  []
 - Missed detections: Unrecognized formats, lower-case PANs, dotted digits, or unlisted UPI handles pass through unmasked.
 - SLM can be fooled: Adversarial prompt text can suppress entity extraction in the SLM layer.
 - Type conversion of numbers: Masked integer leaves become typed token strings (e.g. `"[MOBILE_1]"`). If an upstream function calling tool expects a numeric type, it receives a string.
-- Non-text content: Multimodal/binary parts (images, audio) are blocked in production profile (`NON_TEXT_POLICY=block`).
+- Non-text content: Multimodal/binary parts (images, audio) are blocked in production profile (`NON_TEXT_POLICY=block`) by default; enable `VISION_ENABLED=true` (with `vaultproxy[vision]`) to inspect and mask inline base64 images via Antardhan vision masking (`input_audio` and `file` parts remain blocked).
 - Plain HTTP transport: VaultProxy binds to `127.0.0.1:8000` over plain HTTP. Deployments exposing network interfaces require a reverse proxy with TLS (such as Caddy or Nginx).
 - Vector embeddings: Embeddings computed over masked token strings differ from embeddings of original values and are not comparable across sessions.
 - In-memory limits: Resource limits (`MAX_CONCURRENT_REQUESTS`) are enforced per Python process; running multiple worker processes with uvicorn shares no state.
+
+### Antardhan Vision Masking (optional)
+
+When `VISION_ENABLED=true` (default `False`; requires `pip install vaultproxy[vision]`), VaultProxy intercepts inline `data:image/...;base64,...` `image_url` parts before forwarding upstream:
+1. Extracts text and bounding boxes locally with RapidOCR (`VISION_OCR_BACKEND=rapidocr`, or optional `tesseract`/`easyocr`/`auto`).
+2. Reuses VaultProxy's rule detectors (`run_rule_detectors`) to locate Aadhaar, PAN, mobile, email, IFSC, UPI ID, and secret spans, draws opaque boxes with `[TYPE_N]` labels over those regions, and merges tokens into the shared `RequestVault` so text response restoration works unchanged.
+3. Decodes QR codes (`qr_scan.py`) to report payload types and heuristic suspicious-URL flags, and checks OCR text against editable regex patterns in `vaultproxy/vision/constants.py` (`injection_scan.py`) — this is heuristic pattern-matching, not a classifier.
+4. Re-runs OCR on the masked PNG (`verify.py`) to compute a live `residual_leak_rate` and appends a `vision` summary block to `X-Vault-Report`.
+
+See [docs/VISION.md](docs/VISION.md) for architecture details, fail-closed handling under `STRICT_MODE`, and limitations.
 
 ---
 
 ## 10. Known Issues in This Release
 
-The following issues are known in release 0.2.1 and documented honestly:
+The following issues are known in release 0.3.0 and documented honestly:
 - `/readyz` can say `"ready"` when the configured SLM backend is unreachable (tracked under check B13, scheduled for next release).
 - Detector coverage gaps listed in the detector probes section above (lowercase PAN, dotted Aadhaar, arbitrary UPI handles).
 - Azure OpenAI and native Anthropic `/v1/messages` APIs are not supported due to different path structures and auth headers.
@@ -530,6 +544,13 @@ Evaluated with `bench/run.py`:
   - F1 Score: 98.67%
   - *Note: Written using the same tooling as the detectors; not an independently constructed test set.*
 
+- **Synthetic Image Vision Benchmark (`N=30` synthetic `SAMPLE` docs via `python -m bench.vision_run`)**:
+  - Exact-String Precision: 82.67% (62 TP, 13 FP)
+  - Exact-String Recall: 81.58% (62 TP, 14 FN)
+  - F1 Score: 82.12% (100% on Aadhaar/Email/IFSC/Mobile; `1`→`l` and `0`→`O` OCR substitutions affected exact-string scoring on `UPI_ID` and `SECRET` even when boxes were masked)
+  - Mean Latency: 1848.46 ms per image (OCR + detect + mask + second-pass OCR verify)
+  - Residual Leak Rate: 0.00% (`0/75` masked entities recovered on re-OCR)
+
 ---
 
 ## 12. Roadmap
@@ -545,6 +566,7 @@ Evaluated with `bench/run.py`:
 ## 13. Documentation Links
 
 - [Configuration Guide](docs/CONFIG.md)
+- [Antardhan Vision Masking Guide](docs/VISION.md)
 - [Multi-Language Compatibility Guide (Node, Spring Boot, Ruby, Go, Python)](docs/COMPATIBILITY.md)
 - [Linux Packaging Guide (Arch, Debian, Fedora)](docs/PACKAGING.md)
 - [Changelog](CHANGELOG.md)

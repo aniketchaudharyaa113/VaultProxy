@@ -138,7 +138,10 @@ def _extract_rapidocr(img: Any) -> list[OcrLine]:
     padded.paste(work_img, (pad, pad))
 
     engine = _get_rapidocr()
-    raw_res, _ = engine(np.array(padded), return_word_box=True)
+    # Disable 180-degree line classifier (use_cls=False): EXIF orientation is already
+    # normalized in decode_image_rgb, and PP-OCR's mobile cls model can falsely rotate
+    # all-uppercase keys/secrets (e.g. AKIA...) upside down.
+    raw_res, _ = engine(np.array(padded), use_cls=False, return_word_box=True)
     if not raw_res:
         return []
 

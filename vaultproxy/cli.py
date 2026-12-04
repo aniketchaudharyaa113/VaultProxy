@@ -14,6 +14,8 @@ from vaultproxy import __version__
 from vaultproxy.config import settings
 from vaultproxy.masking import MaskingEngine
 from vaultproxy.vault import RequestVault
+from vaultproxy.vision.ocr import VisionError
+from vaultproxy.vision.pipeline import process_image_bytes
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -56,10 +58,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     # 4. check
     check_parser = subparsers.add_parser(
-        "check", help="Dry-run sensitive data detection on text or a file without an upstream call"
+        "check",
+        help="Dry-run sensitive data detection on text, a file, or an image without an upstream call",
     )
     check_parser.add_argument("text", nargs="?", default=None, help="Text to scan and mask")
     check_parser.add_argument("--file", "-f", default=None, help="File path containing text to scan and mask")
+    check_parser.add_argument("--image", "-i", default=None, help="Image path to inspect with Antardhan vision masking")
     check_parser.add_argument(
         "--fail-on-secrets",
         "--strict",
@@ -135,7 +139,92 @@ STRICT_MODE=false
     return 0
 
 
+def _cmd_check_image(args: argparse.Namespace) -> int:
+    image_path = Path(args.image)
+    if not image_path.exists() or not image_path.is_file():
+        print(f"[FAIL] Image file not found: {args.image}", file=sys.stderr)
+        return 1
+
+    raw_bytes = image_path.read_bytes()
+    if len(raw_bytes) > settings.VISION_MAX_IMAGE_BYTES:
+        print(
+            f"[FAIL] Image size ({len(raw_bytes)} bytes) exceeds VISION_MAX_IMAGE_BYTES ({settings.VISION_MAX_IMAGE_BYTES}).",
+            file=sys.stderr,
+        )
+        return 1
+
+    vault = RequestVault()
+    try:
+        res = process_image_bytes(
+            raw_bytes,
+            vault,
+            ocr_backend=settings.VISION_OCR_BACKEND,
+            qr_scan=settings.VISION_QR_SCAN,
+            self_verify=settings.VISION_SELF_VERIFY,
+            strict_mode=False,
+        )
+    except VisionError as exc:
+        print(f"[FAIL] Vision inspection error: {exc}", file=sys.stderr)
+        return 1
+
+    suspicious_qr = any(bool(flag.get("suspicious")) for flag in res.qr_flags)
+    has_findings = bool(res.masked_entities or suspicious_qr or res.injection_flags)
+
+    if getattr(args, "json", False):
+        import json as _json
+
+        masked_preview = MaskingEngine(RequestVault()).mask_text(res.ocr_text)
+        output_data = {
+            "detected": bool(res.masked_entities),
+            "counts": res.masked_entities,
+            "total_entities": sum(res.masked_entities.values()),
+            "residual_leak_rate": round(res.residual_leak_rate, 4),
+            "total_masked": res.total_masked,
+            "recovered": res.recovered,
+            "qr_flags": res.qr_flags,
+            "injection_flags": res.injection_flags,
+            "masked_output": masked_preview,
+        }
+        print(_json.dumps(output_data, indent=2))
+    else:
+        print("=== VaultProxy Vision Check (Dry Run) ===")
+        if res.masked_entities:
+            entities_summary = ", ".join(
+                f"{k}: {v}" for k, v in sorted(res.masked_entities.items())
+            )
+            print(
+                f"Detected entities ({sum(res.masked_entities.values())} total): {entities_summary}"
+            )
+        else:
+            print("No sensitive entities detected.")
+
+        print(
+            f"Residual leak rate: {res.residual_leak_rate:.4f} ({res.recovered}/{res.total_masked} recovered)"
+        )
+        if res.qr_flags:
+            print(f"QR flags ({len(res.qr_flags)}):")
+            for qf in res.qr_flags:
+                print(
+                    f"  - type={qf.get('payload_type')} suspicious={qf.get('suspicious')} reasons={qf.get('reasons')}"
+                )
+        else:
+            print("QR flags: none")
+
+        if res.injection_flags:
+            rules = ", ".join(str(f.get("rule", "")) for f in res.injection_flags)
+            print(f"Injection flags ({len(res.injection_flags)}): {rules}")
+        else:
+            print("Injection flags: none")
+
+    if getattr(args, "fail_on_secrets", False) and has_findings:
+        return 1
+    return 0
+
+
 def cmd_check(args: argparse.Namespace) -> int:
+    if getattr(args, "image", None):
+        return _cmd_check_image(args)
+
     content: str = ""
     if args.file:
         file_path = Path(args.file)
@@ -148,7 +237,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     elif not sys.stdin.isatty():
         content = sys.stdin.read()
     else:
-        print("[FAIL] Please provide text to check or specify --file <path>.", file=sys.stderr)
+        print("[FAIL] Please provide text to check, --file <path>, or --image <path>.", file=sys.stderr)
         return 1
 
     vault = RequestVault()

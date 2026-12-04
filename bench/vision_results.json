@@ -1,0 +1,212 @@
+{
+  "num_documents": 30,
+  "metrics": {
+    "AADHAAR": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "tp": 10,
+      "fp": 0,
+      "fn": 0
+    },
+    "EMAIL": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "tp": 10,
+      "fp": 0,
+      "fn": 0
+    },
+    "IFSC": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "tp": 8,
+      "fp": 0,
+      "fn": 0
+    },
+    "MOBILE": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "tp": 18,
+      "fp": 0,
+      "fn": 0
+    },
+    "PAN": {
+      "precision": 1.0,
+      "recall": 0.9,
+      "f1": 0.9474,
+      "tp": 9,
+      "fp": 0,
+      "fn": 1
+    },
+    "SECRET": {
+      "precision": 0.5833,
+      "recall": 0.5833,
+      "f1": 0.5833,
+      "tp": 7,
+      "fp": 5,
+      "fn": 5
+    },
+    "UPI_ID": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "tp": 0,
+      "fp": 8,
+      "fn": 8
+    }
+  },
+  "overall": {
+    "precision": 0.8267,
+    "recall": 0.8158,
+    "f1": 0.8212,
+    "tp": 62,
+    "fp": 13,
+    "fn": 14,
+    "mean_latency_ms": 1848.46,
+    "total_masked": 75,
+    "total_recovered": 0,
+    "residual_leak_rate": 0.0
+  },
+  "false_positives": [
+    {
+      "id": "bank_1",
+      "type": "UPI_ID",
+      "text": "merchantlo0@oksbi"
+    },
+    {
+      "id": "bank_2",
+      "type": "UPI_ID",
+      "text": "merchantl01@paytm"
+    },
+    {
+      "id": "bank_3",
+      "type": "UPI_ID",
+      "text": "merchantl02@oksbi"
+    },
+    {
+      "id": "bank_4",
+      "type": "UPI_ID",
+      "text": "merchantl03@ybl"
+    },
+    {
+      "id": "bank_5",
+      "type": "UPI_ID",
+      "text": "merchantl04@paytm"
+    },
+    {
+      "id": "bank_6",
+      "type": "UPI_ID",
+      "text": "merchantl05@okicici"
+    },
+    {
+      "id": "bank_7",
+      "type": "UPI_ID",
+      "text": "merchantl06@oksbi"
+    },
+    {
+      "id": "bank_8",
+      "type": "UPI_ID",
+      "text": "merchantl07@okaxis"
+    },
+    {
+      "id": "devops_1",
+      "type": "SECRET",
+      "text": "AKIAIOSFODNN7TSTOOOO"
+    },
+    {
+      "id": "devops_2",
+      "type": "SECRET",
+      "text": "postgres://sampleuser:testpass1"
+    },
+    {
+      "id": "devops_2",
+      "type": "SECRET",
+      "text": "AKIAIOSFODNN7TSTO001"
+    },
+    {
+      "id": "devops_3",
+      "type": "SECRET",
+      "text": "AKIAIOSFODNN7TSTO002"
+    },
+    {
+      "id": "devops_6",
+      "type": "SECRET",
+      "text": "AKIAIOSFODNN7TSTO005"
+    }
+  ],
+  "false_negatives": [
+    {
+      "id": "kyc_5",
+      "type": "PAN",
+      "text": "WASJY2614O"
+    },
+    {
+      "id": "bank_1",
+      "type": "UPI_ID",
+      "text": "merchant100@oksbi"
+    },
+    {
+      "id": "bank_2",
+      "type": "UPI_ID",
+      "text": "merchant101@paytm"
+    },
+    {
+      "id": "bank_3",
+      "type": "UPI_ID",
+      "text": "merchant102@oksbi"
+    },
+    {
+      "id": "bank_4",
+      "type": "UPI_ID",
+      "text": "merchant103@ybl"
+    },
+    {
+      "id": "bank_5",
+      "type": "UPI_ID",
+      "text": "merchant104@paytm"
+    },
+    {
+      "id": "bank_6",
+      "type": "UPI_ID",
+      "text": "merchant105@okicici"
+    },
+    {
+      "id": "bank_7",
+      "type": "UPI_ID",
+      "text": "merchant106@oksbi"
+    },
+    {
+      "id": "bank_8",
+      "type": "UPI_ID",
+      "text": "merchant107@okaxis"
+    },
+    {
+      "id": "devops_1",
+      "type": "SECRET",
+      "text": "AKIAIOSFODNN7TST0000"
+    },
+    {
+      "id": "devops_2",
+      "type": "SECRET",
+      "text": "postgres://sampleuser:testpass1@db.example.local:5432/appdb"
+    },
+    {
+      "id": "devops_2",
+      "type": "SECRET",
+      "text": "AKIAIOSFODNN7TST0001"
+    },
+    {
+      "id": "devops_3",
+      "type": "SECRET",
+      "text": "AKIAIOSFODNN7TST0002"
+    },
+    {
+      "id": "devops_6",
+      "type": "SECRET",
+      "text": "AKIAIOSFODNN7TST0005"
+    }
+  ]
+}

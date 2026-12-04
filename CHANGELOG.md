@@ -2,6 +2,25 @@
 
 All notable changes to VaultProxy will be documented in this file.
 
+## [0.3.0] - 2026-12-04
+
+### Added — Antardhan Vision Masking (Optional, Default OFF)
+- **Vision Package (`vaultproxy/vision/`)**: Added optional image redaction pipeline extending VaultProxy's local masking and restoration to inline `data:image/...;base64,...` `image_url` parts:
+  - `ocr.py`: Local OCR wrapper defaulting to `rapidocr-onnxruntime` (with optional `tesseract`, `easyocr`, and `auto` backends), EXIF/alpha normalization, and character-box localization.
+  - `detect.py`: Reuses VaultProxy's deterministic rule detectors (`run_rule_detectors`, `merge_spans`) over OCR text segments without duplicating detection logic.
+  - `mask.py`: Draws opaque redaction boxes with `RequestVault` token labels (`[PAN_1]`, `[AADHAAR_1]`, etc.) merged into the shared per-request vault so existing JSON and SSE response restoration works unchanged.
+  - `qr_scan.py`: Decodes QR codes (`pyzbar` with OpenCV `QRCodeDetector` fallback), reports payload types in `X-Vault-Report` without raw PII, and heuristically flags non-http(s) schemes, excessive encoding / `===` padding, redirect parameters, and nested URLs.
+  - `injection_scan.py`: Heuristic pattern-matching scanner over editable rules in `vaultproxy/vision/constants.py` (`PROMPT_INJECTION_PATTERNS`); flags matches in `X-Vault-Report` in normal mode and fails closed with HTTP 503 when `STRICT_MODE=true`.
+  - `verify.py`: Second-pass OCR self-verification on masked images reporting `residual_leak_rate = recovered / total_masked`.
+- **Configuration & Fail-Closed Routing**: Added `VISION_ENABLED` (default `False`), `VISION_OCR_BACKEND` (`rapidocr`), `VISION_SELF_VERIFY` (`True`), `VISION_QR_SCAN` (`True`), and `VISION_MAX_IMAGE_BYTES` (`5242880`). With `VISION_ENABLED=False`, behavior is unchanged; when enabled, errors in OCR, detection, or verification never forward unmasked images.
+- **Telemetry, CLI, Benchmark, & Docs**:
+  - Extended `X-Vault-Report` with a `vision` object when images are processed (`images_processed`, `masked_entities`, `residual_leak_rate`, `qr_flags`, `injection_flags`).
+  - Added `vaultproxy check --image <path>` CLI dry run parity.
+  - Added 30-document synthetic image benchmark (`bench/vision_run.py` / `python bench/run.py --vision`) and documentation in `docs/VISION.md`.
+
+### Known Limitations (Vision)
+- OCR accuracy depends on font clarity and image resolution (`0`/`O` and `1`/`l` confusion can affect exact-string detection); QR and prompt-injection scans are heuristic pattern checks, not threat-intel feeds or ML classifiers.
+
 ## [0.2.1] - 2026-10-13
 
 ### Fixed & Hardened (Phase 1a & 1b Blockers)

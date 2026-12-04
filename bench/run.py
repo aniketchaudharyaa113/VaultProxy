@@ -105,7 +105,14 @@ def evaluate_set(samples: list[dict[str, Any]], use_gemma: bool = False):
 def main():
     parser = argparse.ArgumentParser(description="VaultProxy Benchmark Runner")
     parser.add_argument("--gemma", action="store_true", help="Include Gemma layer detection")
+    parser.add_argument("--vision", action="store_true", help="Run Antardhan synthetic-image vision benchmark")
     args = parser.parse_args()
+
+    if args.vision:
+        from bench.vision_run import main as vision_main
+
+        vision_main()
+        return
 
     mode_str = "Rules + Gemma" if args.gemma else "Rules Only"
 
