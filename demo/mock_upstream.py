@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import sys
 from typing import Any
@@ -9,6 +10,23 @@ from fastapi.responses import JSONResponse, StreamingResponse
 app = FastAPI(title="Mock Upstream OpenAI API")
 
 
+def _extract_image_ocr_text(url: str) -> str:
+    """Simulate a Vision LLM reading text/tokens inside a received data URI image."""
+    if not isinstance(url, str) or not url.startswith("data:image/"):
+        return ""
+    if ";base64," not in url:
+        return ""
+    try:
+        from vaultproxy.vision.ocr import extract_text
+
+        _, b64_part = url.split(";base64,", 1)
+        raw_bytes = base64.b64decode(b64_part)
+        segments = extract_text(raw_bytes)
+        return " ".join(seg[0] for seg in segments if seg[0])
+    except Exception:
+        return ""
+
+
 def extract_last_user_message(messages: list[dict[str, Any]]) -> str:
     for msg in reversed(messages):
         if msg.get("role") == "user":
@@ -16,12 +34,22 @@ def extract_last_user_message(messages: list[dict[str, Any]]) -> str:
             if isinstance(content, str):
                 return content
             elif isinstance(content, list):
-                # Extract text parts
+                # Extract text parts and OCR text from any image_url parts
                 text_parts = []
                 for part in content:
                     if isinstance(part, dict) and part.get("type") == "text":
                         text_parts.append(part.get("text", ""))
-                return "".join(text_parts)
+                    elif isinstance(part, dict) and part.get("type") == "image_url":
+                        img_field = part.get("image_url")
+                        url = (
+                            img_field.get("url", "")
+                            if isinstance(img_field, dict)
+                            else (img_field if isinstance(img_field, str) else "")
+                        )
+                        ocr_txt = _extract_image_ocr_text(url)
+                        if ocr_txt:
+                            text_parts.append(ocr_txt)
+                return " ".join(p for p in text_parts if p) if len(text_parts) > 1 else "".join(text_parts)
     return ""
 
 

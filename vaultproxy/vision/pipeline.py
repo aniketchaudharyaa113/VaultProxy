@@ -1,10 +1,23 @@
 """Orchestration pipeline for Antardhan vision masking on OpenAI payloads."""
 
+from __future__ import annotations
+
+import base64
+import copy
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from vaultproxy.config import settings
 from vaultproxy.vault import RequestVault
-from vaultproxy.vision.ocr import VisionError
+from vaultproxy.vision.detect import detect_entities_in_lines
+from vaultproxy.vision.mask import mask_image
+from vaultproxy.vision.ocr import VisionError, VisionOcrError, extract_ocr_lines
+
+_DATA_URI_RE = re.compile(
+    r"^data:image/(?P<fmt>[a-zA-Z0-9.+-]+);base64,(?P<data>.+)$",
+    re.DOTALL | re.IGNORECASE,
+)
 
 
 class VisionSecurityError(VisionError):
@@ -53,6 +66,49 @@ class VisionImageResult:
     ocr_text: str = ""
 
 
+def decode_image_data_uri(url: str, max_bytes: int | None = None) -> bytes:
+    """Decode and size-check an inline base64 image data URI."""
+    if not isinstance(url, str) or not url.strip():
+        raise VisionClientError("Empty image_url value.", status_code=400)
+
+    match = _DATA_URI_RE.match(url.strip())
+    if not match:
+        raise VisionClientError(
+            "Remote or non-base64 image URLs cannot be inspected locally when VISION_ENABLED=true; provide a data:image/...;base64,... URI.",
+            status_code=400,
+        )
+
+    b64_payload = re.sub(r"\s+", "", match.group("data"))
+    limit = settings.VISION_MAX_IMAGE_BYTES if max_bytes is None else max_bytes
+    # Quick upper-bound check before allocating full decoded buffer
+    approx_bytes = (len(b64_payload) * 3) // 4
+    if approx_bytes > limit + 4:
+        raise VisionClientError(
+            f"Image size exceeds VISION_MAX_IMAGE_BYTES ({limit} bytes).",
+            status_code=413,
+        )
+
+    try:
+        raw = base64.b64decode(b64_payload, validate=True)
+    except Exception as exc:
+        raise VisionClientError("Invalid base64 image payload.", status_code=400) from exc
+
+    if len(raw) > limit:
+        raise VisionClientError(
+            f"Decoded image size ({len(raw)} bytes) exceeds VISION_MAX_IMAGE_BYTES ({limit} bytes).",
+            status_code=413,
+        )
+    if not raw:
+        raise VisionClientError("Decoded image payload is empty.", status_code=400)
+    return raw
+
+
+def encode_png_data_uri(image_bytes: bytes) -> str:
+    """Encode PNG bytes as a data URI for upstream OpenAI multimodal payloads."""
+    b64 = base64.b64encode(image_bytes).decode("ascii")
+    return f"data:image/png;base64,{b64}"
+
+
 def process_image_bytes(
     image_bytes: bytes,
     vault: RequestVault,
@@ -63,7 +119,21 @@ def process_image_bytes(
     strict_mode: bool = False,
 ) -> VisionImageResult:
     """Run the full Antardhan vision pipeline on raw image bytes."""
-    raise NotImplementedError("Vision pipeline is not yet implemented.")
+    lines = extract_ocr_lines(image_bytes, backend=ocr_backend)
+    full_ocr_text = "\n".join(line.text for line in lines)
+    entities = detect_entities_in_lines(lines)
+    masked_bytes, entity_counts, masked_values = mask_image(image_bytes, entities, vault)
+
+    return VisionImageResult(
+        masked_image_bytes=masked_bytes,
+        masked_entities=entity_counts,
+        residual_leak_rate=0.0,
+        total_masked=len(masked_values),
+        recovered=0,
+        qr_flags=[],
+        injection_flags=[],
+        ocr_text=full_ocr_text,
+    )
 
 
 def process_payload_images(
@@ -75,4 +145,85 @@ def process_payload_images(
     Returns:
         (updated_payload, vision_report_or_none, degraded)
     """
-    raise NotImplementedError("Payload image processing is not yet implemented.")
+    updated = copy.deepcopy(body_json)
+    report = VisionReport()
+    degraded = False
+    total_masked = 0
+    total_recovered = 0
+
+    def _walk(obj: Any) -> Any:
+        nonlocal degraded, total_masked, total_recovered
+        if isinstance(obj, list):
+            return [_walk(item) for item in obj]
+        if isinstance(obj, dict):
+            if obj.get("type") == "image_url":
+                img_field = obj.get("image_url")
+                url_str = (
+                    img_field.get("url", "")
+                    if isinstance(img_field, dict)
+                    else (img_field if isinstance(img_field, str) else "")
+                )
+                raw_bytes = decode_image_data_uri(url_str)
+                img_idx = report.images_processed
+                try:
+                    res = process_image_bytes(
+                        raw_bytes,
+                        vault,
+                        ocr_backend=settings.VISION_OCR_BACKEND,
+                        qr_scan=settings.VISION_QR_SCAN,
+                        self_verify=settings.VISION_SELF_VERIFY,
+                        strict_mode=settings.STRICT_MODE,
+                    )
+                except (VisionSecurityError, VisionClientError):
+                    raise
+                except Exception as exc:
+                    if (
+                        settings.STRICT_MODE
+                        or settings.effective_non_text_policy == "block"
+                    ):
+                        if isinstance(exc, VisionError):
+                            raise
+                        raise VisionOcrError(
+                            f"Vision processing failed: {type(exc).__name__}"
+                        ) from exc
+                    # Non-strict degraded mode: never silently forward unmasked image!
+                    degraded = True
+                    report.images_processed += 1
+                    return {
+                        "type": "text",
+                        "text": "[Image omitted: vision inspection failed]",
+                    }
+
+                report.images_processed += 1
+                for etype, cnt in res.masked_entities.items():
+                    report.masked_entities[etype] = (
+                        report.masked_entities.get(etype, 0) + cnt
+                    )
+                total_masked += res.total_masked
+                total_recovered += res.recovered
+                for flag in res.qr_flags:
+                    report.qr_flags.append({"image_index": img_idx, **flag})
+                for flag in res.injection_flags:
+                    report.injection_flags.append({"image_index": img_idx, **flag})
+
+                new_part = dict(obj)
+                new_uri = encode_png_data_uri(res.masked_image_bytes)
+                if isinstance(img_field, dict):
+                    new_img_field = dict(img_field)
+                    new_img_field["url"] = new_uri
+                    new_part["image_url"] = new_img_field
+                else:
+                    new_part["image_url"] = {"url": new_uri}
+                return new_part
+
+            return {k: _walk(v) for k, v in obj.items()}
+        return obj
+
+    updated = _walk(updated)
+    if report.images_processed == 0:
+        return updated, None, degraded
+
+    report.residual_leak_rate = (
+        (total_recovered / total_masked) if total_masked > 0 else 0.0
+    )
+    return updated, report, degraded
