@@ -109,7 +109,15 @@ def main():
     args = parser.parse_args()
 
     if args.vision:
-        from bench.vision_run import main as vision_main
+        try:
+            from bench.vision_run import main as vision_main
+        except ModuleNotFoundError:
+            import sys
+
+            repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            if repo_root not in sys.path:
+                sys.path.insert(0, repo_root)
+            from bench.vision_run import main as vision_main
 
         vision_main()
         return
