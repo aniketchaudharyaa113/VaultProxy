@@ -15,6 +15,7 @@ from vaultproxy.vision.injection_scan import scan_prompt_injection
 from vaultproxy.vision.mask import mask_image
 from vaultproxy.vision.ocr import VisionError, VisionOcrError, extract_ocr_lines
 from vaultproxy.vision.qr_scan import scan_qr_codes
+from vaultproxy.vision.verify import verify_masked_image
 
 _DATA_URI_RE = re.compile(
     r"^data:image/(?P<fmt>[a-zA-Z0-9.+-]+);base64,(?P<data>.+)$",
@@ -139,12 +140,25 @@ def process_image_bytes(
         qr_findings = scan_qr_codes(image_bytes)
         qr_flags = [finding.to_report_dict() for finding in qr_findings]
 
+    residual_leak_rate = 0.0
+    recovered = 0
+    if self_verify and masked_values:
+        verification = verify_masked_image(
+            masked_bytes, masked_values, backend=ocr_backend
+        )
+        residual_leak_rate = verification.residual_leak_rate
+        recovered = verification.recovered
+        if strict_mode and residual_leak_rate > 0.0:
+            raise VisionSecurityError(
+                f"Vision self-verification detected residual leak rate {residual_leak_rate:.2f} under STRICT_MODE."
+            )
+
     return VisionImageResult(
         masked_image_bytes=masked_bytes,
         masked_entities=entity_counts,
-        residual_leak_rate=0.0,
+        residual_leak_rate=residual_leak_rate,
         total_masked=len(masked_values),
-        recovered=0,
+        recovered=recovered,
         qr_flags=qr_flags,
         injection_flags=injection_flags,
         ocr_text=full_ocr_text,
