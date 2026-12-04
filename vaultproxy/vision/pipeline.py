@@ -11,8 +11,10 @@ from typing import Any
 from vaultproxy.config import settings
 from vaultproxy.vault import RequestVault
 from vaultproxy.vision.detect import detect_entities_in_lines
+from vaultproxy.vision.injection_scan import scan_prompt_injection
 from vaultproxy.vision.mask import mask_image
 from vaultproxy.vision.ocr import VisionError, VisionOcrError, extract_ocr_lines
+from vaultproxy.vision.qr_scan import scan_qr_codes
 
 _DATA_URI_RE = re.compile(
     r"^data:image/(?P<fmt>[a-zA-Z0-9.+-]+);base64,(?P<data>.+)$",
@@ -121,8 +123,21 @@ def process_image_bytes(
     """Run the full Antardhan vision pipeline on raw image bytes."""
     lines = extract_ocr_lines(image_bytes, backend=ocr_backend)
     full_ocr_text = "\n".join(line.text for line in lines)
+
+    injection_findings = scan_prompt_injection(full_ocr_text)
+    injection_flags = [flag.to_report_dict() for flag in injection_findings]
+    if strict_mode and injection_flags:
+        raise VisionSecurityError(
+            "Potential prompt injection detected in image under STRICT_MODE."
+        )
+
     entities = detect_entities_in_lines(lines)
     masked_bytes, entity_counts, masked_values = mask_image(image_bytes, entities, vault)
+
+    qr_flags: list[dict[str, Any]] = []
+    if qr_scan:
+        qr_findings = scan_qr_codes(image_bytes)
+        qr_flags = [finding.to_report_dict() for finding in qr_findings]
 
     return VisionImageResult(
         masked_image_bytes=masked_bytes,
@@ -130,8 +145,8 @@ def process_image_bytes(
         residual_leak_rate=0.0,
         total_masked=len(masked_values),
         recovered=0,
-        qr_flags=[],
-        injection_flags=[],
+        qr_flags=qr_flags,
+        injection_flags=injection_flags,
         ocr_text=full_ocr_text,
     )
 
