@@ -30,6 +30,19 @@ def is_candidate_for_slm(text: str) -> bool:
 
 
 NON_TEXT_CONTENT_TYPES = {"image_url", "input_audio", "file"}
+NON_IMAGE_NON_TEXT_CONTENT_TYPES = {"input_audio", "file"}
+IMAGE_CONTENT_TYPES = {"image_url"}
+
+
+def _has_part_types(obj: Any, part_types: set[str]) -> bool:
+    if isinstance(obj, dict):
+        t = obj.get("type")
+        if isinstance(t, str) and t in part_types:
+            return True
+        return any(_has_part_types(v, part_types) for v in obj.values())
+    elif isinstance(obj, list):
+        return any(_has_part_types(item, part_types) for item in obj)
+    return False
 
 
 def has_non_text_parts(obj: Any) -> bool:
@@ -39,15 +52,17 @@ def has_non_text_parts(obj: Any) -> bool:
     non-text content part types.  Dicts that merely *contain* a key named
     'file' or 'image_url' (e.g. tool schemas, metadata) are NOT flagged.
     """
-    if isinstance(obj, dict):
-        # A content part is non-text only if its 'type' key is a string matching non-text types
-        t = obj.get("type")
-        if isinstance(t, str) and t in NON_TEXT_CONTENT_TYPES:
-            return True
-        return any(has_non_text_parts(v) for v in obj.values())
-    elif isinstance(obj, list):
-        return any(has_non_text_parts(item) for item in obj)
-    return False
+    return _has_part_types(obj, NON_TEXT_CONTENT_TYPES)
+
+
+def has_image_parts(obj: Any) -> bool:
+    """Check if payload contains image_url content parts."""
+    return _has_part_types(obj, IMAGE_CONTENT_TYPES)
+
+
+def has_non_image_non_text_parts(obj: Any) -> bool:
+    """Check if payload contains non-image binary content parts (input_audio, file)."""
+    return _has_part_types(obj, NON_IMAGE_NON_TEXT_CONTENT_TYPES)
 
 
 def is_exact_structural_allowlist_position(k: str, path: list[Any]) -> bool:
@@ -198,10 +213,22 @@ class MaskingEngine:
         return result
 
     async def mask_payload(
-        self, body_json: dict[str, Any]
+        self,
+        body_json: dict[str, Any],
+        skip_vision_data_uris: bool = False,
     ) -> tuple[dict[str, Any], bool, bool, int]:
         """Deep-walk request payload, scanning every string value, integer leaf, and dictionary key."""
         collected_strings: list[tuple[str, list[Any]]] = []
+
+        def _is_vision_data_uri(k: str, v: Any, path: list[Any]) -> bool:
+            return (
+                skip_vision_data_uris
+                and k == "url"
+                and bool(path)
+                and path[-1] == "image_url"
+                and isinstance(v, str)
+                and v.startswith("data:image/")
+            )
 
         def _collect(obj: Any, path: list[Any]) -> None:
             if isinstance(obj, dict):
@@ -225,6 +252,8 @@ class MaskingEngine:
                     if is_exact_structural_allowlist_position(k, path) and isinstance(
                         v, str
                     ):
+                        continue
+                    if _is_vision_data_uri(k, v, path):
                         continue
                     if k == "arguments" and isinstance(v, str):
                         try:
@@ -397,6 +426,8 @@ class MaskingEngine:
                     elif is_exact_structural_allowlist_position(k, path) and isinstance(
                         v, str
                     ):
+                        res[new_k] = v
+                    elif _is_vision_data_uri(k, v, path):
                         res[new_k] = v
                     elif k == "arguments" and isinstance(v, str):
                         try:

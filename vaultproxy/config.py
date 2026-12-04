@@ -35,6 +35,13 @@ class Settings(BaseSettings):
     REQUEST_TIMEOUT_SECONDS: float = 60.0  # Max total request execution timeout in seconds
     MAX_CONCURRENT_REQUESTS: int = 50  # Max concurrent in-flight requests before HTTP 429
 
+    # Antardhan Vision Masking (default OFF)
+    VISION_ENABLED: bool = False
+    VISION_OCR_BACKEND: str = "rapidocr"
+    VISION_SELF_VERIFY: bool = True
+    VISION_QR_SCAN: bool = True
+    VISION_MAX_IMAGE_BYTES: int = 5242880  # 5MB max decoded image size
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @field_validator("VAULT_PROFILE")
@@ -80,6 +87,25 @@ class Settings(BaseSettings):
             raise ValueError("GEMMA_MODEL cannot be empty.")
         return v.strip()
 
+    @field_validator("VISION_OCR_BACKEND")
+    @classmethod
+    def validate_vision_ocr_backend(cls, v: str) -> str:
+        valid_backends = {"rapidocr", "tesseract", "easyocr", "auto"}
+        v_lower = v.strip().lower()
+        if v_lower not in valid_backends:
+            allowed = ", ".join(sorted(valid_backends))
+            raise ValueError(
+                f"Invalid VISION_OCR_BACKEND '{v}'. Allowed values are: {allowed}."
+            )
+        return v_lower
+
+    @field_validator("VISION_MAX_IMAGE_BYTES")
+    @classmethod
+    def validate_vision_max_image_bytes(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("VISION_MAX_IMAGE_BYTES must be positive.")
+        return v
+
     @model_validator(mode="after")
     def check_production_constraints(self) -> "Settings":
         """Validate startup production rules."""
@@ -101,6 +127,12 @@ except Exception as exc:
         backend_val = os.getenv("GEMMA_BACKEND", "")
         sys.stderr.write(
             f"Configuration error: Invalid GEMMA_BACKEND '{backend_val}'. Allowed values are: off, ollama, gemini.\n"
+        )
+        sys.exit(1)
+    if "Invalid VISION_OCR_BACKEND" in err_str:
+        ocr_val = os.getenv("VISION_OCR_BACKEND", "")
+        sys.stderr.write(
+            f"Configuration error: Invalid VISION_OCR_BACKEND '{ocr_val}'. Allowed values are: auto, easyocr, rapidocr, tesseract.\n"
         )
         sys.exit(1)
     if "VAULT_AUTH_TOKEN" in err_str:

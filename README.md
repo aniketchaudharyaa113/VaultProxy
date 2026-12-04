@@ -351,6 +351,11 @@ Generated from `vaultproxy.config.Settings`:
 | `MAX_BODY_BYTES` | `10485760` | Maximum incoming request body size in bytes (10MB) |
 | `REQUEST_TIMEOUT_SECONDS` | `60.0` | Total upstream request timeout in seconds |
 | `MAX_CONCURRENT_REQUESTS` | `50` | Maximum concurrent in-flight requests before HTTP 429 |
+| `VISION_ENABLED` | `False` | Enable Antardhan vision masking on image inputs |
+| `VISION_OCR_BACKEND` | `rapidocr` | Local OCR backend (`rapidocr`, `tesseract`, `easyocr`, or `auto`) |
+| `VISION_SELF_VERIFY` | `True` | Re-run OCR on masked images to measure residual leak rate |
+| `VISION_QR_SCAN` | `True` | Decode and heuristically flag QR code payloads inside images |
+| `VISION_MAX_IMAGE_BYTES` | `5242880` | Maximum decoded image size in bytes (5MB) |
 
 ---
 

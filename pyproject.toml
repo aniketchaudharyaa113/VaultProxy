@@ -29,6 +29,12 @@ Repository = "https://github.com/aniketchaudharyaa113/vaultproxy"
 vaultproxy = "vaultproxy.cli:main"
 
 [project.optional-dependencies]
+vision = [
+    "pillow>=10.0.0",
+    "rapidocr-onnxruntime>=1.3.0",
+    "pyzbar>=0.1.9",
+    "pytesseract>=0.3.10",
+]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
@@ -37,6 +43,11 @@ dev = [
     "ruff>=0.3.0",
     "pre-commit>=3.6.0",
     "Faker>=24.0.0",
+    "pillow>=10.0.0",
+    "rapidocr-onnxruntime>=1.3.0",
+    "pyzbar>=0.1.9",
+    "pytesseract>=0.3.10",
+    "qrcode>=7.4",
 ]
 
 [tool.setuptools.packages.find]

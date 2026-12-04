@@ -19,7 +19,12 @@ from vaultproxy.demo_api import router as demo_router
 from vaultproxy.gemma_layer import GemmaLayerError, circuit_breaker
 from vaultproxy.health import is_authenticated_request
 from vaultproxy.health import router as health_router
-from vaultproxy.masking import MaskingEngine, has_non_text_parts
+from vaultproxy.masking import (
+    MaskingEngine,
+    has_image_parts,
+    has_non_image_non_text_parts,
+    has_non_text_parts,
+)
 from vaultproxy.metrics import (
     METRICS_AVAILABLE,
     generate_latest,
@@ -32,6 +37,13 @@ from vaultproxy.restore import (
     restore_text,
 )
 from vaultproxy.vault import RequestVault
+from vaultproxy.vision import (
+    VisionClientError,
+    VisionError,
+    VisionReport,
+    VisionSecurityError,
+    process_payload_images,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("vaultproxy")
@@ -572,14 +584,54 @@ async def chat_completions(request: Request) -> Response:
                 )
 
             warning_header = None
-            if has_non_text_parts(body_json):
-                if settings.effective_non_text_policy == "block":
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Non-text content (image_url, input_audio, file) cannot be inspected for sensitive data in this profile.",
-                    )
-                else:
-                    warning_header = "Uninspected non-text content present"
+            vision_report: VisionReport | None = None
+            vision_degraded = False
+            skip_vision_uris = False
+
+            if settings.VISION_ENABLED:
+                if has_non_image_non_text_parts(body_json):
+                    if settings.effective_non_text_policy == "block":
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Non-text content (input_audio, file) cannot be inspected for sensitive data in this profile.",
+                        )
+                    else:
+                        warning_header = "Uninspected non-text content present"
+
+                if has_image_parts(body_json):
+                    try:
+                        body_json, vision_report, vision_degraded = process_payload_images(
+                            body_json, vault
+                        )
+                        skip_vision_uris = True
+                        if vision_degraded and warning_header is None:
+                            warning_header = "Vision inspection degraded; image omitted"
+                    except VisionClientError as vce:
+                        raise HTTPException(
+                            status_code=vce.status_code,
+                            detail=str(vce),
+                        ) from vce
+                    except VisionSecurityError as vse:
+                        logger.error(f"Fail-closed: Vision security check triggered: {type(vse).__name__}")
+                        raise HTTPException(
+                            status_code=503,
+                            detail=f"VaultProxy fail-closed: {vse}",
+                        ) from vse
+                    except VisionError as ve:
+                        logger.error(f"Fail-closed: Vision processing error: {type(ve).__name__}")
+                        raise HTTPException(
+                            status_code=503,
+                            detail="VaultProxy fail-closed: Vision processing failure.",
+                        ) from ve
+            else:
+                if has_non_text_parts(body_json):
+                    if settings.effective_non_text_policy == "block":
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Non-text content (image_url, input_audio, file) cannot be inspected for sensitive data in this profile.",
+                        )
+                    else:
+                        warning_header = "Uninspected non-text content present"
 
             engine = MaskingEngine(vault)
             (
@@ -587,7 +639,10 @@ async def chat_completions(request: Request) -> Response:
                 degraded,
                 gemma_used,
                 slm_chunks,
-            ) = await engine.mask_payload(body_json)
+            ) = await engine.mask_payload(
+                body_json, skip_vision_data_uris=skip_vision_uris
+            )
+            degraded = degraded or vision_degraded
             counts = vault.type_counts
 
             if settings.DEMO_MODE:
@@ -620,6 +675,7 @@ async def chat_completions(request: Request) -> Response:
             degraded=degraded,
             gemma_used=gemma_used,
             slm_chunks=slm_chunks,
+            vision=vision_report.to_dict() if vision_report is not None else None,
         )
 
         client = get_httpx_client()
