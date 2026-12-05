@@ -1,4 +1,13 @@
 {
+  "metadata": {
+    "date": "2026-12-05 10:12:08 IST",
+    "machine": "Linux 7.3.6-1-cachyos (x86_64)",
+    "cpu": "AMD Ryzen 7 7435HS",
+    "cpu_count": 16,
+    "python": "3.12.14",
+    "ocr_backend": "rapidocr",
+    "command": "python bench/run.py --vision"
+  },
   "num_documents": 30,
   "metrics": {
     "AADHAAR": {
@@ -65,10 +74,28 @@
     "tp": 62,
     "fp": 13,
     "fn": 14,
-    "mean_latency_ms": 1848.46,
+    "mean_latency_ms": 1631.73,
     "total_masked": 75,
     "total_recovered": 0,
-    "residual_leak_rate": 0.0
+    "residual_leak_rate": 0.0,
+    "macro_avg_doc_residual_leak_rate": 0.0,
+    "worst_masked_doc": {
+      "id": "kyc_1",
+      "total_masked": 4,
+      "recovered": 0,
+      "residual_leak_rate": 0.0
+    },
+    "total_gold_entities": 76,
+    "unprotected_exposed": 63,
+    "unprotected_exposure_rate": 0.8289,
+    "protected_gold_recovered": 0,
+    "protected_gold_leak_rate": 0.0,
+    "worst_gold_leak_doc": {
+      "id": "devops_6",
+      "leak_rate": 0.0,
+      "recovered": 0,
+      "total": 2
+    }
   },
   "false_positives": [
     {

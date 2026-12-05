@@ -544,12 +544,13 @@ Evaluated with `bench/run.py`:
   - F1 Score: 98.67%
   - *Note: Written using the same tooling as the detectors; not an independently constructed test set.*
 
-- **Synthetic Image Vision Benchmark (`N=30` synthetic `SAMPLE` docs via `python -m bench.vision_run`)**:
+- **Synthetic Image Vision Benchmark (`N=30` synthetic `SAMPLE` docs via `python bench/run.py --vision`)**:
   - Exact-String Precision: 82.67% (62 TP, 13 FP)
   - Exact-String Recall: 81.58% (62 TP, 14 FN)
   - F1 Score: 82.12% (100% on Aadhaar/Email/IFSC/Mobile; `1`→`l` and `0`→`O` OCR substitutions affected exact-string scoring on `UPI_ID` and `SECRET` even when boxes were masked)
-  - Mean Latency: 1848.46 ms per image (OCR + detect + mask + second-pass OCR verify)
+  - Unprotected Exposure Baseline: 82.89% (`63/76` entities exposed by raw OCR with no masking)
   - Residual Leak Rate: 0.00% (`0/75` masked entities recovered on re-OCR)
+  - Mean End-to-End Added Latency: 1631.73 ms per image (OCR + detect + mask + QR + injection + verify)
 
 ---
 

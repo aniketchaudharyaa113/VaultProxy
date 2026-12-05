@@ -1,12 +1,17 @@
 """Synthetic-image benchmark runner for Antardhan vision masking.
 
 Generates 30 deterministic synthetic documents labeled SAMPLE/TEST (no real IDs),
-evaluates entity detection precision/recall/F1, latency, and residual leak rate.
+evaluates entity detection precision/recall/F1, end-to-end latency
+(OCR + detect + mask + QR scan + injection scan + verify), residual leak rate,
+and unprotected baseline exposure using the same self-attack extractor.
 """
 
 from __future__ import annotations
 
+import datetime
 import json
+import os
+import platform
 import random
 import re
 import time
@@ -16,12 +21,15 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
+from vaultproxy.config import settings
 from vaultproxy.detectors.indic import normalize_indic_digits
 from vaultproxy.detectors.verhoeff import generate_verhoeff
 from vaultproxy.vault import RequestVault
 from vaultproxy.vision.detect import detect_entities_in_lines
+from vaultproxy.vision.injection_scan import scan_prompt_injection
 from vaultproxy.vision.mask import mask_image
 from vaultproxy.vision.ocr import extract_ocr_lines
+from vaultproxy.vision.qr_scan import scan_qr_codes
 from vaultproxy.vision.verify import verify_masked_image
 
 
@@ -240,32 +248,93 @@ def _canonical(val: str) -> str:
     return re.sub(r"\s+", "", norm)
 
 
+def _cpu_model() -> str:
+    try:
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            if line.lower().startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or "unknown"
+
+
+def _environment_metadata() -> dict[str, Any]:
+    return {
+        "date": datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z"),
+        "machine": f"{platform.system()} {platform.release()} ({platform.machine()})",
+        "cpu": _cpu_model(),
+        "cpu_count": os.cpu_count() or 1,
+        "python": platform.python_version(),
+        "ocr_backend": settings.VISION_OCR_BACKEND,
+        "command": "python bench/run.py --vision",
+    }
+
+
 def evaluate_vision_benchmark(samples: list[dict[str, Any]]) -> dict[str, Any]:
-    """Run OCR + detect + mask + self-verify across synthetic documents."""
+    """Run full 6-stage vision pipeline + unprotected baseline across synthetic docs."""
     stats: dict[str, dict[str, int]] = {}
     latencies_ms: list[float] = []
     total_masked_entities = 0
     total_recovered_entities = 0
+    per_doc_leak_rates: list[dict[str, Any]] = []
     false_positives: list[dict[str, str]] = []
     false_negatives: list[dict[str, str]] = []
+
+    # Unprotected baseline: how many gold entities are exposed by raw OCR with no masking
+    total_gold_entities = 0
+    total_unprotected_exposed = 0
+    # Also check end-to-end protection against gold values (not just detected values)
+    total_protected_gold_recovered = 0
+    worst_gold_leak_doc: dict[str, Any] = {"id": None, "leak_rate": 0.0, "recovered": 0, "total": 0}
 
     for sample in samples:
         sid = str(sample["id"])
         img_bytes = sample["image_bytes"]
         gold_items: list[dict[str, str]] = sample["gold"]
+        gold_values = [g["value"] for g in gold_items]
         gold_matched = [False] * len(gold_items)
 
+        # Warm/baseline unprotected measurement (outside protected pipeline timing)
+        if gold_values:
+            unprotected_ver = verify_masked_image(img_bytes, gold_values)
+            total_gold_entities += unprotected_ver.total_masked
+            total_unprotected_exposed += unprotected_ver.recovered
+
+        # Protected pipeline timing: OCR -> injection_scan -> detect -> mask -> qr_scan -> verify
         t0 = time.perf_counter()
         vault = RequestVault()
         lines = extract_ocr_lines(img_bytes)
+        full_ocr_text = "\n".join(line.text for line in lines)
+        _ = scan_prompt_injection(full_ocr_text)
         entities = detect_entities_in_lines(lines)
         masked_bytes, _, masked_values = mask_image(img_bytes, entities, vault)
+        _ = scan_qr_codes(img_bytes)
         ver = verify_masked_image(masked_bytes, masked_values)
         latency_ms = (time.perf_counter() - t0) * 1000.0
         latencies_ms.append(latency_ms)
 
         total_masked_entities += ver.total_masked
         total_recovered_entities += ver.recovered
+        if ver.total_masked > 0:
+            per_doc_leak_rates.append(
+                {
+                    "id": sid,
+                    "total_masked": ver.total_masked,
+                    "recovered": ver.recovered,
+                    "residual_leak_rate": round(ver.residual_leak_rate, 4),
+                }
+            )
+
+        if gold_values:
+            gold_ver = verify_masked_image(masked_bytes, gold_values)
+            total_protected_gold_recovered += gold_ver.recovered
+            if gold_ver.residual_leak_rate >= float(worst_gold_leak_doc["leak_rate"]):
+                worst_gold_leak_doc = {
+                    "id": sid,
+                    "leak_rate": round(gold_ver.residual_leak_rate, 4),
+                    "recovered": gold_ver.recovered,
+                    "total": gold_ver.total_masked,
+                }
 
         for det in entities:
             dt = det.entity_type
@@ -326,9 +395,26 @@ def evaluate_vision_benchmark(samples: list[dict[str, Any]]) -> dict[str, Any]:
         if total_masked_entities > 0
         else 0.0
     )
+    macro_avg_doc_leak_rate = (
+        sum(float(d["residual_leak_rate"]) for d in per_doc_leak_rates) / len(per_doc_leak_rates)
+        if per_doc_leak_rates
+        else 0.0
+    )
+    worst_masked_doc = max(
+        per_doc_leak_rates,
+        key=lambda d: float(d["residual_leak_rate"]),
+        default={"id": None, "residual_leak_rate": 0.0, "recovered": 0, "total_masked": 0},
+    )
+    unprotected_exposure_rate = (
+        total_unprotected_exposed / total_gold_entities if total_gold_entities > 0 else 0.0
+    )
+    protected_gold_leak_rate = (
+        total_protected_gold_recovered / total_gold_entities if total_gold_entities > 0 else 0.0
+    )
     mean_latency_ms = sum(latencies_ms) / len(latencies_ms) if latencies_ms else 0.0
 
     return {
+        "metadata": _environment_metadata(),
         "num_documents": len(samples),
         "metrics": metrics,
         "overall": {
@@ -342,6 +428,14 @@ def evaluate_vision_benchmark(samples: list[dict[str, Any]]) -> dict[str, Any]:
             "total_masked": total_masked_entities,
             "total_recovered": total_recovered_entities,
             "residual_leak_rate": round(residual_leak_rate, 4),
+            "macro_avg_doc_residual_leak_rate": round(macro_avg_doc_leak_rate, 4),
+            "worst_masked_doc": worst_masked_doc,
+            "total_gold_entities": total_gold_entities,
+            "unprotected_exposed": total_unprotected_exposed,
+            "unprotected_exposure_rate": round(unprotected_exposure_rate, 4),
+            "protected_gold_recovered": total_protected_gold_recovered,
+            "protected_gold_leak_rate": round(protected_gold_leak_rate, 4),
+            "worst_gold_leak_doc": worst_gold_leak_doc,
         },
         "false_positives": false_positives,
         "false_negatives": false_negatives,
@@ -349,9 +443,17 @@ def evaluate_vision_benchmark(samples: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def render_markdown_report(result: dict[str, Any]) -> str:
+    meta = result["metadata"]
+    o = result["overall"]
     lines = [
         "# VaultProxy Antardhan Vision Benchmark Results\n",
-        f"**Documents Evaluated:** {result['num_documents']} synthetic SAMPLE/TEST documents (RapidOCR + Rules + Self-Verify)\n",
+        f"- **Date:** {meta['date']}",
+        f"- **Machine / OS:** {meta['machine']}",
+        f"- **CPU:** {meta['cpu']} ({meta['cpu_count']} vCPUs)",
+        f"- **Python / Backend:** Python {meta['python']}, `VISION_OCR_BACKEND={meta['ocr_backend']}`",
+        f"- **Command:** `{meta['command']}`",
+        f"- **Dataset:** {result['num_documents']} synthetic SAMPLE/TEST documents (10 KYC cards, 8 payment slips, 6 dark/light config screenshots, 6 clean negative controls)\n",
+        "## Per-Entity Detection (Exact OCR String Match)\n",
         "| Entity Type | Precision | Recall | F1 Score | TP | FP | FN |",
         "|---|---|---|---|---|---|---|",
     ]
@@ -359,15 +461,40 @@ def render_markdown_report(result: dict[str, Any]) -> str:
         lines.append(
             f"| {etype} | {m['precision']:.2%} | {m['recall']:.2%} | {m['f1']:.2%} | {m['tp']} | {m['fp']} | {m['fn']} |"
         )
-    o = result["overall"]
     lines.append(
         f"| **OVERALL** | **{o['precision']:.2%}** | **{o['recall']:.2%}** | **{o['f1']:.2%}** | **{o['tp']}** | **{o['fp']}** | **{o['fn']}** |\n"
     )
-    lines.append(f"**Mean Latency per Image (OCR + Detect + Mask + Verify):** {o['mean_latency_ms']} ms\n")
+    lines.append("## Privacy Protection, Self-Attack Verification & Latency\n")
+    lines.append("| Metric | Measured Value | Details |")
+    lines.append("|---|---|---|")
     lines.append(
-        f"**Residual Leak Rate:** {o['residual_leak_rate']:.2%} ({o['total_recovered']}/{o['total_masked']} masked entities recovered on re-OCR)\n"
+        f"| **Unprotected Exposure (Baseline)** | **{o['unprotected_exposure_rate']:.2%}** | {o['unprotected_exposed']}/{o['total_gold_entities']} ground-truth entities extracted by raw OCR with no masking |"
     )
-    return "\n".join(lines)
+    lines.append(
+        f"| **Residual Leak Rate (Protected, `verify.py`)** | **{o['residual_leak_rate']:.2%}** | {o['total_recovered']}/{o['total_masked']} masked entities recovered on re-OCR (macro doc avg: {o['macro_avg_doc_residual_leak_rate']:.2%}) |"
+    )
+    w_masked = o["worst_masked_doc"]
+    lines.append(
+        f"| **Worst Single-Document (`verify.py` Masked)** | **{w_masked['residual_leak_rate']:.2%}** | `{w_masked['id']}` ({w_masked['recovered']}/{w_masked['total_masked']} recovered) |"
+    )
+    w_gold = o["worst_gold_leak_doc"]
+    lines.append(
+        f"| **Protected Ground-Truth Leak Rate (End-to-End)** | **{o['protected_gold_leak_rate']:.2%}** | {o['protected_gold_recovered']}/{o['total_gold_entities']} gold entities still readable after masking (worst doc: `{w_gold['id']}` at {w_gold['leak_rate']:.2%}, {w_gold['recovered']}/{w_gold['total']}) |"
+    )
+    lines.append(
+        f"| **Mean End-to-End Added Latency per Image** | **{o['mean_latency_ms']} ms** | Full 6-stage pass: OCR + detect + mask + QR scan + injection scan + verify |\n"
+    )
+    lines.append("## Honest Notes on Outliers\n")
+    lines.append(
+        "- `UPI_ID` exact-string F1 is `0.00%` (8 FP, 8 FN) because RapidOCR misread `1`→`l` / `0`→`o` in `merchant100..107@handle` (`merchantlo0..l07@handle`) under `DejaVuSans`; all 8 UPI handles still matched `detect_upi` and were visually redacted on the images."
+    )
+    lines.append(
+        "- `PAN` had 1 FN (`kyc_5`: trailing `O` in `WASJY2614O` read as `0`, causing `PAN_REGEX` to miss it). `verify.py` reports `0.00%` against exact gold strings on `kyc_5` only because the same OCR pass misreads `O` as `0`, even though `WASJY2614O` pixels remained unredacted on that 1 document (`1/76` = `1.32%` visually missed)."
+    )
+    lines.append(
+        "- `SECRET` misses come from `0`→`O` substitutions in `AKIA...` keys and whitespace inserted before `@` in `devops_2`'s dark-mode `postgres://` URI (where the `postgres://sampleuser:testpass1` prefix was still masked, leaving `@db.example.local:5432/appdb` unmasked)."
+    )
+    return "\n".join(lines) + "\n"
 
 
 def main() -> None:

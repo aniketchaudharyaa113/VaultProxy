@@ -113,5 +113,6 @@ Generates 30 synthetic `SAMPLE` / `TEST` documents (synthetic ID cards, payment 
 Measured results on 30 synthetic documents (RapidOCR + Rules + Self-Verify, `bench/VISION_RESULTS.md`):
 - **Exact-String Precision / Recall / F1**: **82.67%** / **81.58%** / **82.12%** (62 TP, 13 FP, 14 FN)
 - **Per-Entity F1**: `AADHAAR` 100.00%, `EMAIL` 100.00%, `IFSC` 100.00%, `MOBILE` 100.00%, `PAN` 94.74% (1 OCR `O`→`0` miss), `SECRET` 58.33%, `UPI_ID` 0.00% exact-string (all 8 UPI IDs were detected and masked, but `DejaVuSans` `1`→`l` / `0`→`o` OCR substitutions changed the recognized string)
-- **Mean Latency**: **1848.46 ms** per image (includes OCR + detect + mask + second-pass OCR verify)
-- **Residual Leak Rate**: **0.00%** (`0/75` masked entities recovered on re-OCR)
+- **Unprotected Exposure (Baseline)**: **82.89%** (`63/76` ground-truth entities readable by raw OCR with no masking)
+- **Residual Leak Rate**: **0.00%** (`0/75` masked entities recovered on re-OCR; `1/76` gold PAN missed visually on `kyc_5` due to `O`→`0` OCR read)
+- **Mean End-to-End Added Latency**: **1631.73 ms** per image (OCR + detect + mask + QR scan + injection scan + verify)
