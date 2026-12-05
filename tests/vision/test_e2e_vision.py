@@ -144,6 +144,54 @@ def test_vision_e2e_proxy_to_mock_upstream_and_restore():
         assert "[AADHAAR_1]" in upstream_img_text
 
 
+def test_vision_e2e_streaming_restore():
+    """End-to-end streaming SSE test: image tokens restored across streamed chunks."""
+    client = TestClient(app)
+    raw_img = make_synthetic_doc_image(
+        [
+            "PAN: ABCPB1234F",
+            "Aadhaar: 3675 9834 1203",
+        ]
+    )
+    payload = {
+        "model": "gpt-4o",
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Read IDs:"},
+                    {"type": "image_url", "image_url": {"url": encode_png_data_uri(raw_img)}},
+                ],
+            }
+        ],
+        "stream": True,
+    }
+
+    with patch.object(settings, "VISION_ENABLED", True), patch.object(
+        settings, "GEMMA_BACKEND", "off"
+    ), patch("httpx.AsyncClient.send", side_effect=_forward_to_mock_upstream()):
+        resp = client.post("/v1/chat/completions", json=payload)
+        assert resp.status_code == 200
+        assert "x-vault-report" in resp.headers
+        report = json.loads(resp.headers["x-vault-report"])
+        assert report["vision"]["images_processed"] == 1
+        assert report["vision"]["masked_entities"] == {"PAN": 1, "AADHAAR": 1}
+
+        chunks_text = []
+        for line in resp.text.splitlines():
+            if not line.startswith("data: ") or line == "data: [DONE]":
+                continue
+            data = json.loads(line[6:])
+            delta = data.get("choices", [{}])[0].get("delta", {})
+            if "content" in delta:
+                chunks_text.append(delta["content"])
+        restored = "".join(chunks_text)
+        assert "ABCPB1234F" in restored
+        assert "3675 9834 1203" in restored
+        assert "[PAN_1]" not in restored
+        assert "[AADHAAR_1]" not in restored
+
+
 def test_vision_shared_vault_deduplicates_text_and_image_tokens():
     """If the same PAN appears in image and text, both share [PAN_1]."""
     client = TestClient(app)

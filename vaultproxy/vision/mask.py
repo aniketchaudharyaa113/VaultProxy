@@ -21,6 +21,9 @@ def _load_label_font(size: int) -> Any:
         "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
         "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+        "DejaVuSans-Bold.ttf",
+        "LiberationSans-Bold.ttf",
+        "arialbd.ttf",
     ):
         try:
             return ImageFont.truetype(candidate, size=size)
