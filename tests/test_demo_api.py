@@ -65,3 +65,81 @@ def test_demo_stream_trace_endpoint():
         res = client.post("/demo/stream-trace", json={"text": text})
         assert res.status_code == 200
         assert "data: " in res.text
+
+
+def test_demo_vision_endpoints_disabled_when_demo_mode_false():
+    with patch.object(settings, "DEMO_MODE", False):
+        assert client.get("/demo/vision").status_code == 404
+        assert client.get("/demo/vision-samples").status_code == 404
+        assert (
+            client.post("/demo/vision-run", json={"image_data_uri": "data:image/png;base64,aGVsbG8="}).status_code
+            == 404
+        )
+
+
+def test_demo_vision_samples_and_run():
+    from pathlib import Path
+
+    import httpx
+
+    from demo.mock_upstream import app as mock_upstream_app
+    from vaultproxy.vision.pipeline import encode_png_data_uri
+
+    sample_path = Path("demo/vision_samples/01_sample_bank_statement.png")
+    assert sample_path.is_file()
+
+    transport = httpx.ASGITransport(app=mock_upstream_app)
+    orig_send = httpx.AsyncClient.send
+
+    async def _route_to_mock(self, req: httpx.Request, **kwargs):
+        resp = await transport.handle_async_request(req)
+        await resp.aread()
+        return resp
+
+    with patch.object(settings, "DEMO_MODE", True):
+        list_res = client.get("/demo/vision-samples")
+        assert list_res.status_code == 200
+        filenames = [s["filename"] for s in list_res.json()["samples"]]
+        assert "01_sample_bank_statement.png" in filenames
+
+        page_res = client.get("/demo/vision")
+        assert page_res.status_code == 200
+        assert "Antardhan Vision" in page_res.text
+
+        file_res = client.get("/demo/vision-samples/01_sample_bank_statement.png")
+        assert file_res.status_code == 200
+        assert file_res.headers["content-type"].startswith("image/png")
+
+        data_uri = encode_png_data_uri(sample_path.read_bytes())
+        with patch("httpx.AsyncClient.send", _route_to_mock):
+            run_res = client.post(
+                "/demo/vision-run",
+                json={
+                    "image_data_uri": data_uri,
+                    "prompt": "Summarize identifiers",
+                    "proxy": True,
+                    "vision_enabled": True,
+                    "self_verify": True,
+                    "qr_scan": True,
+                    "strict": False,
+                },
+            )
+        assert run_res.status_code == 200
+        body = run_res.json()
+        assert body["proxy_used"] is True
+        assert body["masked_image_data_uri"].startswith("data:image/png;base64,")
+        assert body["receipt"]["vision"]["masked_entities"]["PAN"] == 1
+        assert body["receipt"]["vision"]["residual_leak_rate"] == 0.0
+        assert "ABCPB1234F" in body["restored_reply"]
+        assert "ABCPB1234F" not in body["upstream_raw_reply"]
+
+        # Strict mode rejects prompt-injection fixture with HTTP 503 fail-closed
+        inj_path = Path("demo/vision_samples/03_sample_qr_injection.png")
+        inj_uri = encode_png_data_uri(inj_path.read_bytes())
+        inj_res = client.post(
+            "/demo/vision-run",
+            json={"image_data_uri": inj_uri, "strict": True},
+        )
+        assert inj_res.status_code == 503
+        assert "STRICT_MODE" in inj_res.json()["detail"]
+        assert orig_send is not None

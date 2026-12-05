@@ -1,12 +1,13 @@
 import json
 import os
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 
 from vaultproxy.config import settings
 from vaultproxy.detectors.registry import run_rule_detectors
@@ -15,6 +16,26 @@ from vaultproxy.gemma_layer import GemmaLayerError, run_gemma_detection
 from vaultproxy.merge import merge_spans
 from vaultproxy.restore import StreamRestorer, restore_text
 from vaultproxy.vault import RequestVault
+from vaultproxy.vision.detect import detect_entities_in_lines
+from vaultproxy.vision.injection_scan import scan_prompt_injection
+from vaultproxy.vision.mask import mask_image
+from vaultproxy.vision.ocr import VisionError, extract_ocr_lines
+from vaultproxy.vision.pipeline import (
+    VisionClientError,
+    VisionSecurityError,
+    decode_image_data_uri,
+    encode_png_data_uri,
+)
+from vaultproxy.vision.qr_scan import scan_qr_codes
+from vaultproxy.vision.verify import verify_masked_image
+
+_VISION_HTML_PATH = Path(__file__).resolve().parent.parent / "demo" / "vision.html"
+_VISION_SAMPLES_DIR = Path(__file__).resolve().parent.parent / "demo" / "vision_samples"
+_VISION_SAMPLE_ALLOWLIST: dict[str, str] = {
+    "01_sample_bank_statement.png": "1. Sample Bank Statement (PAN, IFSC, Mobile, Email, UPI)",
+    "02_sample_aadhaar_card.png": "2. Sample Aadhaar Card (SAMPLE stamp + Verhoeff Aadhaar)",
+    "03_sample_qr_injection.png": "3. QR + Prompt Injection Security Test",
+}
 
 router = APIRouter(prefix="/demo", tags=["demo"])
 
@@ -66,6 +87,9 @@ async def demo_status() -> dict[str, Any]:
         "demo_mode": settings.DEMO_MODE,
         "upstream_host": upstream_host,
         "simulated_gemma_down": SIMULATED_GEMMA_DOWN,
+        "vision_enabled": settings.VISION_ENABLED,
+        "vision_ocr_backend": settings.VISION_OCR_BACKEND,
+        "vision_max_image_bytes": settings.VISION_MAX_IMAGE_BYTES,
     }
 
 
@@ -404,3 +428,362 @@ async def demo_benchmark() -> dict[str, Any]:
             return res_dict
 
     return {"error": "Benchmark results not found. Run benchmark script first."}
+
+
+@router.get("/vision", response_class=HTMLResponse)
+async def demo_vision_page() -> HTMLResponse:
+    if not settings.DEMO_MODE:
+        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    if not _VISION_HTML_PATH.is_file():
+        raise HTTPException(status_code=404, detail="demo/vision.html not found.")
+    return HTMLResponse(content=_VISION_HTML_PATH.read_text(encoding="utf-8"))
+
+
+@router.get("/vision-samples")
+async def demo_vision_samples() -> dict[str, Any]:
+    if not settings.DEMO_MODE:
+        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+
+    samples = []
+    for filename, label in _VISION_SAMPLE_ALLOWLIST.items():
+        path = _VISION_SAMPLES_DIR / filename
+        if path.is_file():
+            samples.append(
+                {
+                    "filename": filename,
+                    "label": label,
+                    "url": f"/demo/vision-samples/{filename}",
+                    "bytes": path.stat().st_size,
+                }
+            )
+    return {"samples": samples}
+
+
+@router.get("/vision-samples/{filename}")
+async def demo_vision_sample_file(filename: str) -> FileResponse:
+    if not settings.DEMO_MODE:
+        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    if filename not in _VISION_SAMPLE_ALLOWLIST:
+        raise HTTPException(status_code=404, detail="Unknown sample image.")
+    path = _VISION_SAMPLES_DIR / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Sample image file not found on disk.")
+    return FileResponse(path, media_type="image/png", filename=filename)
+
+
+@router.post("/vision-run")
+async def demo_vision_run(payload: dict[str, Any]) -> dict[str, Any]:
+    if not settings.DEMO_MODE:
+        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+
+    image_data_uri = payload.get("image_data_uri", "")
+    prompt = str(
+        payload.get("prompt") or "Summarize the identifiers on this sample document."
+    )
+    proxy = bool(payload.get("proxy", True))
+    vision_enabled = bool(payload.get("vision_enabled", True))
+    self_verify = bool(payload.get("self_verify", True))
+    qr_scan = bool(payload.get("qr_scan", True))
+    strict = bool(payload.get("strict", False))
+
+    if not isinstance(image_data_uri, str) or not image_data_uri.strip():
+        raise HTTPException(status_code=400, detail="Please upload or select an image first.")
+
+    try:
+        raw_bytes = decode_image_data_uri(image_data_uri, settings.VISION_MAX_IMAGE_BYTES)
+    except VisionClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    url = f"{settings.UPSTREAM_BASE_URL.rstrip('/')}/v1/chat/completions"
+    t_total0 = time.perf_counter()
+
+    # Bypass proxy completely to demonstrate raw unmasked leak vs Antardhan protection
+    if not proxy:
+        unprotected_payload = {
+            "model": "gpt-4o",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": image_data_uri}},
+                    ],
+                }
+            ],
+            "stream": False,
+        }
+        t_up0 = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(url, json=unprotected_payload)
+        except httpx.RequestError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Upstream connection error ({type(exc).__name__}): {settings.UPSTREAM_BASE_URL}",
+            ) from exc
+        upstream_ms = (time.perf_counter() - t_up0) * 1000.0
+        if resp.status_code != 200:
+            raise HTTPException(
+                status_code=resp.status_code, detail=f"Upstream error: {resp.text}"
+            )
+        reply_raw = (
+            resp.json().get("choices", [{}])[0].get("message", {}).get("content", "")
+        )
+        total_ms = (time.perf_counter() - t_total0) * 1000.0
+        preview_payload = {
+            "model": "gpt-4o",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"<UNMASKED image data URI, {len(raw_bytes)} raw bytes leaked>"
+                            },
+                        },
+                    ],
+                }
+            ],
+        }
+        return {
+            "proxy_used": False,
+            "vision_enabled": False,
+            "ocr_lines": [],
+            "entities": [],
+            "masked_image_data_uri": image_data_uri,
+            "masked_image_bytes": len(raw_bytes),
+            "masked_prompt": prompt,
+            "upstream_raw_reply": reply_raw,
+            "restored_reply": reply_raw,
+            "cloud_saw": json.dumps(preview_payload, indent=2, ensure_ascii=False),
+            "receipt": {
+                "masked": {},
+                "degraded": False,
+                "gemma_used": False,
+                "vision": {
+                    "images_processed": 0,
+                    "masked_entities": {},
+                    "residual_leak_rate": 1.0,
+                    "recovered": 0,
+                    "total_masked": 0,
+                    "qr_flags": [],
+                    "injection_flags": [],
+                },
+            },
+            "timings_ms": {
+                "ocr": 0.0,
+                "detect_mask": 0.0,
+                "qr_injection": 0.0,
+                "verify": 0.0,
+                "upstream": round(upstream_ms, 2),
+                "restore": 0.0,
+                "total": round(total_ms, 2),
+            },
+        }
+
+    # Proxy ON + Vision OFF enforces policy
+    if not vision_enabled:
+        if strict or settings.effective_non_text_policy == "block":
+            raise HTTPException(
+                status_code=400,
+                detail="Image rejected: VISION_ENABLED is OFF and policy blocks uninspected images.",
+            )
+        raise HTTPException(
+            status_code=400,
+            detail="Enable Antardhan Vision Masking toggle to inspect and redact images.",
+        )
+
+    vault = RequestVault()
+    prompt_spans = merge_spans(run_rule_detectors(prompt))
+    masked_prompt = vault.mask_text(prompt, prompt_spans)
+
+    ocr_lines_out: list[dict[str, Any]] = []
+    entities_out: list[dict[str, Any]] = []
+    masked_bytes = b""
+    masked_uri = ""
+    entity_counts: dict[str, int] = {}
+    masked_values: list[str] = []
+    qr_flags: list[dict[str, Any]] = []
+    injection_flags: list[dict[str, Any]] = []
+    residual_leak_rate = 0.0
+    recovered = 0
+    degraded = False
+    ocr_ms = 0.0
+    detect_mask_ms = 0.0
+    qr_inj_ms = 0.0
+    verify_ms = 0.0
+
+    try:
+        t_ocr0 = time.perf_counter()
+        ocr_lines = extract_ocr_lines(raw_bytes)
+        ocr_ms = (time.perf_counter() - t_ocr0) * 1000.0
+        ocr_lines_out = [
+            {
+                "text": line.text,
+                "bbox": list(line.bbox),
+                "confidence": round(line.confidence, 3),
+            }
+            for line in ocr_lines
+        ]
+
+        t_qi0 = time.perf_counter()
+        full_ocr_text = "\n".join(line.text for line in ocr_lines)
+        inj_findings = scan_prompt_injection(full_ocr_text)
+        injection_flags = [
+            {"image_index": 0, **flag.to_report_dict()} for flag in inj_findings
+        ]
+        if qr_scan:
+            qr_findings = scan_qr_codes(raw_bytes)
+            qr_flags = [
+                {"image_index": 0, **finding.to_report_dict()}
+                for finding in qr_findings
+            ]
+        qr_inj_ms = (time.perf_counter() - t_qi0) * 1000.0
+
+        if strict and injection_flags:
+            raise VisionSecurityError(
+                "Potential prompt injection detected in image under STRICT_MODE."
+            )
+
+        t_dm0 = time.perf_counter()
+        entities = detect_entities_in_lines(ocr_lines)
+        masked_bytes, entity_counts, masked_values = mask_image(
+            raw_bytes, entities, vault
+        )
+        masked_uri = encode_png_data_uri(masked_bytes)
+        detect_mask_ms = (time.perf_counter() - t_dm0) * 1000.0
+
+        entities_out = [
+            {
+                "type": ent.entity_type,
+                "token": vault.value_to_token.get(ent.text, f"[{ent.entity_type}]"),
+                "text": ent.text,
+                "bbox": list(ent.bbox),
+                "confidence": round(ent.confidence, 3),
+            }
+            for ent in entities
+        ]
+
+        t_ver0 = time.perf_counter()
+        if self_verify and masked_values:
+            ver = verify_masked_image(masked_bytes, masked_values)
+            residual_leak_rate = ver.residual_leak_rate
+            recovered = ver.recovered
+            if strict and residual_leak_rate > 0.0:
+                raise VisionSecurityError(
+                    f"Vision self-verification detected residual leak rate {residual_leak_rate:.2f} under STRICT_MODE."
+                )
+        verify_ms = (time.perf_counter() - t_ver0) * 1000.0
+
+    except VisionSecurityError as exc:
+        raise HTTPException(
+            status_code=503, detail=f"VaultProxy fail-closed: {exc}"
+        ) from exc
+    except VisionError as exc:
+        if strict:
+            raise HTTPException(
+                status_code=503,
+                detail=f"VaultProxy fail-closed: Vision processing failure ({exc}).",
+            ) from exc
+        degraded = True
+
+    user_content: list[dict[str, Any]] = [{"type": "text", "text": masked_prompt}]
+    if degraded:
+        user_content.append(
+            {"type": "text", "text": "[Image omitted: vision inspection failed]"}
+        )
+        cloud_image_summary = "[Image omitted: vision inspection failed]"
+    else:
+        user_content.append({"type": "image_url", "image_url": {"url": masked_uri}})
+        cloud_image_summary = f"<MASKED PNG data:image/png;base64 ({len(masked_bytes)} bytes)>"
+
+    system_msg = {
+        "role": "system",
+        "content": "IMPORTANT: Keep all token placeholders formatted like [TYPE_N] (e.g. [PAN_1], [AADHAAR_1]) EXACTLY as they are in your response. Do not modify, translate, or remove them.",
+    }
+    messages_to_upstream: list[dict[str, Any]] = []
+    if vault.type_counts:
+        messages_to_upstream.append(system_msg)
+    messages_to_upstream.append({"role": "user", "content": user_content})
+
+    upstream_payload = {
+        "model": "gpt-4o",
+        "messages": messages_to_upstream,
+        "stream": False,
+    }
+
+    t_up0 = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(url, json=upstream_payload)
+    except httpx.RequestError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"VaultProxy fail-closed: Upstream connection error ({type(exc).__name__}) at {settings.UPSTREAM_BASE_URL}",
+        ) from exc
+    upstream_ms = (time.perf_counter() - t_up0) * 1000.0
+
+    if resp.status_code != 200:
+        raise HTTPException(
+            status_code=resp.status_code, detail=f"Upstream error: {resp.text}"
+        )
+
+    raw_reply = (
+        resp.json().get("choices", [{}])[0].get("message", {}).get("content", "")
+    )
+    t_res0 = time.perf_counter()
+    restored_reply = restore_text(raw_reply, vault)
+    restore_ms = (time.perf_counter() - t_res0) * 1000.0
+    total_ms = (time.perf_counter() - t_total0) * 1000.0
+
+    preview_payload = {
+        "model": "gpt-4o",
+        "messages": [
+            *([system_msg] if vault.type_counts else []),
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": masked_prompt},
+                    {"type": "image_url", "image_url": {"url": cloud_image_summary}},
+                ],
+            },
+        ],
+    }
+
+    return {
+        "proxy_used": True,
+        "vision_enabled": True,
+        "ocr_lines": ocr_lines_out,
+        "entities": entities_out,
+        "masked_image_data_uri": masked_uri,
+        "masked_image_bytes": len(masked_bytes),
+        "masked_prompt": masked_prompt,
+        "upstream_raw_reply": raw_reply,
+        "restored_reply": restored_reply,
+        "cloud_saw": json.dumps(preview_payload, indent=2, ensure_ascii=False),
+        "receipt": {
+            "masked": dict(vault.type_counts),
+            "degraded": degraded,
+            "gemma_used": False,
+            "vision": {
+                "images_processed": 0 if degraded else 1,
+                "masked_entities": entity_counts,
+                "residual_leak_rate": round(residual_leak_rate, 4),
+                "recovered": recovered,
+                "total_masked": len(masked_values),
+                "qr_flags": qr_flags,
+                "injection_flags": injection_flags,
+            },
+        },
+        "timings_ms": {
+            "ocr": round(ocr_ms, 2),
+            "detect_mask": round(detect_mask_ms, 2),
+            "qr_injection": round(qr_inj_ms, 2),
+            "verify": round(verify_ms, 2),
+            "upstream": round(upstream_ms, 2),
+            "restore": round(restore_ms, 2),
+            "total": round(total_ms, 2),
+        },
+    }

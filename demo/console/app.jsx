@@ -1,7 +1,14 @@
 const { useState, useEffect, useRef } = React;
 
 function App() {
-  const [activeTab, setActiveTab] = useState("live");
+  const getInitialTab = () => {
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get("tab");
+    const valid = new Set(["live", "vision", "gemma", "compare", "streaming", "failure", "benchmark"]);
+    return requested && valid.has(requested) ? requested : "live";
+  };
+
+  const [activeTab, setActiveTab] = useState(getInitialTab);
   const [status, setStatus] = useState({
     gemma_backend: "loading...",
     model_name: "checking...",
@@ -9,8 +16,29 @@ function App() {
     strict_mode: false,
     demo_mode: true,
     upstream_host: "--",
-    simulated_gemma_down: false
+    simulated_gemma_down: false,
+    vision_enabled: false,
+    vision_ocr_backend: "rapidocr",
+    vision_max_image_bytes: 5242880
   });
+
+  // Antardhan Vision State
+  const [visionSamples, setVisionSamples] = useState([]);
+  const [visionImageDataUri, setVisionImageDataUri] = useState("");
+  const [visionFileName, setVisionFileName] = useState("");
+  const [visionFileBytes, setVisionFileBytes] = useState(0);
+  const [visionPrompt, setVisionPrompt] = useState("Summarize the identifiers on this sample document.");
+  const [visionProxyEnabled, setVisionProxyEnabled] = useState(true);
+  const [visionMaskEnabled, setVisionMaskEnabled] = useState(true);
+  const [visionSelfVerify, setVisionSelfVerify] = useState(true);
+  const [visionQrScan, setVisionQrScan] = useState(true);
+  const [visionStrict, setVisionStrict] = useState(false);
+  const [visionLoading, setVisionLoading] = useState(false);
+  const [visionError, setVisionError] = useState(null);
+  const [visionStatusMsg, setVisionStatusMsg] = useState("");
+  const [visionResult, setVisionResult] = useState(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const visionFileInputRef = useRef(null);
 
   const [inputPrompt, setInputPrompt] = useState("");
   const [activePreset, setActivePreset] = useState("loan");
@@ -90,12 +118,158 @@ function App() {
     } catch (e) {}
   };
 
+  const fetchVisionSamples = async () => {
+    try {
+      const res = await fetch("/demo/vision-samples");
+      if (res.ok) {
+        const data = await res.json();
+        setVisionSamples(data.samples || []);
+      }
+    } catch (e) {}
+  };
+
   useEffect(() => {
     fetchStatus();
+    fetchVisionSamples();
     const interval = setInterval(fetchStatus, 3000);
     loadPresetKey("loan");
     return () => clearInterval(interval);
   }, []);
+
+  // Support Ctrl+V image paste when Vision tab is active
+  useEffect(() => {
+    if (activeTab !== "vision") return undefined;
+    const onPaste = (e) => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.startsWith("image/")) {
+          const file = items[i].getAsFile();
+          if (file) {
+            e.preventDefault();
+            readImageFile(file);
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [activeTab]);
+
+  const readImageFile = (file) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name)) {
+      setVisionError("Unsupported file type. Please choose a PNG, JPEG, WebP, or BMP image.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setVisionImageDataUri(String(reader.result || ""));
+      setVisionFileName(file.name || "pasted-image.png");
+      setVisionFileBytes(file.size || 0);
+      setVisionError(null);
+      setVisionResult(null);
+      setVisionStatusMsg(`Loaded image ${file.name || "pasted-image.png"} (${file.size} bytes).`);
+    };
+    reader.onerror = () => {
+      setVisionError("Could not read image file in browser.");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleVisionFileChange = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) readImageFile(file);
+  };
+
+  const handleVisionDrop = (e) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) readImageFile(file);
+  };
+
+  const loadVisionSample = async (sample) => {
+    setVisionError(null);
+    setVisionResult(null);
+    try {
+      const res = await fetch(sample.url);
+      if (!res.ok) {
+        setVisionError(`Failed to load sample (${res.status}).`);
+        return;
+      }
+      const blob = await res.blob();
+      const reader = new FileReader();
+      reader.onload = () => {
+        setVisionImageDataUri(String(reader.result || ""));
+        setVisionFileName(sample.filename);
+        setVisionFileBytes(blob.size);
+        setVisionStatusMsg(`Loaded ${sample.label}. Click "Scan & Mask Image via Proxy" to run.`);
+      };
+      reader.readAsDataURL(blob);
+    } catch (err) {
+      setVisionError(`Error loading sample image: ${err.message}`);
+    }
+  };
+
+  const clearVisionImage = () => {
+    setVisionImageDataUri("");
+    setVisionFileName("");
+    setVisionFileBytes(0);
+    setVisionResult(null);
+    setVisionError(null);
+    setVisionStatusMsg("Cleared image selection.");
+    if (visionFileInputRef.current) visionFileInputRef.current.value = "";
+  };
+
+  const executeVisionRun = async (e) => {
+    if (e) e.preventDefault();
+    if (!visionImageDataUri) {
+      setVisionError("Please choose, drop, paste, or load one of the SAMPLE images first.");
+      if (visionFileInputRef.current) visionFileInputRef.current.focus();
+      return;
+    }
+    setVisionLoading(true);
+    setVisionError(null);
+    setVisionStatusMsg("Running local OCR, rule detection, visual redaction, QR/injection scan, and self-verification...");
+    try {
+      const res = await fetch("/demo/vision-run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          image_data_uri: visionImageDataUri,
+          prompt: visionPrompt,
+          proxy: visionProxyEnabled,
+          vision_enabled: visionMaskEnabled,
+          self_verify: visionSelfVerify,
+          qr_scan: visionQrScan,
+          strict: visionStrict
+        })
+      });
+      const data = await res.json().catch(() => ({ detail: res.statusText }));
+      if (!res.ok) {
+        const msg = data.detail || (data.error && data.error.message) || "Vision request failed.";
+        setVisionError(`HTTP ${res.status}: ${msg}`);
+        setVisionStatusMsg(`Request stopped with HTTP ${res.status}.`);
+        setVisionResult(null);
+        return;
+      }
+      setVisionResult(data);
+      const vRep = (data.receipt && data.receipt.vision) || {};
+      const maskedCount = Object.values(vRep.masked_entities || {}).reduce((a, b) => a + b, 0);
+      setVisionStatusMsg(
+        data.proxy_used
+          ? `Completed in ${data.timings_ms.total} ms. Masked ${maskedCount} entities; residual leak rate ${vRep.residual_leak_rate}.`
+          : `Completed unprotected bypass request in ${data.timings_ms.total} ms.`
+      );
+    } catch (err) {
+      setVisionError(`Network error: ${err.message}`);
+      setVisionStatusMsg("Network error contacting VaultProxy server.");
+    } finally {
+      setVisionLoading(false);
+    }
+  };
 
   const loadPresetKey = (key) => {
     setActivePreset(key);
@@ -346,11 +520,11 @@ function App() {
     return elements;
   };
 
-  // Render Cloud Saw text with token highlighting
-  const renderCloudSawText = () => {
-    if (typeof cloudSaw !== "string") return JSON.stringify(cloudSaw, null, 2);
+  // Render string with [TYPE_N] token highlights
+  const renderTokenString = (textVal) => {
+    if (typeof textVal !== "string") return JSON.stringify(textVal, null, 2);
 
-    const parts = cloudSaw.split(/(\[[A-Z_]+_\d+\])/g);
+    const parts = textVal.split(/(\[[A-Z_]+_\d+\])/g);
     return parts.map((part, i) => {
       if (/^\[[A-Z_]+_\d+\]$/.test(part)) {
         return <span key={i} className="cloud-token-highlight">{part}</span>;
@@ -358,6 +532,8 @@ function App() {
       return part;
     });
   };
+
+  const renderCloudSawText = () => renderTokenString(cloudSaw);
 
   return (
     <div className="console-container">
@@ -368,15 +544,19 @@ function App() {
           <div className="brand-logo">🛡️</div>
           <div>
             <div className="brand-title">
-              <h1>VaultProxy <span className="gradient-text">Judge Console</span></h1>
-              <span className="version-badge">v0.1-core</span>
+              <h1>VaultProxy <span className="gradient-text">Privacy Console</span></h1>
+              <span className="version-badge">v0.3.0 • Antardhan</span>
             </div>
-            <p className="brand-subtitle">Zero-Trust Indian PII & Secret Redaction Engine for Cloud LLMs</p>
+            <p className="brand-subtitle">Local-First PII, Secret & Multimodal Vision Masking Proxy for Cloud LLMs</p>
           </div>
         </div>
 
         {/* Telemetry Status Chips */}
         <div className="status-chips">
+          <div className={`chip ${status.vision_enabled ? "active-green" : ""}`}>
+            <span className="chip-dot"></span>
+            Vision: {status.vision_enabled ? `ON (${status.vision_ocr_backend})` : "Policy Controlled"}
+          </div>
           <div className={`chip ${status.reachable ? "active-green" : "active-red"}`}>
             <span className="chip-dot"></span>
             Gemma SLM: {status.model_name} {status.reachable ? "(Ready)" : "(Offline)"}
@@ -391,26 +571,326 @@ function App() {
       </header>
 
       {/* Main Navigation Tabs */}
-      <nav className="nav-tabs">
-        <button className={`nav-tab ${activeTab === "live" ? "active" : ""}`} onClick={() => setActiveTab("live")}>
-          ⚡ Live Proxy Demo
+      <nav className="nav-tabs" aria-label="Console views">
+        <button type="button" aria-pressed={activeTab === "vision"} className={`nav-tab ${activeTab === "vision" ? "active" : ""}`} onClick={() => setActiveTab("vision")}>
+          📷 Antardhan Vision (Images)
         </button>
-        <button className={`nav-tab ${activeTab === "gemma" ? "active" : ""}`} onClick={() => setActiveTab("gemma")}>
-          🧠 Gemma SLM Intelligence
+        <button type="button" aria-pressed={activeTab === "live"} className={`nav-tab ${activeTab === "live" ? "active" : ""}`} onClick={() => setActiveTab("live")}>
+          ⚡ Live Text Proxy
         </button>
-        <button className={`nav-tab ${activeTab === "compare" ? "active" : ""}`} onClick={() => setActiveTab("compare")}>
-          🔒 Cloud Leak Comparison
+        <button type="button" aria-pressed={activeTab === "gemma"} className={`nav-tab ${activeTab === "gemma" ? "active" : ""}`} onClick={() => setActiveTab("gemma")}>
+          🧠 Gemma SLM
         </button>
-        <button className={`nav-tab ${activeTab === "streaming" ? "active" : ""}`} onClick={() => setActiveTab("streaming")}>
-          🌊 Stream Restorer Trace
+        <button type="button" aria-pressed={activeTab === "compare"} className={`nav-tab ${activeTab === "compare" ? "active" : ""}`} onClick={() => setActiveTab("compare")}>
+          🔒 Leak Compare
         </button>
-        <button className={`nav-tab ${activeTab === "failure" ? "active" : ""}`} onClick={() => setActiveTab("failure")}>
-          🛡️ Fail-Closed Safety
+        <button type="button" aria-pressed={activeTab === "streaming"} className={`nav-tab ${activeTab === "streaming" ? "active" : ""}`} onClick={() => setActiveTab("streaming")}>
+          🌊 Stream Trace
         </button>
-        <button className={`nav-tab ${activeTab === "benchmark" ? "active" : ""}`} onClick={() => { setActiveTab("benchmark"); fetchBenchmark(); }}>
-          📊 Benchmark Suite
+        <button type="button" aria-pressed={activeTab === "failure"} className={`nav-tab ${activeTab === "failure" ? "active" : ""}`} onClick={() => setActiveTab("failure")}>
+          🛡️ Fail-Closed
+        </button>
+        <button type="button" aria-pressed={activeTab === "benchmark"} className={`nav-tab ${activeTab === "benchmark" ? "active" : ""}`} onClick={() => { setActiveTab("benchmark"); fetchBenchmark(); }}>
+          📊 Benchmarks
         </button>
       </nav>
+
+      {/* TAB 0: ANTARDHAN VISION (IMAGE UPLOAD & REDACTION) */}
+      {activeTab === "vision" && (
+        <main className="tab-content active">
+          <div className="vision-banner-note">
+            <strong>Antardhan Vision Masking:</strong> Upload, drop, or paste an image (or load a synthetic <code>SAMPLE</code> card below). All OCR, regex/Verhoeff detection, visual redaction boxes, QR/injection scans, and self-attack re-OCR run locally before anything leaves the host.
+          </div>
+
+          <div className="preset-strip">
+            <span className="preset-heading">Synthetic Samples:</span>
+            <div className="preset-buttons">
+              {visionSamples.map((s) => (
+                <button
+                  key={s.filename}
+                  type="button"
+                  className={`preset-btn ${visionFileName === s.filename ? "active" : ""}`}
+                  onClick={() => loadVisionSample(s)}
+                >
+                  📄 {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <form className="vision-form" onSubmit={executeVisionRun} aria-labelledby="vision-form-title">
+            <h2 id="vision-form-title" className="visually-hidden">Antardhan Vision Image Upload Form</h2>
+
+            <div className="vision-upload-card">
+              <label
+                htmlFor="vision-file-input"
+                className={`vision-dropzone ${isDragging ? "dragging" : ""}`}
+                onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={handleVisionDrop}
+              >
+                <span className="dropzone-primary">
+                  {visionImageDataUri ? "Replace Image (Click, Drop, or Ctrl+V Paste)" : "Choose an Image File, Drag & Drop Here, or Press Ctrl+V"}
+                </span>
+                <span id="vision-file-hint" className="dropzone-hint">
+                  Accepted: PNG, JPG, WebP, BMP up to {Math.round((status.vision_max_image_bytes || 5242880) / (1024 * 1024))} MB. Processed locally via {status.vision_ocr_backend || "rapidocr"}.
+                </span>
+              </label>
+              <input
+                ref={visionFileInputRef}
+                id="vision-file-input"
+                name="image"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/bmp,image/*"
+                className="visually-hidden"
+                aria-describedby="vision-file-hint"
+                onChange={handleVisionFileChange}
+              />
+
+              {visionImageDataUri && (
+                <div className="vision-file-bar">
+                  <span>Selected: <code>{visionFileName}</code> ({visionFileBytes.toLocaleString()} bytes)</span>
+                  <button type="button" className="btn-action-sec" onClick={clearVisionImage}>
+                    Clear Image
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <fieldset className="vision-fieldset">
+              <legend>Antardhan Pipeline Controls</legend>
+              <div className="switches-group">
+                <label htmlFor="v-sw-proxy" className="switch-label">
+                  <span className="switch-title">VaultProxy Active</span>
+                  <input id="v-sw-proxy" name="proxy" type="checkbox" checked={visionProxyEnabled} onChange={(e) => setVisionProxyEnabled(e.target.checked)} className="custom-switch" />
+                </label>
+
+                <label htmlFor="v-sw-mask" className="switch-label">
+                  <span className="switch-title">Vision Masking</span>
+                  <input id="v-sw-mask" name="vision_enabled" type="checkbox" checked={visionMaskEnabled} onChange={(e) => setVisionMaskEnabled(e.target.checked)} className="custom-switch" />
+                </label>
+
+                <label htmlFor="v-sw-verify" className="switch-label">
+                  <span className="switch-title">Self-Attack Re-OCR</span>
+                  <input id="v-sw-verify" name="self_verify" type="checkbox" checked={visionSelfVerify} onChange={(e) => setVisionSelfVerify(e.target.checked)} className="custom-switch" />
+                </label>
+
+                <label htmlFor="v-sw-qr" className="switch-label">
+                  <span className="switch-title">QR & Injection Scan</span>
+                  <input id="v-sw-qr" name="qr_scan" type="checkbox" checked={visionQrScan} onChange={(e) => setVisionQrScan(e.target.checked)} className="custom-switch" />
+                </label>
+
+                <label htmlFor="v-sw-strict" className="switch-label">
+                  <span className="switch-title">Strict Mode (Fail-Closed 503)</span>
+                  <input id="v-sw-strict" name="strict" type="checkbox" checked={visionStrict} onChange={(e) => setVisionStrict(e.target.checked)} className="custom-switch" />
+                </label>
+              </div>
+
+              <button type="submit" className={`btn-execute ${visionLoading ? "loading" : ""}`} disabled={visionLoading}>
+                <span className="btn-icon">{visionLoading ? "⏳" : "🛡️"}</span>
+                <span>{visionLoading ? "Masking Locally..." : "Scan & Mask Image via Proxy"}</span>
+              </button>
+            </fieldset>
+
+            <div className="vision-prompt-row">
+              <label htmlFor="vision-prompt-input" className="field-label">Prompt Sent Alongside Image:</label>
+              <textarea
+                id="vision-prompt-input"
+                name="prompt"
+                rows="2"
+                className="vision-prompt-textarea"
+                value={visionPrompt}
+                onChange={(e) => setVisionPrompt(e.target.value)}
+              />
+            </div>
+          </form>
+
+          <div aria-live="polite" className="visually-hidden">
+            {visionStatusMsg}
+          </div>
+
+          {visionError && (
+            <div role="alert" className="error-alert">
+              ⚠️ {visionError}
+            </div>
+          )}
+
+          <div className="inspection-grid">
+            {/* Panel 1: Original Local Image + Detections */}
+            <div className="glass-card">
+              <div className="card-header">
+                <div className="card-title">
+                  <span className="step-num">1</span>
+                  <h3>Original Image & OCR Detections</h3>
+                </div>
+                <span className="pill-badge pill-cyan">Local Host Only</span>
+              </div>
+              <div className="card-body">
+                {visionImageDataUri ? (
+                  <figure className="vision-image-frame">
+                    <img src={visionImageDataUri} alt={`Uploaded source document preview: ${visionFileName || "image"}`} />
+                    <figcaption>Local unmasked input ({visionFileName || "uploaded image"})</figcaption>
+                  </figure>
+                ) : (
+                  <div className="code-viewport">Choose, drop, paste an image, or click a SAMPLE button above.</div>
+                )}
+
+                {visionResult && (
+                  <div className="vision-entity-list">
+                    <span className="field-label">Masked Entities ({visionResult.entities.length}):</span>
+                    {visionResult.entities.length === 0 ? (
+                      <div className="vision-flag-box">No structured sensitive entities detected by rule detectors.</div>
+                    ) : (
+                      visionResult.entities.map((ent, idx) => (
+                        <div key={idx} className="vision-entity-row">
+                          <span><strong>{ent.token}</strong> ({ent.type})</span>
+                          <span>bbox=({ent.bbox.join(", ")})</span>
+                        </div>
+                      ))
+                    )}
+
+                    <details className="vision-details">
+                      <summary>OCR Extracted Text Lines ({visionResult.ocr_lines.length})</summary>
+                      <pre role="region" aria-label="OCR extracted lines" tabIndex={0} className="code-viewport">
+                        <code>
+                          {visionResult.ocr_lines.map((l, i) => `[${i + 1}] (${l.confidence.toFixed(2)}) ${l.text}`).join("\n") || "(no text extracted)"}
+                        </code>
+                      </pre>
+                    </details>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Panel 2: What Cloud Saw (Masked Image + Tokenized Reply) */}
+            <div className="glass-card">
+              <div className="card-header">
+                <div className="card-title">
+                  <span className="step-num step-cloud">2</span>
+                  <h3>What Cloud Saw (Masked Output)</h3>
+                </div>
+                <span className={`pill-badge ${visionResult && !visionResult.proxy_used ? "pill-red" : "pill-amber"}`}>
+                  {visionResult && !visionResult.proxy_used ? "Unprotected Leak" : "Upstream LLM View"}
+                </span>
+              </div>
+              <div className="card-body">
+                {visionResult ? (
+                  <React.Fragment>
+                    {visionResult.receipt && visionResult.receipt.degraded ? (
+                      <div className="vision-flag-box flag-warn">
+                        ⚠️ <strong>Degraded Fallback:</strong> OCR/inspection failed; image omitted before upstream call (<code>[Image omitted: vision inspection failed]</code>).
+                      </div>
+                    ) : (
+                      <figure className="vision-image-frame">
+                        <img
+                          src={visionResult.masked_image_data_uri}
+                          alt={visionResult.proxy_used ? "Masked image sent upstream with black redaction boxes and Vault tokens" : "Unmasked image sent directly to upstream"}
+                        />
+                        <figcaption>
+                          {visionResult.proxy_used
+                            ? `Redacted PNG sent upstream (${visionResult.masked_image_bytes.toLocaleString()} bytes)`
+                            : "⚠️ Protection bypassed — raw unmasked image sent to upstream!"}
+                        </figcaption>
+                      </figure>
+                    )}
+
+                    <label className="field-label margin-top">Raw Assistant Reply Before Restore:</label>
+                    <pre role="region" aria-label="Upstream tokenized reply" tabIndex={0} className="code-viewport">
+                      <code>{renderTokenString(visionResult.upstream_raw_reply || "(empty reply)")}</code>
+                    </pre>
+                  </React.Fragment>
+                ) : (
+                  <div className="code-viewport">Run a scan to inspect the exact masked PNG and tokenized upstream response.</div>
+                )}
+              </div>
+            </div>
+
+            {/* Panel 3: Restored Final Reply + Verifier & Security Flags */}
+            <div className="glass-card">
+              <div className="card-header">
+                <div className="card-title">
+                  <span className="step-num step-client">3</span>
+                  <h3>Restored Reply & Security Audit</h3>
+                </div>
+                <span className="pill-badge pill-emerald">Verify + Restore</span>
+              </div>
+              <div className="card-body">
+                <label className="field-label">Final Restored Client Response:</label>
+                <div className="code-viewport viewport-emerald">
+                  {visionResult ? visionResult.restored_reply : "Awaiting execution..."}
+                </div>
+
+                {visionResult && visionResult.receipt && visionResult.receipt.vision && (
+                  <React.Fragment>
+                    <div className={`vision-flag-box ${visionResult.receipt.vision.residual_leak_rate > 0 ? "flag-warn" : "flag-ok"}`}>
+                      {visionResult.receipt.vision.residual_leak_rate > 0 ? "⚠️" : "✓"} <strong>Self-Attack Re-OCR Residual Leak:</strong>{" "}
+                      <code>{(visionResult.receipt.vision.residual_leak_rate * 100).toFixed(2)}%</code>{" "}
+                      ({visionResult.receipt.vision.recovered}/{visionResult.receipt.vision.total_masked} recovered)
+                    </div>
+
+                    <div className={`vision-flag-box ${visionResult.receipt.vision.qr_flags.some(q => q.suspicious) ? "flag-warn" : ""}`}>
+                      <strong>QR Code Scan:</strong>{" "}
+                      {visionResult.receipt.vision.qr_flags.length === 0
+                        ? "None detected"
+                        : visionResult.receipt.vision.qr_flags.map((q, i) => (
+                            <div key={i}>
+                              {q.suspicious ? "⚠️ Suspicious heuristic" : "✓ Detected"} — type=<code>{q.payload_type}</code>
+                              {q.reasons && q.reasons.length > 0 ? ` (${q.reasons.join(", ")})` : ""}
+                            </div>
+                          ))}
+                    </div>
+
+                    <div className={`vision-flag-box ${visionResult.receipt.vision.injection_flags.length > 0 ? "flag-warn" : ""}`}>
+                      <strong>Prompt-Injection Heuristic Scan:</strong>{" "}
+                      {visionResult.receipt.vision.injection_flags.length === 0
+                        ? "No known phrases matched"
+                        : visionResult.receipt.vision.injection_flags.map((f, i) => (
+                            <div key={i}>
+                              ⚠️ <code>{f.rule}</code> (severity={f.severity})
+                            </div>
+                          ))}
+                    </div>
+
+                    <div className="vision-latency-grid">
+                      <div className="latency-card">
+                        <span className="lat-label">OCR</span>
+                        <span className="lat-value">{visionResult.timings_ms.ocr} ms</span>
+                      </div>
+                      <div className="latency-card">
+                        <span className="lat-label">Detect+Mask</span>
+                        <span className="lat-value">{visionResult.timings_ms.detect_mask} ms</span>
+                      </div>
+                      <div className="latency-card">
+                        <span className="lat-label">Self-Verify</span>
+                        <span className="lat-value">{visionResult.timings_ms.verify} ms</span>
+                      </div>
+                      <div className="latency-card">
+                        <span className="lat-label">QR+Inj</span>
+                        <span className="lat-value">{visionResult.timings_ms.qr_injection} ms</span>
+                      </div>
+                      <div className="latency-card">
+                        <span className="lat-label">Upstream</span>
+                        <span className="lat-value">{visionResult.timings_ms.upstream} ms</span>
+                      </div>
+                      <div className="latency-card">
+                        <span className="lat-label">Total</span>
+                        <span className="lat-value">{visionResult.timings_ms.total} ms</span>
+                      </div>
+                    </div>
+
+                    <details className="vision-details">
+                      <summary>View X-Vault-Report Receipt & Upstream Summary JSON</summary>
+                      <pre role="region" aria-label="Vision vault report JSON" tabIndex={0} className="code-viewport json-view">
+                        <code>{JSON.stringify(visionResult.receipt, null, 2)}</code>
+                      </pre>
+                    </details>
+                  </React.Fragment>
+                )}
+              </div>
+            </div>
+          </div>
+        </main>
+      )}
 
       {/* TAB 1: LIVE PROXY */}
       {activeTab === "live" && (

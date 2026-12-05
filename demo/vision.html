@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Antardhan Vision Upload | VaultProxy</title>
+  <link rel="stylesheet" href="/demo/console/style.css">
+</head>
+<body>
+  <div class="console-container">
+    <header class="header">
+      <div class="brand-group">
+        <div class="brand-logo" aria-hidden="true">🛡️</div>
+        <div>
+          <div class="brand-title">
+            <h1>VaultProxy <span class="gradient-text">Antardhan Vision</span></h1>
+            <span class="version-badge">v0.3.0 • Local-First</span>
+          </div>
+          <p class="brand-subtitle">Local OCR, Entity Redaction, QR/Injection Scanning &amp; Self-Verify before Upstream LLM</p>
+        </div>
+      </div>
+
+      <div class="status-chips">
+        <div id="visionStatusChip" class="chip">
+          <span class="chip-dot"></span>Vision: Checking...
+        </div>
+        <div id="upstreamChip" class="chip">
+          <span class="chip-dot"></span>Upstream: --
+        </div>
+        <a href="/demo" class="preset-btn" style="text-decoration: none;">Full Judge Console &rarr;</a>
+      </div>
+    </header>
+
+    <main id="main-content" class="tab-content active">
+      <div class="vision-banner-note">
+        <strong>How it works:</strong> Upload, drop, or paste any image (or click a synthetic <code>SAMPLE</code> card).
+        VaultProxy runs OCR locally, masks Aadhaar/PAN/Mobile/Email/IFSC/UPI/Secrets with opaque boxes and tokens,
+        scans QR codes &amp; prompt injections heuristically, re-OCRs the masked PNG to verify 0% residual leaks, sends only the masked image upstream, and restores tokens seamlessly in the reply.
+      </div>
+
+      <section aria-labelledby="sample-heading" class="preset-strip">
+        <h2 id="sample-heading" class="preset-heading">Synthetic Samples:</h2>
+        <div id="sampleButtons" class="preset-buttons"></div>
+      </section>
+
+      <form id="visionForm" class="vision-form" aria-labelledby="vision-form-heading">
+        <h2 id="vision-form-heading" class="visually-hidden">Upload Image for Antardhan Vision Masking</h2>
+
+        <div class="vision-upload-card">
+          <label for="visionFileInput" id="visionDropzone" class="vision-dropzone">
+            <span id="dropzonePrimary" class="dropzone-primary">
+              Choose an Image File, Drag &amp; Drop Here, or Press Ctrl+V to Paste
+            </span>
+            <span id="visionFileHint" class="dropzone-hint">
+              Accepted: PNG, JPG, JPEG, WebP, BMP (max 5 MB). Processed 100% locally before upstream transmission.
+            </span>
+          </label>
+          <input
+            id="visionFileInput"
+            name="image"
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/bmp,image/*"
+            class="visually-hidden"
+            aria-describedby="visionFileHint"
+          >
+
+          <div id="fileSelectedBar" class="vision-file-bar" hidden>
+            <span id="fileMetaText"></span>
+            <button type="button" id="clearImageBtn" class="btn-action-sec">Clear Image</button>
+          </div>
+        </div>
+
+        <fieldset class="vision-fieldset">
+          <legend>Antardhan Pipeline Controls</legend>
+          <div class="switches-group">
+            <label for="swProxy" class="switch-label">
+              <span class="switch-title">VaultProxy Active</span>
+              <input id="swProxy" name="proxy" type="checkbox" checked class="custom-switch">
+            </label>
+            <label for="swMask" class="switch-label">
+              <span class="switch-title">Vision Masking</span>
+              <input id="swMask" name="vision_enabled" type="checkbox" checked class="custom-switch">
+            </label>
+            <label for="swVerify" class="switch-label">
+              <span class="switch-title">Self-Attack Re-OCR</span>
+              <input id="swVerify" name="self_verify" type="checkbox" checked class="custom-switch">
+            </label>
+            <label for="swQr" class="switch-label">
+              <span class="switch-title">QR &amp; Injection Scan</span>
+              <input id="swQr" name="qr_scan" type="checkbox" checked class="custom-switch">
+            </label>
+            <label for="swStrict" class="switch-label">
+              <span class="switch-title">Strict Mode (Fail-Closed 503)</span>
+              <input id="swStrict" name="strict" type="checkbox" class="custom-switch">
+            </label>
+          </div>
+
+          <button type="submit" id="submitBtn" class="btn-execute">
+            <span aria-hidden="true">🛡️</span>
+            <span id="submitBtnText">Scan &amp; Mask Image via Proxy</span>
+          </button>
+        </fieldset>
+
+        <div class="vision-prompt-row">
+          <label for="visionPromptInput" class="field-label">Prompt Sent Alongside Image:</label>
+          <textarea id="visionPromptInput" name="prompt" rows="2" class="vision-prompt-textarea">Summarize the identifiers on this sample document.</textarea>
+        </div>
+      </form>
+
+      <div id="liveAnnouncer" aria-live="polite" class="visually-hidden"></div>
+      <div id="errorAlert" role="alert" class="error-alert" hidden></div>
+
+      <div class="inspection-grid">
+        <section class="glass-card" aria-labelledby="panel1-title">
+          <div class="card-header">
+            <div class="card-title">
+              <span class="step-num" aria-hidden="true">1</span>
+              <h3 id="panel1-title">Original Image &amp; Local OCR</h3>
+            </div>
+            <span class="pill-badge pill-cyan">Local Host Only</span>
+          </div>
+          <div class="card-body">
+            <div id="origPlaceholder" class="code-viewport">
+              Select a picture above (or load a SAMPLE document) to inspect it before upload.
+            </div>
+            <figure id="origFigure" class="vision-image-frame" hidden>
+              <img id="origImg" src="" alt="Original uploaded image preview">
+              <figcaption id="origCaption"></figcaption>
+            </figure>
+
+            <div id="entitiesContainer" hidden>
+              <span class="field-label" id="entitiesHeading">Detected Entities:</span>
+              <div id="entitiesList" class="vision-entity-list"></div>
+              <details class="vision-details">
+                <summary id="ocrSummary">OCR Extracted Text Lines (0)</summary>
+                <pre role="region" aria-labelledby="ocrSummary" tabindex="0" class="code-viewport"><code id="ocrLinesCode"></code></pre>
+              </details>
+            </div>
+          </div>
+        </section>
+
+        <section class="glass-card" aria-labelledby="panel2-title">
+          <div class="card-header">
+            <div class="card-title">
+              <span class="step-num step-cloud" aria-hidden="true">2</span>
+              <h3 id="panel2-title">What Cloud Saw (Masked Image)</h3>
+            </div>
+            <span id="cloudPill" class="pill-badge pill-amber">Upstream LLM View</span>
+          </div>
+          <div class="card-body">
+            <div id="maskedPlaceholder" class="code-viewport">
+              Run a scan to see the opaque redaction boxes sent upstream and raw tokenized reply.
+            </div>
+            <div id="degradedNotice" class="vision-flag-box flag-warn" hidden>
+              ⚠️ <strong>Degraded Fallback:</strong> Vision inspection failed; image omitted before upstream request (<code>[Image omitted: vision inspection failed]</code>).
+            </div>
+            <figure id="maskedFigure" class="vision-image-frame" hidden>
+              <img id="maskedImg" src="" alt="Masked PNG transmitted upstream">
+              <figcaption id="maskedCaption"></figcaption>
+            </figure>
+
+            <div id="upstreamReplyBlock" hidden>
+              <label for="upstreamReplyPre" class="field-label">Raw Assistant Reply Before Restore:</label>
+              <pre id="upstreamReplyPre" role="region" aria-label="Raw tokenized assistant reply" tabindex="0" class="code-viewport"><code id="upstreamReplyCode"></code></pre>
+            </div>
+          </div>
+        </section>
+
+        <section class="glass-card" aria-labelledby="panel3-title">
+          <div class="card-header">
+            <div class="card-title">
+              <span class="step-num step-client" aria-hidden="true">3</span>
+              <h3 id="panel3-title">Restored Reply &amp; Security Audit</h3>
+            </div>
+            <span class="pill-badge pill-emerald">Verify + Restore</span>
+          </div>
+          <div class="card-body">
+            <label for="restoredReplyBox" class="field-label">Final Restored Client Response:</label>
+            <div id="restoredReplyBox" class="code-viewport viewport-emerald">Awaiting execution...</div>
+
+            <div id="securityAuditBlock" hidden>
+              <div id="verifyBox" class="vision-flag-box"></div>
+              <div id="qrBox" class="vision-flag-box"></div>
+              <div id="injBox" class="vision-flag-box"></div>
+
+              <div class="vision-latency-grid">
+                <div class="latency-card"><span class="lat-label">OCR</span><span id="latOcr" class="lat-value">0 ms</span></div>
+                <div class="latency-card"><span class="lat-label">Detect+Mask</span><span id="latDm" class="lat-value">0 ms</span></div>
+                <div class="latency-card"><span class="lat-label">Self-Verify</span><span id="latVer" class="lat-value">0 ms</span></div>
+                <div class="latency-card"><span class="lat-label">QR+Inj</span><span id="latQi" class="lat-value">0 ms</span></div>
+                <div class="latency-card"><span class="lat-label">Upstream</span><span id="latUp" class="lat-value">0 ms</span></div>
+                <div class="latency-card"><span class="lat-label">Total</span><span id="latTot" class="lat-value">0 ms</span></div>
+              </div>
+
+              <details class="vision-details">
+                <summary>View X-Vault-Report Receipt JSON</summary>
+                <pre role="region" aria-label="Vault report JSON" tabindex="0" class="code-viewport json-view"><code id="receiptJsonCode"></code></pre>
+              </details>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (() => {
+      let currentDataUri = "";
+      let currentFileName = "";
+      let currentFileBytes = 0;
+
+      const fileInput = document.getElementById("visionFileInput");
+      const dropzone = document.getElementById("visionDropzone");
+      const dropzonePrimary = document.getElementById("dropzonePrimary");
+      const fileSelectedBar = document.getElementById("fileSelectedBar");
+      const fileMetaText = document.getElementById("fileMetaText");
+      const clearImageBtn = document.getElementById("clearImageBtn");
+      const form = document.getElementById("visionForm");
+      const submitBtn = document.getElementById("submitBtn");
+      const submitBtnText = document.getElementById("submitBtnText");
+      const errorAlert = document.getElementById("errorAlert");
+      const liveAnnouncer = document.getElementById("liveAnnouncer");
+
+      const origPlaceholder = document.getElementById("origPlaceholder");
+      const origFigure = document.getElementById("origFigure");
+      const origImg = document.getElementById("origImg");
+      const origCaption = document.getElementById("origCaption");
+      const entitiesContainer = document.getElementById("entitiesContainer");
+      const entitiesHeading = document.getElementById("entitiesHeading");
+      const entitiesList = document.getElementById("entitiesList");
+      const ocrSummary = document.getElementById("ocrSummary");
+      const ocrLinesCode = document.getElementById("ocrLinesCode");
+
+      const maskedPlaceholder = document.getElementById("maskedPlaceholder");
+      const degradedNotice = document.getElementById("degradedNotice");
+      const maskedFigure = document.getElementById("maskedFigure");
+      const maskedImg = document.getElementById("maskedImg");
+      const maskedCaption = document.getElementById("maskedCaption");
+      const cloudPill = document.getElementById("cloudPill");
+      const upstreamReplyBlock = document.getElementById("upstreamReplyBlock");
+      const upstreamReplyCode = document.getElementById("upstreamReplyCode");
+
+      const restoredReplyBox = document.getElementById("restoredReplyBox");
+      const securityAuditBlock = document.getElementById("securityAuditBlock");
+      const verifyBox = document.getElementById("verifyBox");
+      const qrBox = document.getElementById("qrBox");
+      const injBox = document.getElementById("injBox");
+      const receiptJsonCode = document.getElementById("receiptJsonCode");
+
+      function showError(msg) {
+        if (!msg) {
+          errorAlert.hidden = true;
+          errorAlert.textContent = "";
+          return;
+        }
+        errorAlert.textContent = "⚠️ " + msg;
+        errorAlert.hidden = false;
+      }
+
+      function renderTokenNodes(parentEl, text) {
+        parentEl.textContent = "";
+        const str = typeof text === "string" ? text : JSON.stringify(text, null, 2);
+        const re = /(\[[A-Z_]+_\d+\])/g;
+        let last = 0;
+        let m;
+        while ((m = re.exec(str)) !== null) {
+          if (m.index > last) {
+            parentEl.appendChild(document.createTextNode(str.slice(last, m.index)));
+          }
+          const span = document.createElement("span");
+          span.className = "cloud-token-highlight";
+          span.textContent = m[1];
+          parentEl.appendChild(span);
+          last = re.lastIndex;
+        }
+        if (last < str.length) {
+          parentEl.appendChild(document.createTextNode(str.slice(last)));
+        }
+      }
+
+      function setLoadedImage(dataUri, name, bytes) {
+        currentDataUri = dataUri;
+        currentFileName = name;
+        currentFileBytes = bytes;
+        showError("");
+
+        origImg.src = dataUri;
+        origImg.alt = "Uploaded local image: " + name;
+        origCaption.textContent = "Local unmasked input (" + name + ")";
+        origFigure.hidden = false;
+        origPlaceholder.hidden = true;
+
+        dropzonePrimary.textContent = "Replace Image (Click, Drop, or Ctrl+V Paste)";
+        fileMetaText.textContent = "";
+        const prefix = document.createTextNode("Selected: ");
+        const codeEl = document.createElement("code");
+        codeEl.textContent = name;
+        const suffix = document.createTextNode(" (" + bytes.toLocaleString() + " bytes)");
+        fileMetaText.append(prefix, codeEl, suffix);
+        fileSelectedBar.hidden = false;
+
+        entitiesContainer.hidden = true;
+        maskedPlaceholder.hidden = false;
+        maskedFigure.hidden = true;
+        degradedNotice.hidden = true;
+        upstreamReplyBlock.hidden = true;
+        securityAuditBlock.hidden = true;
+        restoredReplyBox.textContent = "Ready — click \"Scan & Mask Image via Proxy\" above.";
+        liveAnnouncer.textContent = "Loaded " + name + " (" + bytes + " bytes).";
+      }
+
+      function handleBlobOrFile(fileOrBlob, fallbackName) {
+        if (!fileOrBlob) return;
+        const name = fileOrBlob.name || fallbackName || "uploaded-image.png";
+        if (fileOrBlob.type && !fileOrBlob.type.startsWith("image/") && !/\.(png|jpe?g|webp|bmp|gif)$/i.test(name)) {
+          showError("Unsupported file type. Please choose a PNG, JPEG, WebP, or BMP image.");
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => setLoadedImage(String(reader.result || ""), name, fileOrBlob.size || 0);
+        reader.onerror = () => showError("Failed to read image file in browser.");
+        reader.readAsDataURL(fileOrBlob);
+      }
+
+      async function loadStatus() {
+        try {
+          const res = await fetch("/demo/status");
+          if (!res.ok) return;
+          const s = await res.json();
+          const vChip = document.getElementById("visionStatusChip");
+          vChip.className = "chip " + (s.vision_enabled ? "active-green" : "");
+          vChip.textContent = "";
+          const dot1 = document.createElement("span");
+          dot1.className = "chip-dot";
+          vChip.append(dot1, document.createTextNode(s.vision_enabled ? "Vision: ON (" + s.vision_ocr_backend + ")" : "Vision: Policy Controlled"));
+
+          const uChip = document.getElementById("upstreamChip");
+          uChip.textContent = "";
+          const dot2 = document.createElement("span");
+          dot2.className = "chip-dot";
+          uChip.append(dot2, document.createTextNode("Upstream: " + s.upstream_host));
+        } catch (err) {}
+      }
+
+      async function loadSamples() {
+        try {
+          const res = await fetch("/demo/vision-samples");
+          if (!res.ok) return;
+          const data = await res.json();
+          const container = document.getElementById("sampleButtons");
+          container.textContent = "";
+          for (const sample of data.samples || []) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "preset-btn";
+            btn.textContent = "📄 " + sample.label;
+            btn.addEventListener("click", async () => {
+              showError("");
+              try {
+                const imgRes = await fetch(sample.url);
+                if (!imgRes.ok) {
+                  showError("Failed to load sample (" + imgRes.status + ").");
+                  return;
+                }
+                const blob = await imgRes.blob();
+                document.querySelectorAll("#sampleButtons .preset-btn").forEach((b) => b.classList.remove("active"));
+                btn.classList.add("active");
+                handleBlobOrFile(blob, sample.filename);
+              } catch (e) {
+                showError("Error loading sample image: " + e.message);
+              }
+            });
+            container.appendChild(btn);
+          }
+        } catch (err) {}
+      }
+
+      fileInput.addEventListener("change", (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (f) handleBlobOrFile(f, f.name);
+      });
+
+      dropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropzone.classList.add("dragging");
+      });
+      dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragging"));
+      dropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropzone.classList.remove("dragging");
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) handleBlobOrFile(f, f.name);
+      });
+
+      window.addEventListener("paste", (e) => {
+        const items = e.clipboardData && e.clipboardData.items;
+        if (!items) return;
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].type && items[i].type.startsWith("image/")) {
+            const f = items[i].getAsFile();
+            if (f) {
+              e.preventDefault();
+              handleBlobOrFile(f, "pasted-image.png");
+              break;
+            }
+          }
+        }
+      });
+
+      clearImageBtn.addEventListener("click", () => {
+        currentDataUri = "";
+        currentFileName = "";
+        currentFileBytes = 0;
+        fileInput.value = "";
+        origFigure.hidden = true;
+        origPlaceholder.hidden = false;
+        fileSelectedBar.hidden = true;
+        dropzonePrimary.textContent = "Choose an Image File, Drag & Drop Here, or Press Ctrl+V to Paste";
+        entitiesContainer.hidden = true;
+        maskedPlaceholder.hidden = false;
+        maskedFigure.hidden = true;
+        degradedNotice.hidden = true;
+        upstreamReplyBlock.hidden = true;
+        securityAuditBlock.hidden = true;
+        restoredReplyBox.textContent = "Awaiting execution...";
+        document.querySelectorAll("#sampleButtons .preset-btn").forEach((b) => b.classList.remove("active"));
+        showError("");
+        liveAnnouncer.textContent = "Cleared selected image.";
+      });
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!currentDataUri) {
+          showError("Please choose, drop, paste, or click a SAMPLE image first.");
+          fileInput.focus();
+          return;
+        }
+        submitBtn.disabled = true;
+        submitBtn.classList.add("loading");
+        submitBtnText.textContent = "Masking Locally...";
+        showError("");
+        liveAnnouncer.textContent = "Processing image locally with Antardhan...";
+
+        try {
+          const res = await fetch("/demo/vision-run", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              image_data_uri: currentDataUri,
+              prompt: document.getElementById("visionPromptInput").value,
+              proxy: document.getElementById("swProxy").checked,
+              vision_enabled: document.getElementById("swMask").checked,
+              self_verify: document.getElementById("swVerify").checked,
+              qr_scan: document.getElementById("swQr").checked,
+              strict: document.getElementById("swStrict").checked,
+            }),
+          });
+          const data = await res.json().catch(() => ({ detail: res.statusText }));
+          if (!res.ok) {
+            const msg = data.detail || (data.error && data.error.message) || "Vision request failed.";
+            showError("HTTP " + res.status + ": " + msg);
+            liveAnnouncer.textContent = "Stopped with HTTP " + res.status + ".";
+            return;
+          }
+
+          // Panel 1: Entities + OCR lines
+          const ents = data.entities || [];
+          entitiesHeading.textContent = "Masked Entities (" + ents.length + "):";
+          entitiesList.textContent = "";
+          if (ents.length === 0) {
+            const none = document.createElement("div");
+            none.className = "vision-flag-box";
+            none.textContent = "No structured sensitive entities matched.";
+            entitiesList.appendChild(none);
+          } else {
+            for (const ent of ents) {
+              const row = document.createElement("div");
+              row.className = "vision-entity-row";
+              const left = document.createElement("span");
+              const strong = document.createElement("strong");
+              strong.textContent = ent.token;
+              left.append(strong, document.createTextNode(" (" + ent.type + ")"));
+              const right = document.createElement("span");
+              right.textContent = "bbox=(" + ent.bbox.join(", ") + ")";
+              row.append(left, right);
+              entitiesList.appendChild(row);
+            }
+          }
+          const lines = data.ocr_lines || [];
+          ocrSummary.textContent = "OCR Extracted Text Lines (" + lines.length + ")";
+          ocrLinesCode.textContent = lines.length
+            ? lines.map((l, idx) => `[${idx + 1}] (${l.confidence.toFixed(2)}) ${l.text}`).join("\n")
+            : "(no text extracted)";
+          entitiesContainer.hidden = false;
+
+          // Panel 2: Masked image & raw upstream reply
+          maskedPlaceholder.hidden = true;
+          const isDegraded = data.receipt && data.receipt.degraded;
+          degradedNotice.hidden = !isDegraded;
+          if (!isDegraded) {
+            maskedImg.src = data.masked_image_data_uri;
+            maskedImg.alt = data.proxy_used
+              ? "Masked PNG sent upstream with black boxes and Vault tokens"
+              : "Unmasked raw image leaked upstream";
+            maskedCaption.textContent = data.proxy_used
+              ? "Redacted PNG sent upstream (" + data.masked_image_bytes.toLocaleString() + " bytes)"
+              : "⚠️ Protection bypassed — raw unmasked image transmitted!";
+            maskedFigure.hidden = false;
+          } else {
+            maskedFigure.hidden = true;
+          }
+          cloudPill.className = "pill-badge " + (data.proxy_used ? "pill-amber" : "pill-red");
+          cloudPill.textContent = data.proxy_used ? "Upstream LLM View" : "Unprotected Leak";
+          renderTokenNodes(upstreamReplyCode, data.upstream_raw_reply || "(empty reply)");
+          upstreamReplyBlock.hidden = false;
+
+          // Panel 3: Restored reply, verifier, flags, latencies
+          restoredReplyBox.textContent = data.restored_reply || "";
+          const v = (data.receipt && data.receipt.vision) || {};
+          const leakPct = ((v.residual_leak_rate || 0) * 100).toFixed(2);
+          verifyBox.className = "vision-flag-box " + ((v.residual_leak_rate || 0) > 0 ? "flag-warn" : "flag-ok");
+          verifyBox.textContent =
+            ((v.residual_leak_rate || 0) > 0 ? "⚠️ " : "✓ ") +
+            "Self-Attack Re-OCR Residual Leak: " + leakPct + "% (" + (v.recovered || 0) + "/" + (v.total_masked || 0) + " recovered)";
+
+          const qrFlags = v.qr_flags || [];
+          qrBox.className = "vision-flag-box " + (qrFlags.some((q) => q.suspicious) ? "flag-warn" : "");
+          qrBox.textContent = qrFlags.length === 0
+            ? "QR Code Scan: None detected"
+            : "QR Code Scan: " + qrFlags.map((q) => (q.suspicious ? "⚠️ Suspicious (" : "✓ Clear (") + q.payload_type + (q.reasons && q.reasons.length ? ": " + q.reasons.join(", ") : "") + ")").join(" | ");
+
+          const injFlags = v.injection_flags || [];
+          injBox.className = "vision-flag-box " + (injFlags.length > 0 ? "flag-warn" : "");
+          injBox.textContent = injFlags.length === 0
+            ? "Prompt-Injection Heuristic Scan: No known phrases matched"
+            : "Prompt-Injection Heuristic Scan: " + injFlags.map((f) => "⚠️ " + f.rule + " (severity=" + f.severity + ")").join(" | ");
+
+          const tm = data.timings_ms || {};
+          document.getElementById("latOcr").textContent = (tm.ocr ?? 0) + " ms";
+          document.getElementById("latDm").textContent = (tm.detect_mask ?? 0) + " ms";
+          document.getElementById("latVer").textContent = (tm.verify ?? 0) + " ms";
+          document.getElementById("latQi").textContent = (tm.qr_injection ?? 0) + " ms";
+          document.getElementById("latUp").textContent = (tm.upstream ?? 0) + " ms";
+          document.getElementById("latTot").textContent = (tm.total ?? 0) + " ms";
+
+          receiptJsonCode.textContent = JSON.stringify(data.receipt, null, 2);
+          securityAuditBlock.hidden = false;
+          liveAnnouncer.textContent = "Scan complete in " + (tm.total ?? 0) + " ms.";
+        } catch (err) {
+          showError("Network error: " + err.message);
+          liveAnnouncer.textContent = "Network error communicating with VaultProxy.";
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.classList.remove("loading");
+          submitBtnText.textContent = "Scan & Mask Image via Proxy";
+        }
+      });
+
+      loadStatus();
+      loadSamples();
+      setInterval(loadStatus, 4000);
+    })();
+  </script>
+</body>
+</html>
