@@ -52,11 +52,15 @@ def test_demo_simulate_endpoint():
 
 
 def test_demo_benchmark_endpoint():
+    from pathlib import Path
+
     with patch.object(settings, "DEMO_MODE", True):
         res = client.get("/demo/benchmark")
         assert res.status_code == 200
         data = res.json()
         assert "metrics" in data or "error" in data
+        if Path("bench/vision_results.json").is_file():
+            assert "vision_benchmark" in data
 
 
 def test_demo_stream_trace_endpoint():
@@ -105,6 +109,13 @@ def test_demo_vision_samples_and_run():
         page_res = client.get("/demo/vision")
         assert page_res.status_code == 200
         assert "Antardhan Vision" in page_res.text
+        assert "unpkg.com" not in page_res.text
+
+        demo_res = client.get("/demo")
+        assert demo_res.status_code == 200
+        assert "Antardhan Vision" in demo_res.text
+        assert client.get("/demo/console/app.js").status_code == 200
+        assert client.get("/demo/console/style.css").status_code == 200
 
         file_res = client.get("/demo/vision-samples/01_sample_bank_statement.png")
         assert file_res.status_code == 200

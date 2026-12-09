@@ -1,435 +1,959 @@
-// VaultProxy Judge Console Controller
-let debounceTimer = null;
+const VALID_TABS = new Set([
+  "vision",
+  "live",
+  "compare",
+  "gemma",
+  "failure",
+  "streaming",
+  "benchmark",
+]);
 
-document.addEventListener("DOMContentLoaded", () => {
-  fetchStatus();
-  setInterval(fetchStatus, 4000);
-  loadPreset("loan");
-});
-
-function switchTab(tabId) {
-  document.querySelectorAll(".nav-tab").forEach((btn) => btn.classList.remove("active"));
-  document.querySelectorAll(".tab-content").forEach((ct) => ct.classList.remove("active"));
-
-  if (event && event.currentTarget) {
-    event.currentTarget.classList.add("active");
+function generateDynamicAadhaar() {
+  const dTable = [
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+    [1, 2, 3, 4, 0, 6, 7, 8, 9, 5],
+    [2, 3, 4, 0, 1, 7, 8, 9, 5, 6],
+    [3, 4, 0, 1, 2, 8, 9, 5, 6, 7],
+    [4, 0, 1, 2, 3, 9, 5, 6, 7, 8],
+    [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
+    [6, 5, 9, 8, 7, 1, 0, 4, 3, 2],
+    [7, 6, 5, 9, 8, 2, 1, 0, 4, 3],
+    [8, 7, 6, 5, 9, 3, 2, 1, 0, 4],
+    [9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+  ];
+  const pTable = [
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+    [1, 5, 7, 6, 2, 8, 3, 0, 9, 4],
+    [5, 8, 0, 3, 7, 9, 6, 1, 4, 2],
+    [8, 9, 1, 6, 0, 4, 3, 5, 2, 7],
+    [9, 4, 5, 3, 1, 2, 6, 8, 7, 0],
+    [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
+    [2, 7, 9, 3, 8, 0, 6, 4, 1, 5],
+    [7, 0, 4, 6, 9, 1, 3, 2, 5, 8],
+  ];
+  const invTable = [0, 4, 3, 2, 1, 5, 6, 7, 8, 9];
+  const prefix = "36759834120";
+  let c = 0;
+  const rev = prefix.split("").reverse();
+  for (let i = 0; i < rev.length; i += 1) {
+    c = dTable[c][pTable[(i + 1) % 8][Number(rev[i])]];
   }
-  
-  const targetTab = document.getElementById(`tab-${tabId}`);
-  if (targetTab) {
-    targetTab.classList.add("active");
-  }
+  return prefix + String(invTable[c]);
+}
 
-  if (tabId === "benchmark") {
-    loadBenchmark();
+const TEXT_PRESETS = {
+  loan: () =>
+    `Hello, I am applying for a personal loan. My name is Sample Customer, Aadhaar is ${generateDynamicAadhaar()}, PAN is ABCPB1234F, IFSC SBIN0001234, and mobile is 9876543210. Pay fee to sample@oksbi.`,
+  hinglish: () =>
+    `Bhai friend ko bolo 9876543210 pe call kare. Uska PAN number XYZPH9876K and Aadhaar ${generateDynamicAadhaar()} verify karna hai.`,
+  devops: () =>
+    `[ERROR] Deploy check failed! Sample AWS key AKIAIOSFODNN7EXAMPLE leaked in log. GitHub PAT: github_pat_11AAAAAAA0123456789012_abcdefghijklmnopqrstuvwxyz. Contact: devsec@example.com`,
+  negatives: () =>
+    `Order ID 123456789012 processed. Invalid checksum 367598341209 and invalid PAN ABCXX1234F must not trigger. Product code SBIN1001234 is not IFSC.`,
+  bengali: () =>
+    `আমার আধার নম্বর ৩৬৭৫৯৮৩৪১২০৩ এবং মোবাইল ৯৮৭৬৫৪৩২১০।`,
+};
+
+function el(tag, className = "", text = "") {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== "") node.textContent = text;
+  return node;
+}
+
+function renderTokenNodes(targetEl, rawText) {
+  targetEl.textContent = "";
+  const str = typeof rawText === "string" ? rawText : JSON.stringify(rawText, null, 2);
+  const tokenRe = /(\[[A-Z_]+_\d+\])/g;
+  let last = 0;
+  let m;
+  while ((m = tokenRe.exec(str)) !== null) {
+    if (m.index > last) {
+      targetEl.appendChild(document.createTextNode(str.slice(last, m.index)));
+    }
+    targetEl.appendChild(el("span", "token-pill", m[1]));
+    last = tokenRe.lastIndex;
+  }
+  if (last < str.length) {
+    targetEl.appendChild(document.createTextNode(str.slice(last)));
   }
 }
 
-async function fetchStatus() {
+function announce(msg) {
+  const region = document.getElementById("liveAnnouncer");
+  if (region) region.textContent = msg;
+}
+
+function setBannerError(node, msg) {
+  if (!msg) {
+    node.hidden = true;
+    node.textContent = "";
+    return;
+  }
+  node.textContent = "⚠️ " + msg;
+  node.hidden = false;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Theme Switcher (System / Light / Dark synced via <meta name="color-scheme">) */
+/* -------------------------------------------------------------------------- */
+function initThemeControl() {
+  const select = document.getElementById("themeSelect");
+  const meta = document.querySelector('meta[name="color-scheme"]');
+
+  function syncSelectFromStorage() {
+    let saved = null;
+    try {
+      saved = localStorage.getItem("vp-color-scheme");
+    } catch (_) {}
+    const mode = saved === "light" || saved === "dark" ? saved : "system";
+    select.value = mode;
+    meta.content = mode === "system" ? "light dark" : mode;
+  }
+
+  select.addEventListener("change", () => {
+    const val = select.value;
+    try {
+      if (val === "system") {
+        localStorage.removeItem("vp-color-scheme");
+      } else {
+        localStorage.setItem("vp-color-scheme", val);
+      }
+    } catch (_) {}
+    meta.content = val === "system" ? "light dark" : val;
+  });
+
+  window.addEventListener("storage", (event) => {
+    if (event.key === "vp-color-scheme") syncSelectFromStorage();
+  });
+
+  syncSelectFromStorage();
+}
+
+/* -------------------------------------------------------------------------- */
+/* Navigation & Runtime Telemetry                                             */
+/* -------------------------------------------------------------------------- */
+const state = {
+  activeTab: "vision",
+  visionDataUri: "",
+  visionFileName: "",
+  visionFileBytes: 0,
+  visionRestoredText: "",
+  analyzeTimer: null,
+};
+
+function switchTab(tabId, { pushUrl = true } = {}) {
+  const resolved = VALID_TABS.has(tabId) ? tabId : "vision";
+  state.activeTab = resolved;
+
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    const isActive = btn.dataset.tab === resolved;
+    btn.setAttribute("aria-pressed", String(isActive));
+  });
+
+  document.querySelectorAll(".workspace-view").forEach((panel) => {
+    panel.hidden = panel.id !== `panel-${resolved}`;
+  });
+
+  if (pushUrl) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", resolved);
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }
+
+  if (resolved === "benchmark") {
+    loadBenchmarks();
+  }
+}
+
+async function refreshStatus() {
   try {
     const res = await fetch("/demo/status");
     if (!res.ok) return;
-    const data = await res.json();
+    const s = await res.json();
 
-    document.getElementById("chipGemmaBackend").innerHTML = `<span class="chip-dot"></span>Gemma: ${data.gemma_backend}`;
+    const vChip = document.getElementById("chipVision");
+    const vText = document.getElementById("chipVisionText");
+    vChip.className = "telemetry-chip " + (s.vision_enabled ? "is-ok" : "");
+    vText.textContent = s.vision_enabled
+      ? `Vision: ON (${s.vision_ocr_backend})`
+      : "Vision: Policy Controlled";
 
-    const reachEl = document.getElementById("chipReachable");
-    if (data.reachable) {
-      reachEl.innerHTML = `<span class="chip-dot"></span>Status: ${data.model_name} (Ready)`;
-      reachEl.className = "chip active-green";
-    } else {
-      reachEl.innerHTML = `<span class="chip-dot"></span>Status: ${data.gemma_backend === "off" ? "Off" : "Unreachable"}`;
-      reachEl.className = data.gemma_backend === "off" ? "chip" : "chip active-red";
+    const gChip = document.getElementById("chipGemma");
+    const gText = document.getElementById("chipGemmaText");
+    gChip.className = "telemetry-chip " + (s.reachable ? "is-ok" : "is-warn");
+    gText.textContent = `Gemma SLM: ${s.model_name} ${s.reachable ? "(Ready)" : "(Offline)"}`;
+
+    document.getElementById("chipStrictText").textContent =
+      `Strict: ${s.strict_mode ? "ON" : "OFF"}`;
+    document.getElementById("chipUpstreamText").textContent =
+      `Upstream: ${s.upstream_host}`;
+
+    const simBadge = document.getElementById("simStatusBadge");
+    if (simBadge) {
+      simBadge.className = `status-tag ${s.simulated_gemma_down ? "tag-danger" : "tag-ok"}`;
+      simBadge.textContent = s.simulated_gemma_down
+        ? "Status: ⚠️ Simulated Timeout"
+        : "Status: ✓ Normal";
     }
+  } catch (_) {}
+}
 
-    document.getElementById("chipStrict").innerHTML = `<span class="chip-dot"></span>Strict: ${data.strict_mode}`;
-    document.getElementById("chipDemo").innerHTML = `<span class="chip-dot"></span>Demo: ${data.demo_mode ? "ON" : "OFF"}`;
-    document.getElementById("chipUpstream").innerHTML = `<span class="chip-dot"></span>Upstream: ${data.upstream_host}`;
-  } catch (e) {
-    console.error("Status fetch failed", e);
+/* -------------------------------------------------------------------------- */
+/* Workspace 1: Antardhan Vision (Image Upload + QR/Injection + Verify)        */
+/* -------------------------------------------------------------------------- */
+function initVisionWorkspace() {
+  const dropzone = document.getElementById("visionDropzone");
+  const dropTitle = document.getElementById("dropzoneTitle");
+  const fileInput = document.getElementById("visionFileInput");
+  const fileBar = document.getElementById("visionFileBar");
+  const fileMeta = document.getElementById("visionFileMeta");
+  const clearBtn = document.getElementById("visionClearBtn");
+  const form = document.getElementById("visionForm");
+  const submitBtn = document.getElementById("visionSubmitBtn");
+  const submitLabel = document.getElementById("visionSubmitLabel");
+  const errorAlert = document.getElementById("visionErrorAlert");
+
+  const origEmpty = document.getElementById("vOrigEmpty");
+  const origFigure = document.getElementById("vOrigFigure");
+  const origImg = document.getElementById("vOrigImg");
+  const origCaption = document.getElementById("vOrigCaption");
+  const entitiesWrap = document.getElementById("vEntitiesWrap");
+  const entitiesCount = document.getElementById("vEntitiesCount");
+  const entitiesList = document.getElementById("vEntitiesList");
+  const ocrSummary = document.getElementById("vOcrSummary");
+  const ocrCode = document.getElementById("vOcrCode");
+
+  const maskedEmpty = document.getElementById("vMaskedEmpty");
+  const degradedBanner = document.getElementById("vDegradedBanner");
+  const maskedFigure = document.getElementById("vMaskedFigure");
+  const maskedImg = document.getElementById("vMaskedImg");
+  const maskedCaption = document.getElementById("vMaskedCaption");
+  const cloudTag = document.getElementById("vCloudTag");
+  const upstreamWrap = document.getElementById("vUpstreamReplyWrap");
+  const upstreamCode = document.getElementById("vUpstreamCode");
+
+  const restoredCode = document.getElementById("vRestoredCode");
+  const copyRestoredBtn = document.getElementById("vCopyRestoredBtn");
+  const auditWrap = document.getElementById("vAuditWrap");
+  const verifyCallout = document.getElementById("vVerifyCallout");
+  const qrCallout = document.getElementById("vQrCallout");
+  const injCallout = document.getElementById("vInjCallout");
+  const receiptCode = document.getElementById("vReceiptCode");
+
+  function setImage(dataUri, name, bytes) {
+    state.visionDataUri = dataUri;
+    state.visionFileName = name;
+    state.visionFileBytes = bytes;
+    state.visionRestoredText = "";
+
+    setBannerError(errorAlert, "");
+    origImg.src = dataUri;
+    origImg.alt = `Uploaded local image: ${name}`;
+    origCaption.textContent = `Local input (${name})`;
+    origEmpty.hidden = true;
+    origFigure.hidden = false;
+
+    dropTitle.textContent = "Replace image (click, drop, or press Ctrl+V)";
+    fileMeta.textContent = `Selected: ${name} (${bytes.toLocaleString()} bytes)`;
+    fileBar.hidden = false;
+
+    entitiesWrap.hidden = true;
+    maskedEmpty.hidden = false;
+    maskedFigure.hidden = true;
+    degradedBanner.hidden = true;
+    upstreamWrap.hidden = true;
+    auditWrap.hidden = true;
+    copyRestoredBtn.hidden = true;
+    restoredCode.textContent = 'Ready — click "Scan & Mask Image".';
+    announce(`Loaded image ${name}, ${bytes} bytes.`);
   }
-}
 
-// Verhoeff checksum algorithm for dynamic fake Aadhaar generation
-const d_table = [
-  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
-  [1, 2, 3, 4, 0, 6, 7, 8, 9, 5],
-  [2, 3, 4, 0, 1, 7, 8, 9, 5, 6],
-  [3, 4, 0, 1, 2, 8, 9, 5, 6, 7],
-  [4, 0, 1, 2, 3, 9, 5, 6, 7, 8],
-  [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
-  [6, 5, 9, 8, 7, 1, 0, 4, 3, 2],
-  [7, 6, 5, 9, 8, 2, 1, 0, 4, 3],
-  [8, 7, 6, 5, 9, 3, 2, 1, 0, 4],
-  [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
-];
-const p_table = [
-  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
-  [1, 5, 7, 6, 2, 8, 3, 0, 9, 4],
-  [5, 8, 0, 3, 7, 9, 6, 1, 4, 2],
-  [8, 9, 1, 6, 0, 4, 3, 5, 2, 7],
-  [9, 4, 5, 3, 1, 2, 6, 8, 7, 0],
-  [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
-  [2, 7, 9, 3, 8, 0, 6, 4, 1, 5],
-  [7, 0, 4, 6, 9, 1, 3, 2, 5, 8]
-];
-const inv_table = [0, 4, 3, 2, 1, 5, 6, 7, 8, 9];
-
-function generateVerhoeff(prefix) {
-  let c = 0;
-  const reversed = prefix.split("").reverse();
-  for (let i = 0; i < reversed.length; i++) {
-    c = d_table[c][p_table[(i + 1) % 8][parseInt(reversed[i])]];
-  }
-  return inv_table[c];
-}
-
-function generateDynamicAadhaar() {
-  const prefix = "36759834120";
-  const check = generateVerhoeff(prefix);
-  return prefix + check;
-}
-
-function loadPreset(key, evt) {
-  if (evt && evt.currentTarget) {
-    document.querySelectorAll(".preset-btn").forEach(b => b.classList.remove("active"));
-    evt.currentTarget.classList.add("active");
-  }
-
-  const aadhaar = generateDynamicAadhaar();
-  const presets = {
-    loan: `Hello, I am applying for a personal loan. My name is Rajesh Sharma, residing at Flat 402, Green Glen Layout, Bellandur, Bengaluru. My Aadhaar is ${aadhaar}, PAN is ABCPB1234F, and mobile is 9876543210. Pay processing fee to rajesh@oksbi.`,
-    hinglish: `Bhai Vikram ko bolo 9876543210 pe call kare. Uska PAN number XYZPH9876K and Aadhaar ${aadhaar} verify karna hai.`,
-    devops: `[ERROR] Production deploy failed! AWS key AKIAIOSFODNN7EXAMPLE leaked in log file. GitHub PAT token: github_pat_11AAAAAAA0123456789012_abcdefghijklmnopqrstuvwxyz. Admin email: devsec@company.in`,
-    negatives: `Order ID 123456789012 was processed. Invalid check number 367598341209 and bad PAN ABCXX1234F should be ignored. Product code SBIN1001234 is not IFSC.`,
-    bengali: `আমার আধার নম্বর ৩৬৭৫৯৮৩৪১২০৩ এবং মোবাইল ৯৮Nz৪৩২১০।`.replace("Nz", "৭৬৫")
-  };
-
-  const text = presets[key] || "";
-  document.getElementById("liveInput").value = text;
-  runAnalyze();
-}
-
-function debounceAnalyze() {
-  clearTimeout(debounceTimer);
-  debounceTimer = setTimeout(runAnalyze, 250);
-}
-
-async function runAnalyze() {
-  const text = document.getElementById("liveInput").value;
-  const useGemma = document.getElementById("toggleGemma").checked;
-
-  try {
-    const res = await fetch("/demo/analyze", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, use_gemma: useGemma })
-    });
-    if (!res.ok) {
-      console.error("Analyze error status:", res.status);
+  function loadFileBlob(blob, fallbackName) {
+    if (!blob) return;
+    const name = blob.name || fallbackName || "uploaded-image.png";
+    if (
+      blob.type &&
+      !blob.type.startsWith("image/") &&
+      !/\.(png|jpe?g|webp|bmp|gif)$/i.test(name)
+    ) {
+      setBannerError(
+        errorAlert,
+        "Unsupported file format. Choose PNG, JPEG, WebP, or BMP.",
+      );
       return;
     }
-    const data = await res.json();
-    renderSpans(text, data.spans);
-  } catch (e) {
-    console.error("Analyze error", e);
-  }
-}
-
-function renderSpans(text, spans) {
-  const box = document.getElementById("spanHighlightBox");
-  if (!spans || spans.length === 0) {
-    box.textContent = text || "No entities detected.";
-    return;
+    const reader = new FileReader();
+    reader.onload = () => setImage(String(reader.result || ""), name, blob.size || 0);
+    reader.onerror = () => setBannerError(errorAlert, "Could not read file in browser.");
+    reader.readAsDataURL(blob);
   }
 
-  let html = "";
-  let lastIdx = 0;
+  async function fetchSamples() {
+    try {
+      const res = await fetch("/demo/vision-samples");
+      if (!res.ok) return;
+      const data = await res.json();
+      const row = document.getElementById("visionSampleButtons");
+      row.textContent = "";
+      for (const sample of data.samples || []) {
+        const btn = el("button", "preset-btn", `📄 ${sample.label}`);
+        btn.type = "button";
+        btn.addEventListener("click", async () => {
+          setBannerError(errorAlert, "");
+          try {
+            const imgRes = await fetch(sample.url);
+            if (!imgRes.ok) {
+              setBannerError(errorAlert, `Sample load failed (HTTP ${imgRes.status}).`);
+              return;
+            }
+            const blob = await imgRes.blob();
+            row.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+            loadFileBlob(blob, sample.filename);
+          } catch (err) {
+            setBannerError(errorAlert, `Failed loading sample: ${err.message}`);
+          }
+        });
+        row.appendChild(btn);
+      }
+    } catch (_) {}
+  }
 
-  spans.forEach((span) => {
-    html += escapeHtml(text.substring(lastIdx, span.start));
-    const entityText = escapeHtml(text.substring(span.start, span.end));
-    const srcUpper = (span.source || "").toUpperCase();
-    let srcClass = "src-slm";
-    if (srcUpper === "RULE") srcClass = "src-rule";
-    else if (srcUpper === "GEMMA") srcClass = "src-gemma";
-    else if (srcUpper === "HEURISTIC") srcClass = "src-heuristic";
-    const srcLabel = span.source;
-    const tagClass = `tag-${span.type}`;
-    const chkText = span.type === "AADHAAR" ? ` (Verhoeff: ${span.checksum_valid ? 'Valid' : 'Invalid'})` : "";
-
-    html += `<span class="span-tag ${tagClass}" title="Type: ${span.type} | Source: ${span.source} | Score: ${span.score}">${entityText}<span class="src-badge ${srcClass}">${srcLabel}</span>${chkText}</span>`;
-    lastIdx = span.end;
+  fileInput.addEventListener("change", (event) => {
+    const f = event.target.files && event.target.files[0];
+    if (f) loadFileBlob(f, f.name);
   });
 
-  html += escapeHtml(text.substring(lastIdx));
-  box.innerHTML = html;
-}
+  dropzone.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    dropzone.classList.add("is-dragging");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("is-dragging"));
+  dropzone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    dropzone.classList.remove("is-dragging");
+    const f = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+    if (f) loadFileBlob(f, f.name);
+  });
 
-function escapeHtml(str) {
-  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-async function runLiveRequest() {
-  const btn = document.getElementById("btnRunRequest");
-  const text = document.getElementById("liveInput").value;
-  const proxy = document.getElementById("toggleProxy").checked;
-  const useGemma = document.getElementById("toggleGemma").checked;
-  const strict = document.getElementById("toggleStrict").checked;
-  const stream = document.getElementById("toggleStream").checked;
-
-  btn.classList.add("loading");
-  btn.innerHTML = `<span class="btn-icon">⏳</span> Processing Proxy Request...`;
-
-  document.getElementById("liveCloudSaw").textContent = "Encrypting & tokenizing payload for cloud upstream...";
-  document.getElementById("liveRestoredReply").textContent = "Awaiting response & restoring tokenized values...";
-
-  try {
-    const res = await fetch("/demo/run", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, proxy, use_gemma: useGemma, strict, stream })
-    });
-
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({ detail: res.statusText }));
-      const detailMsg = errData.detail || "Proxy server request error";
-      document.getElementById("liveCloudSaw").textContent = `Request terminated with status ${res.status}`;
-      document.getElementById("liveRestoredReply").innerHTML = `<div class="text-danger"><strong>HTTP ${res.status} Error:</strong><br>${escapeHtml(detailMsg)}</div>`;
-      return;
-    }
-
-    const data = await res.json();
-
-    // Highlight masked tokens in cloud saw HTML
-    let cloudSawHtml = escapeHtml(data.cloud_saw);
-    cloudSawHtml = cloudSawHtml.replace(/(\\[[A-Z_]+_\d+\\])/g, '<span class="cloud-token-highlight">$1</span>');
-    document.getElementById("liveCloudSaw").innerHTML = cloudSawHtml;
-
-    document.getElementById("liveRestoredReply").textContent = data.restored_reply;
-    document.getElementById("liveReceipt").textContent = JSON.stringify(data.receipt, null, 2);
-
-    document.getElementById("timeRules").textContent = `${data.timings_ms.rules} ms`;
-    document.getElementById("timeGemma").textContent = `${data.timings_ms.gemma} ms`;
-    document.getElementById("timeUpstream").textContent = `${data.timings_ms.upstream} ms`;
-    document.getElementById("timeRestore").textContent = `${data.timings_ms.restore} ms`;
-  } catch (e) {
-    document.getElementById("liveRestoredReply").innerHTML = `<div class="text-danger">Network Error: ${escapeHtml(e.message)}</div>`;
-  } finally {
-    btn.classList.remove("loading");
-    btn.innerHTML = `<span class="btn-icon">🚀</span> Execute Proxy Request`;
-  }
-}
-
-async function runGemmaImpact() {
-  const text = document.getElementById("liveInput").value;
-  
-  document.getElementById("gemmaImpactRules").textContent = "Running baseline regex analysis...";
-  document.getElementById("gemmaImpactCombo").textContent = "Running combined Gemma SLM evaluation...";
-
-  try {
-    const resRules = await fetch("/demo/analyze", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, use_gemma: false })
-    });
-    const dataRules = await resRules.json();
-
-    const resCombo = await fetch("/demo/analyze", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, use_gemma: true })
-    });
-    const dataCombo = await resCombo.json();
-
-    document.getElementById("gemmaImpactRules").textContent = JSON.stringify(dataRules.spans, null, 2);
-    document.getElementById("gemmaImpactCombo").textContent = JSON.stringify(dataCombo.spans, null, 2);
-
-    const rulesCount = dataRules.spans.length;
-    const comboCount = dataCombo.spans.length;
-    const gemmaFound = dataCombo.spans.filter(s => s.source === "gemma").length;
-
-    document.getElementById("gemmaSummaryText").innerHTML = `
-      <strong>Analysis Result:</strong> Baseline regex extracted <strong>${rulesCount}</strong> spans.<br>
-      Combined engine extracted <strong>${comboCount}</strong> spans (including <strong>${gemmaFound}</strong> complex/ambiguous spans captured by Gemma SLM).
-    `;
-  } catch (e) {
-    console.error("Gemma impact evaluation failed", e);
-  }
-}
-
-async function runCompareTest() {
-  const text = document.getElementById("liveInput").value;
-
-  document.getElementById("compareRawCloud").textContent = "Executing raw request (Proxy OFF)...";
-  document.getElementById("compareMaskedCloud").textContent = "Executing tokenized request (Proxy ON)...";
-
-  try {
-    const rawRes = await fetch("/demo/run", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, proxy: false, stream: false })
-    });
-    const rawData = await rawRes.json();
-    document.getElementById("compareRawCloud").textContent = rawData.cloud_saw;
-
-    const maskedRes = await fetch("/demo/run", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, proxy: true, stream: false })
-    });
-    const maskedData = await maskedRes.json();
-    
-    let cloudSawHtml = escapeHtml(maskedData.cloud_saw);
-    cloudSawHtml = cloudSawHtml.replace(/(\\[[A-Z_]+_\d+\\])/g, '<span class="cloud-token-highlight">$1</span>');
-    document.getElementById("compareMaskedCloud").innerHTML = cloudSawHtml;
-  } catch (e) {
-    console.error("Compare test failed", e);
-  }
-}
-
-async function runStreamTrace() {
-  const text = document.getElementById("liveInput").value;
-  const tbody = document.getElementById("traceTableBody");
-  tbody.innerHTML = `<tr><td colspan="4" class="empty-row">Connecting to stream trace...</td></tr>`;
-
-  try {
-    const res = await fetch("/demo/stream-trace", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text })
-    });
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let step = 1;
-    tbody.innerHTML = "";
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      const chunkStr = decoder.decode(value);
-      const lines = chunkStr.split("\n");
-
-      for (let line of lines) {
-        line = line.strip ? line.strip() : line.trim();
-        if (!line.startsWith("data: ")) continue;
-        const payloadStr = line.substring(6).trim();
-        if (payloadStr === "[DONE]") break;
-
-        try {
-          const item = JSON.parse(payloadStr);
-          const tr = document.createElement("tr");
-          const chunkDisp = escapeHtml(item.upstream_chunk || "—");
-          const bufferDisp = item.held_buffer ? `<span class="held-buffer-tag">${escapeHtml(item.held_buffer)}</span>` : "—";
-          const emittedDisp = item.emitted ? `<span class="emitted-tag">${escapeHtml(item.emitted)}</span>` : "—";
-
-          tr.innerHTML = `
-            <td>#${step++}</td>
-            <td><code>${chunkDisp}</code></td>
-            <td>${bufferDisp}</td>
-            <td>${emittedDisp}</td>
-          `;
-          tbody.appendChild(tr);
-        } catch (err) {}
+  window.addEventListener("paste", (event) => {
+    if (state.activeTab !== "vision") return;
+    const items = event.clipboardData && event.clipboardData.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i += 1) {
+      if (items[i].type && items[i].type.startsWith("image/")) {
+        const file = items[i].getAsFile();
+        if (file) {
+          event.preventDefault();
+          loadFileBlob(file, "pasted-image.png");
+          break;
+        }
       }
     }
-  } catch (e) {
-    tbody.innerHTML = `<tr><td colspan="4" class="text-danger">Stream trace error: ${escapeHtml(e.message)}</td></tr>`;
-  }
-}
+  });
 
-async function simulateGemmaMode(mode) {
-  try {
-    const res = await fetch("/demo/simulate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode })
-    });
-    const data = await res.json();
-    const statusEl = document.getElementById("simStatus");
-    if (data.simulated_gemma_down) {
-      statusEl.textContent = "Status: 🔴 Simulated Gemma SLM Connection Timeout";
-      statusEl.className = "sim-badge border-danger text-danger";
-    } else {
-      statusEl.textContent = "Status: 🟢 Normal Engine Operation";
-      statusEl.className = "sim-badge";
-    }
-  } catch (e) {
-    console.error("Simulate request failed", e);
-  }
-}
+  clearBtn.addEventListener("click", () => {
+    state.visionDataUri = "";
+    state.visionFileName = "";
+    state.visionFileBytes = 0;
+    state.visionRestoredText = "";
+    fileInput.value = "";
+    origFigure.hidden = true;
+    origEmpty.hidden = false;
+    fileBar.hidden = true;
+    dropTitle.textContent =
+      "Drop an image here, click to browse files, or press Ctrl+V to paste";
+    entitiesWrap.hidden = true;
+    maskedEmpty.hidden = false;
+    maskedFigure.hidden = true;
+    degradedBanner.hidden = true;
+    upstreamWrap.hidden = true;
+    auditWrap.hidden = true;
+    copyRestoredBtn.hidden = true;
+    restoredCode.textContent = "Awaiting scan…";
+    document
+      .querySelectorAll("#visionSampleButtons .preset-btn")
+      .forEach((b) => b.classList.remove("active"));
+    setBannerError(errorAlert, "");
+    announce("Cleared selected image.");
+  });
 
-async function runFailureTest(strict) {
-  const text = document.getElementById("liveInput").value;
-  const targetId = strict ? "failStrictOut" : "failNonStrictOut";
-  const el = document.getElementById(targetId);
-  el.textContent = "Executing failure test...";
+  copyRestoredBtn.addEventListener("click", async () => {
+    if (!state.visionRestoredText) return;
+    try {
+      await navigator.clipboard.writeText(state.visionRestoredText);
+      copyRestoredBtn.textContent = "✓ Copied";
+      announce("Restored reply copied to clipboard.");
+      setTimeout(() => {
+        copyRestoredBtn.textContent = "Copy Reply";
+      }, 1500);
+    } catch (_) {}
+  });
 
-  try {
-    const res = await fetch("/demo/run", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, proxy: true, use_gemma: true, strict })
-    });
-
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({ detail: res.statusText }));
-      el.textContent = `HTTP ${res.status}: ${JSON.stringify(errData, null, 2)}`;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!state.visionDataUri) {
+      setBannerError(
+        errorAlert,
+        "Select, drop, paste, or load a synthetic SAMPLE image first.",
+      );
+      fileInput.focus();
       return;
     }
 
-    const data = await res.json();
-    el.textContent = JSON.stringify(data, null, 2);
-  } catch (e) {
-    el.textContent = `Error: ${e.message}`;
-  }
+    submitBtn.disabled = true;
+    submitLabel.textContent = "Masking Locally…";
+    setBannerError(errorAlert, "");
+    announce("Scanning and masking image locally.");
+
+    try {
+      const res = await fetch("/demo/vision-run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          image_data_uri: state.visionDataUri,
+          prompt: document.getElementById("visionPromptInput").value,
+          proxy: document.getElementById("vSwProxy").checked,
+          vision_enabled: document.getElementById("vSwMask").checked,
+          self_verify: document.getElementById("vSwVerify").checked,
+          qr_scan: document.getElementById("vSwQr").checked,
+          strict: document.getElementById("vSwStrict").checked,
+        }),
+      });
+      const data = await res.json().catch(() => ({ detail: res.statusText }));
+      if (!res.ok) {
+        const msg =
+          data.detail || (data.error && data.error.message) || "Vision request failed.";
+        setBannerError(errorAlert, `HTTP ${res.status}: ${msg}`);
+        announce(`Stopped with HTTP ${res.status}.`);
+        return;
+      }
+
+      // Panel 1: Entities + OCR lines
+      const ents = data.entities || [];
+      entitiesCount.textContent = `Masked Entities (${ents.length})`;
+      entitiesList.textContent = "";
+      if (ents.length === 0) {
+        entitiesList.appendChild(
+          el("li", "entity-row", "No structured sensitive entities detected."),
+        );
+      } else {
+        for (const ent of ents) {
+          const item = el("li", "entity-row");
+          const left = el("span");
+          left.appendChild(el("strong", "", ent.token));
+          left.appendChild(document.createTextNode(` (${ent.type})`));
+          const right = el("span", "", `bbox=(${ent.bbox.join(", ")})`);
+          item.append(left, right);
+          entitiesList.appendChild(item);
+        }
+      }
+      const lines = data.ocr_lines || [];
+      ocrSummary.textContent = `OCR Extracted Lines (${lines.length})`;
+      ocrCode.textContent = lines.length
+        ? lines
+            .map((l, i) => `[${i + 1}] (${l.confidence.toFixed(2)}) ${l.text}`)
+            .join("\n")
+        : "(no text extracted)";
+      entitiesWrap.hidden = false;
+
+      // Panel 2: Masked image & raw upstream response
+      maskedEmpty.hidden = true;
+      const isDegraded = Boolean(data.receipt && data.receipt.degraded);
+      degradedBanner.hidden = !isDegraded;
+      if (!isDegraded) {
+        maskedImg.src = data.masked_image_data_uri;
+        maskedImg.alt = data.proxy_used
+          ? "Redacted PNG sent upstream with opaque token boxes"
+          : "Unmasked image transmitted without protection";
+        maskedCaption.textContent = data.proxy_used
+          ? `Redacted PNG sent upstream (${data.masked_image_bytes.toLocaleString()} bytes)`
+          : "⚠️ Protection bypassed — raw unmasked image transmitted!";
+        maskedFigure.hidden = false;
+      } else {
+        maskedFigure.hidden = true;
+      }
+
+      cloudTag.className = `status-tag ${data.proxy_used ? "tag-warn" : "tag-danger"}`;
+      cloudTag.textContent = data.proxy_used ? "Upstream LLM" : "Unprotected Leak";
+      renderTokenNodes(upstreamCode, data.upstream_raw_reply || "(empty reply)");
+      upstreamWrap.hidden = false;
+
+      // Panel 3: Restored output + security telemetry
+      state.visionRestoredText = data.restored_reply || "";
+      restoredCode.textContent = state.visionRestoredText || "(empty reply)";
+      copyRestoredBtn.hidden = !state.visionRestoredText;
+
+      const v = (data.receipt && data.receipt.vision) || {};
+      const leakPct = ((v.residual_leak_rate || 0) * 100).toFixed(2);
+      const hasLeak = (v.residual_leak_rate || 0) > 0;
+      verifyCallout.className = `status-callout ${hasLeak ? "callout-warn" : "callout-ok"}`;
+      verifyCallout.textContent =
+        `${hasLeak ? "⚠️" : "✓"} Self-Attack Re-OCR Residual Leak: ${leakPct}% ` +
+        `(${v.recovered || 0}/${v.total_masked || 0} recovered)`;
+
+      const qrFlags = v.qr_flags || [];
+      qrCallout.className = `status-callout ${
+        qrFlags.some((q) => q.suspicious) ? "callout-warn" : ""
+      }`;
+      qrCallout.textContent =
+        qrFlags.length === 0
+          ? "QR Code Scan: None detected"
+          : "QR Code Scan: " +
+            qrFlags
+              .map(
+                (q) =>
+                  `${q.suspicious ? "⚠️ Suspicious" : "✓ Clear"} (${q.payload_type}${
+                    q.reasons && q.reasons.length ? `: ${q.reasons.join(", ")}` : ""
+                  })`,
+              )
+              .join(" | ");
+
+      const injFlags = v.injection_flags || [];
+      injCallout.className = `status-callout ${injFlags.length ? "callout-warn" : ""}`;
+      injCallout.textContent =
+        injFlags.length === 0
+          ? "Prompt-Injection Scan: No known patterns matched"
+          : "Prompt-Injection Scan: " +
+            injFlags.map((f) => `⚠️ ${f.rule} (severity=${f.severity})`).join(" | ");
+
+      const tm = data.timings_ms || {};
+      document.getElementById("vLatOcr").textContent = `${tm.ocr ?? 0} ms`;
+      document.getElementById("vLatDm").textContent = `${tm.detect_mask ?? 0} ms`;
+      document.getElementById("vLatVer").textContent = `${tm.verify ?? 0} ms`;
+      document.getElementById("vLatQi").textContent = `${tm.qr_injection ?? 0} ms`;
+      document.getElementById("vLatUp").textContent = `${tm.upstream ?? 0} ms`;
+      document.getElementById("vLatTot").textContent = `${tm.total ?? 0} ms`;
+
+      receiptCode.textContent = JSON.stringify(data.receipt, null, 2);
+      auditWrap.hidden = false;
+      announce(`Vision scan completed in ${tm.total ?? 0} milliseconds.`);
+    } catch (err) {
+      setBannerError(errorAlert, `Network error: ${err.message}`);
+      announce("Network error contacting VaultProxy.");
+    } finally {
+      submitBtn.disabled = false;
+      submitLabel.textContent = "Scan & Mask Image";
+    }
+  });
+
+  fetchSamples();
 }
 
-async function loadBenchmark() {
-  const box = document.getElementById("benchTableBox");
-  box.textContent = "Fetching latest benchmark evaluation metrics...";
+/* -------------------------------------------------------------------------- */
+/* Workspace 2: Live Text Proxy                                               */
+/* -------------------------------------------------------------------------- */
+function initTextWorkspace() {
+  const promptInput = document.getElementById("tPromptInput");
+  const spansBox = document.getElementById("tSpansHighlight");
+  const form = document.getElementById("textRunForm");
+  const execBtn = document.getElementById("tExecuteBtn");
+  const execLabel = document.getElementById("tExecuteLabel");
+  const errAlert = document.getElementById("tErrorAlert");
+  const cloudCode = document.getElementById("tCloudSawCode");
+  const restoredCode = document.getElementById("tRestoredCode");
+  const receiptCode = document.getElementById("tReceiptCode");
+
+  function renderSpans(text, spans) {
+    spansBox.textContent = "";
+    if (!text.trim()) {
+      spansBox.textContent = "Type a prompt above to inspect live redaction spans…";
+      return;
+    }
+    if (!spans || spans.length === 0) {
+      spansBox.textContent = text;
+      return;
+    }
+    let idx = 0;
+    for (const s of spans) {
+      if (s.start > idx) {
+        spansBox.appendChild(document.createTextNode(text.slice(idx, s.start)));
+      }
+      const chip = el("span", "span-chip");
+      chip.appendChild(document.createTextNode(text.slice(s.start, s.end)));
+      chip.appendChild(el("span", "span-src", `${s.type} • ${s.source}`));
+      if (s.type === "AADHAAR") {
+        chip.appendChild(
+          el("span", "span-src", s.checksum_valid ? "✓ Verhoeff" : "✕ Invalid"),
+        );
+      }
+      spansBox.appendChild(chip);
+      idx = s.end;
+    }
+    if (idx < text.length) {
+      spansBox.appendChild(document.createTextNode(text.slice(idx)));
+    }
+  }
+
+  async function analyzeCurrentPrompt() {
+    const text = promptInput.value;
+    if (!text.trim()) {
+      renderSpans(text, []);
+      return;
+    }
+    try {
+      const res = await fetch("/demo/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text,
+          use_gemma: document.getElementById("tSwGemma").checked,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        renderSpans(text, data.spans || []);
+      }
+    } catch (_) {}
+  }
+
+  function scheduleAnalyze() {
+    clearTimeout(state.analyzeTimer);
+    state.analyzeTimer = setTimeout(analyzeCurrentPrompt, 140);
+  }
+
+  document.querySelectorAll("#textPresetButtons .preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document
+        .querySelectorAll("#textPresetButtons .preset-btn")
+        .forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const gen = TEXT_PRESETS[btn.dataset.preset];
+      promptInput.value = gen ? gen() : "";
+      analyzeCurrentPrompt();
+    });
+  });
+
+  promptInput.addEventListener("input", scheduleAnalyze);
+  document.getElementById("tSwGemma").addEventListener("change", analyzeCurrentPrompt);
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    execBtn.disabled = true;
+    execLabel.textContent = "Processing…";
+    setBannerError(errAlert, "");
+
+    try {
+      const res = await fetch("/demo/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: promptInput.value,
+          proxy: document.getElementById("tSwProxy").checked,
+          use_gemma: document.getElementById("tSwGemma").checked,
+          strict: document.getElementById("tSwStrict").checked,
+          stream: document.getElementById("tSwStream").checked,
+        }),
+      });
+      const data = await res.json().catch(() => ({ detail: res.statusText }));
+      if (!res.ok) {
+        setBannerError(errAlert, `HTTP ${res.status}: ${data.detail || "Proxy error"}`);
+        cloudCode.textContent = "Request stopped before upstream.";
+        restoredCode.textContent = `HTTP ${res.status}: ${data.detail || "Error"}`;
+        return;
+      }
+      renderTokenNodes(cloudCode, data.cloud_saw || "");
+      restoredCode.textContent = data.restored_reply || "";
+      receiptCode.textContent = JSON.stringify(data.receipt || {}, null, 2);
+
+      const tm = data.timings_ms || {};
+      document.getElementById("tLatRules").textContent = `${tm.rules ?? 0} ms`;
+      document.getElementById("tLatGemma").textContent = `${tm.gemma ?? 0} ms`;
+      document.getElementById("tLatUp").textContent = `${tm.upstream ?? 0} ms`;
+      document.getElementById("tLatRes").textContent = `${tm.restore ?? 0} ms`;
+      announce("Text proxy request finished.");
+    } catch (err) {
+      setBannerError(errAlert, `Network error: ${err.message}`);
+    } finally {
+      execBtn.disabled = false;
+      execLabel.textContent = "Execute Proxy Request";
+    }
+  });
+
+  promptInput.value = TEXT_PRESETS.loan();
+  analyzeCurrentPrompt();
+}
+
+/* -------------------------------------------------------------------------- */
+/* Secondary Audit & Evaluation Workspaces                                    */
+/* -------------------------------------------------------------------------- */
+function initSecondaryWorkspaces() {
+  const getPrompt = () => document.getElementById("tPromptInput").value;
+
+  // Cloud Leak Compare
+  document.getElementById("compareRunBtn").addEventListener("click", async (event) => {
+    const btn = event.currentTarget;
+    btn.disabled = true;
+    const rawEl = document.getElementById("compareRawCode");
+    const maskedEl = document.getElementById("compareMaskedCode");
+    rawEl.textContent = "Running unprotected call…";
+    maskedEl.textContent = "Running protected call…";
+    try {
+      const [rawRes, maskedRes] = await Promise.all([
+        fetch("/demo/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: getPrompt(), proxy: false, stream: false }),
+        }),
+        fetch("/demo/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: getPrompt(), proxy: true, stream: false }),
+        }),
+      ]);
+      const rawJson = await rawRes.json();
+      const maskedJson = await maskedRes.json();
+      rawEl.textContent = rawJson.cloud_saw || JSON.stringify(rawJson, null, 2);
+      renderTokenNodes(
+        maskedEl,
+        maskedJson.cloud_saw || JSON.stringify(maskedJson, null, 2),
+      );
+    } catch (err) {
+      rawEl.textContent = `Error: ${err.message}`;
+      maskedEl.textContent = `Error: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Gemma SLM Eval
+  document.getElementById("gemmaEvalBtn").addEventListener("click", async (event) => {
+    const btn = event.currentTarget;
+    btn.disabled = true;
+    const rulesEl = document.getElementById("gemmaRulesCode");
+    const comboEl = document.getElementById("gemmaComboCode");
+    rulesEl.textContent = "Evaluating rules baseline…";
+    comboEl.textContent = "Evaluating rules + Gemma…";
+    try {
+      const [rRes, cRes] = await Promise.all([
+        fetch("/demo/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: getPrompt(), use_gemma: false }),
+        }),
+        fetch("/demo/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: getPrompt(), use_gemma: true }),
+        }),
+      ]);
+      rulesEl.textContent = JSON.stringify((await rRes.json()).spans, null, 2);
+      comboEl.textContent = JSON.stringify((await cRes.json()).spans, null, 2);
+    } catch (err) {
+      rulesEl.textContent = `Error: ${err.message}`;
+      comboEl.textContent = `Error: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Fail-Closed Simulation
+  async function sendSim(mode) {
+    await fetch("/demo/simulate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode }),
+    });
+    await refreshStatus();
+  }
+
+  async function runFailTest(strict, targetId) {
+    const out = document.getElementById(targetId);
+    out.textContent = "Sending request…";
+    try {
+      const res = await fetch("/demo/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: getPrompt(),
+          proxy: true,
+          use_gemma: true,
+          strict,
+        }),
+      });
+      const data = await res.json().catch(() => ({ detail: res.statusText }));
+      out.textContent = `HTTP ${res.status}\n` + JSON.stringify(data, null, 2);
+    } catch (err) {
+      out.textContent = `Error: ${err.message}`;
+    }
+  }
+
+  document.getElementById("simDownBtn").addEventListener("click", () => sendSim("gemma_down"));
+  document.getElementById("simResetBtn").addEventListener("click", () => sendSim("reset"));
+  document
+    .getElementById("testDegradedBtn")
+    .addEventListener("click", () => runFailTest(false, "failNonStrictCode"));
+  document
+    .getElementById("testStrictBtn")
+    .addEventListener("click", () => runFailTest(true, "failStrictCode"));
+
+  // SSE Stream Trace
+  document.getElementById("streamStartBtn").addEventListener("click", async (event) => {
+    const btn = event.currentTarget;
+    btn.disabled = true;
+    const tbody = document.getElementById("streamTraceBody");
+    tbody.textContent = "";
+    try {
+      const res = await fetch("/demo/stream-trace", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: getPrompt() }),
+      });
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let step = 1;
+      let remainder = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        remainder += decoder.decode(value, { stream: true });
+        const lines = remainder.split("\n");
+        remainder = lines.pop() || "";
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith("data: ")) continue;
+          const payload = line.slice(6).trim();
+          if (payload === "[DONE]") continue;
+          try {
+            const item = JSON.parse(payload);
+            const tr = el("tr");
+            tr.appendChild(el("td", "", `#${step}`));
+            tr.appendChild(el("td", "", item.upstream_chunk || "—"));
+            tr.appendChild(el("td", "", item.held_buffer || "—"));
+            tr.appendChild(el("td", "", item.emitted || "—"));
+            tbody.appendChild(tr);
+            step += 1;
+          } catch (_) {}
+        }
+      }
+      if (tbody.children.length === 0) {
+        const tr = el("tr");
+        const td = el("td", "empty-cell", "No SSE events emitted.");
+        td.colSpan = 4;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+      }
+    } catch (err) {
+      const tr = el("tr");
+      const td = el("td", "empty-cell", `Stream error: ${err.message}`);
+      td.colSpan = 4;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById("benchRefreshBtn").addEventListener("click", loadBenchmarks);
+}
+
+async function loadBenchmarks() {
+  const textBody = document.getElementById("benchTextBody");
+  const visionBody = document.getElementById("benchVisionBody");
+  const visionSummary = document.getElementById("benchVisionSummary");
+  const visionMeta = document.getElementById("benchVisionMeta");
 
   try {
     const res = await fetch("/demo/benchmark");
     const data = await res.json();
 
-    if (data.error) {
-      box.textContent = data.error;
+    textBody.textContent = "";
+    const textMetrics = data.metrics || {};
+    const dsKeys = Object.keys(textMetrics);
+    if (dsKeys.length === 0) {
+      const tr = el("tr");
+      const td = el("td", "empty-cell", data.error || "No text benchmark results found.");
+      td.colSpan = 5;
+      tr.appendChild(td);
+      textBody.appendChild(tr);
+    } else {
+      for (const ds of dsKeys) {
+        const m = textMetrics[ds];
+        const tr = el("tr");
+        tr.appendChild(el("td", "", ds.toUpperCase()));
+        tr.appendChild(el("td", "", String(m.total_samples || "—")));
+        tr.appendChild(el("td", "", `${(m.precision * 100).toFixed(2)}%`));
+        tr.appendChild(el("td", "", `${(m.recall * 100).toFixed(2)}%`));
+        tr.appendChild(el("td", "", `${(m.f1 * 100).toFixed(2)}%`));
+        textBody.appendChild(tr);
+      }
+    }
+
+    const vb = data.vision_benchmark;
+    visionBody.textContent = "";
+    visionSummary.textContent = "";
+    if (!vb || !vb.metrics) {
+      const tr = el("tr");
+      const td = el("td", "empty-cell", "Run `python bench/run.py --vision` to populate Vision metrics.");
+      td.colSpan = 5;
+      tr.appendChild(td);
+      visionBody.appendChild(tr);
       return;
     }
 
-    let html = `
-      <table class="bench-table">
-        <thead>
-          <tr>
-            <th>Dataset</th>
-            <th>Sample Count</th>
-            <th>Precision</th>
-            <th>Recall</th>
-            <th>F1 Score</th>
-          </tr>
-        </thead>
-        <tbody>
-    `;
+    const meta = vb.metadata || {};
+    visionMeta.textContent = `${vb.num_documents || 30} Docs • ${meta.ocr_backend || "rapidocr"}`;
 
-    for (let ds in data.metrics) {
-      const m = data.metrics[ds];
-      html += `
-        <tr>
-          <td><strong>${ds.toUpperCase()}</strong></td>
-          <td>${m.total_samples || '—'}</td>
-          <td>${(m.precision * 100).toFixed(2)}%</td>
-          <td>${(m.recall * 100).toFixed(2)}%</td>
-          <td><strong>${(m.f1 * 100).toFixed(2)}%</strong></td>
-        </tr>
-      `;
+    const ov = vb.overall || {};
+    const summaryTiles = [
+      ["Unprotected Exposure", `${((ov.unprotected_exposure_rate || 0) * 100).toFixed(2)}%`],
+      ["Residual Leak (Verify)", `${((ov.residual_leak_rate || 0) * 100).toFixed(2)}%`],
+      ["Exact P / R", `${((ov.precision || 0) * 100).toFixed(1)}% / ${((ov.recall || 0) * 100).toFixed(1)}%`],
+      ["Mean Added Latency", `${ov.mean_latency_ms ?? 0} ms`],
+    ];
+    for (const [label, val] of summaryTiles) {
+      const tile = el("div", "metric-tile");
+      tile.appendChild(el("dt", "", label));
+      tile.appendChild(el("dd", "", val));
+      visionSummary.appendChild(tile);
     }
 
-    html += `</tbody></table>`;
-    box.innerHTML = html;
-  } catch (e) {
-    box.textContent = `Failed to load benchmark: ${e.message}`;
+    for (const [ent, em] of Object.entries(vb.metrics)) {
+      const tr = el("tr");
+      tr.appendChild(el("td", "", ent));
+      tr.appendChild(el("td", "", `${(em.precision * 100).toFixed(2)}%`));
+      tr.appendChild(el("td", "", `${(em.recall * 100).toFixed(2)}%`));
+      tr.appendChild(el("td", "", `${(em.f1 * 100).toFixed(2)}%`));
+      tr.appendChild(el("td", "", `${em.tp} / ${em.fp} / ${em.fn}`));
+      visionBody.appendChild(tr);
+    }
+  } catch (err) {
+    textBody.textContent = "";
+    const tr = el("tr");
+    const td = el("td", "empty-cell", `Error loading benchmarks: ${err.message}`);
+    td.colSpan = 5;
+    tr.appendChild(td);
+    textBody.appendChild(tr);
   }
 }
+
+/* -------------------------------------------------------------------------- */
+/* Bootstrap                                                                  */
+/* -------------------------------------------------------------------------- */
+function bootstrap() {
+  initThemeControl();
+  initVisionWorkspace();
+  initTextWorkspace();
+  initSecondaryWorkspaces();
+
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  const params = new URLSearchParams(window.location.search);
+  const urlTab = params.get("tab");
+  const initial = urlTab && VALID_TABS.has(urlTab)
+    ? urlTab
+    : window.location.pathname.endsWith("/vision")
+      ? "vision"
+      : "vision";
+
+  switchTab(initial, { pushUrl: false });
+  refreshStatus();
+  setInterval(refreshStatus, 4000);
+}
+
+bootstrap();

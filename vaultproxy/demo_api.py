@@ -29,7 +29,9 @@ from vaultproxy.vision.pipeline import (
 from vaultproxy.vision.qr_scan import scan_qr_codes
 from vaultproxy.vision.verify import verify_masked_image
 
-_VISION_HTML_PATH = Path(__file__).resolve().parent.parent / "demo" / "vision.html"
+_CONSOLE_HTML_PATH = (
+    Path(__file__).resolve().parent.parent / "demo" / "console" / "index.html"
+)
 _VISION_SAMPLES_DIR = Path(__file__).resolve().parent.parent / "demo" / "vision_samples"
 _VISION_SAMPLE_ALLOWLIST: dict[str, str] = {
     "01_sample_bank_statement.png": "1. Sample Bank Statement (PAN, IFSC, Mobile, Email, UPI)",
@@ -422,10 +424,17 @@ async def demo_benchmark() -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Demo mode disabled.")
 
     res_path = "bench/results.json"
+    vision_path = "bench/vision_results.json"
+    out: dict[str, Any] = {}
     if os.path.exists(res_path):
         with open(res_path, encoding="utf-8") as f:
             res_dict: dict[str, Any] = json.load(f)
-            return res_dict
+            out.update(res_dict)
+    if os.path.exists(vision_path):
+        with open(vision_path, encoding="utf-8") as vf:
+            out["vision_benchmark"] = json.load(vf)
+    if out:
+        return out
 
     return {"error": "Benchmark results not found. Run benchmark script first."}
 
@@ -434,9 +443,9 @@ async def demo_benchmark() -> dict[str, Any]:
 async def demo_vision_page() -> HTMLResponse:
     if not settings.DEMO_MODE:
         raise HTTPException(status_code=404, detail="Demo mode disabled.")
-    if not _VISION_HTML_PATH.is_file():
-        raise HTTPException(status_code=404, detail="demo/vision.html not found.")
-    return HTMLResponse(content=_VISION_HTML_PATH.read_text(encoding="utf-8"))
+    if not _CONSOLE_HTML_PATH.is_file():
+        raise HTTPException(status_code=404, detail="demo/console/index.html not found.")
+    return HTMLResponse(content=_CONSOLE_HTML_PATH.read_text(encoding="utf-8"))
 
 
 @router.get("/vision-samples")
