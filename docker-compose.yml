@@ -1,10 +1,11 @@
-version: "3.8"
-
 services:
   vaultproxy:
+    image: vaultproxy:${VAULTPROXY_IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        INSTALL_VISION: ${INSTALL_VISION:-true}
     container_name: vaultproxy
     restart: unless-stopped
     ports:
@@ -14,9 +15,15 @@ services:
       - VAULT_AUTH_TOKEN=${VAULT_AUTH_TOKEN:-}
       - UPSTREAM_BASE_URL=${UPSTREAM_BASE_URL:-https://api.openai.com/v1}
       - UPSTREAM_API_KEY=${UPSTREAM_API_KEY:-}
+      - NON_TEXT_POLICY=${NON_TEXT_POLICY:-block}
       - GEMMA_BACKEND=${GEMMA_BACKEND:-off}
-      - OLLAMA_URL=http://ollama:11434
-      - GEMMA_MODEL=${GEMMA_MODEL:-gemma2:2b}
+      - OLLAMA_URL=${OLLAMA_URL:-http://ollama:11434}
+      - GEMMA_MODEL=${GEMMA_MODEL:-gemma4:e2b}
+      - VISION_ENABLED=${VISION_ENABLED:-false}
+      - VISION_OCR_BACKEND=${VISION_OCR_BACKEND:-rapidocr}
+      - VISION_SELF_VERIFY=${VISION_SELF_VERIFY:-true}
+      - VISION_QR_SCAN=${VISION_QR_SCAN:-true}
+      - VISION_MAX_IMAGE_BYTES=${VISION_MAX_IMAGE_BYTES:-5242880}
       - STRICT_MODE=${STRICT_MODE:-false}
       - DEMO_MODE=${DEMO_MODE:-false}
     healthcheck:
@@ -24,7 +31,28 @@ services:
       interval: 15s
       timeout: 3s
       retries: 3
+      start_period: 10s
+
+  # Optional local mock upstream for offline /demo & Antardhan vision trials
+  # Enable with: DEMO_MODE=true VISION_ENABLED=true UPSTREAM_BASE_URL=http://mock-upstream:8001 docker compose --profile demo up --build -d
+  mock-upstream:
+    image: vaultproxy:${VAULTPROXY_IMAGE_TAG:-latest}
+    pull_policy: never
+    depends_on:
+      - vaultproxy
+    container_name: vaultproxy-mock-upstream
+    restart: unless-stopped
+    entrypoint: ["python3", "-m", "uvicorn", "demo.mock_upstream:app", "--host", "0.0.0.0", "--port", "8001"]
+    ports:
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
       start_period: 5s
+    profiles:
+      - demo
 
   # Optional local SLM service for offline contextual NER
   ollama:

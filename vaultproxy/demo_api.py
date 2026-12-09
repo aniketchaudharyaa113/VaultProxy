@@ -29,10 +29,16 @@ from vaultproxy.vision.pipeline import (
 from vaultproxy.vision.qr_scan import scan_qr_codes
 from vaultproxy.vision.verify import verify_masked_image
 
-_CONSOLE_HTML_PATH = (
-    Path(__file__).resolve().parent.parent / "demo" / "console" / "index.html"
-)
-_VISION_SAMPLES_DIR = Path(__file__).resolve().parent.parent / "demo" / "vision_samples"
+
+def _resolve_repo_path(*parts: str) -> Path:
+    pkg_candidate = Path(__file__).resolve().parent.parent.joinpath(*parts)
+    if pkg_candidate.exists():
+        return pkg_candidate
+    return Path.cwd().joinpath(*parts)
+
+
+_CONSOLE_HTML_PATH = _resolve_repo_path("demo", "console", "index.html")
+_VISION_SAMPLES_DIR = _resolve_repo_path("demo", "vision_samples")
 _VISION_SAMPLE_ALLOWLIST: dict[str, str] = {
     "01_sample_bank_statement.png": "1. Bank Statement",
     "02_sample_aadhaar_card.png": "2. Aadhaar Card",

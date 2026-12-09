@@ -176,7 +176,7 @@ vaultproxy doctor
 # Point directly to your upstream LLM provider:
 vaultproxy run --upstream https://api.openai.com/v1
 
-# Or with Docker Compose:
+# Or with Docker Compose (see "Running with Docker & Docker Compose" below):
 docker compose up -d
 ```
 
@@ -203,22 +203,27 @@ When developers paste configuration files or stack traces into AI code assistant
 - **Private Keys**: Detects PEM RSA, OpenSSH, and PGP private key blocks.
 - **CI/CD & Pre-commit Audit**: Use `vaultproxy scan --fail-on-secrets` in CI/CD or `.pre-commit-hooks.yaml` to detect accidental secret leaks prior to commit.
 
-### Testing Locally with the Bundled Mock Upstream
+### Testing Locally with the Interactive Workbench & Mock Upstream
 
 > [!WARNING]
-> `/demo/*` exposes masked request bodies and must never be enabled outside a local trial.
+> `/demo/*` exposes masked request payloads and must never be enabled outside a local trial (`DEMO_MODE=true` is rejected when `VAULT_PROFILE=production`).
 
-Terminal 1 — Run mock upstream server:
+Terminal 1 — Run the bundled mock upstream server:
 ```bash
 python3 -m uvicorn demo.mock_upstream:app --port 8001
 ```
 
-Terminal 2 — Run VaultProxy pointing to the mock upstream:
+Terminal 2 — Run VaultProxy with Demo Mode and Antardhan Vision enabled:
 ```bash
-UPSTREAM_BASE_URL="http://localhost:8001" DEMO_MODE=true GEMMA_BACKEND=off vaultproxy run --port 8000
+UPSTREAM_BASE_URL="http://localhost:8001" DEMO_MODE=true VISION_ENABLED=true GEMMA_BACKEND=off vaultproxy run --port 8000
 ```
 
-Terminal 3 — Send a test prompt with curl:
+Open the self-contained Workbench UI in your browser (served locally with zero external CDN dependencies):
+- **`http://127.0.0.1:8000/demo`** (main Workbench) or **`http://127.0.0.1:8000/demo/vision`** (opens directly to Antardhan Vision)
+- **Antardhan Vision tab**: upload, drag-and-drop, or paste (`Ctrl+V`) an image, or click any of the 3 bundled synthetic `SAMPLE` fixtures (`01_sample_bank_statement.png`, `02_sample_aadhaar_card.png`, `03_sample_qr_injection.png`) to inspect side-by-side raw vs masked PNG output, OCR bounding boxes, residual leak rate, QR URL heuristic flags, injection phrase flags, what the upstream received, and the restored reply.
+- **Additional Workbench tabs**: **Live Text Proxy**, **Cloud Leak Compare**, **Gemma SLM Layer**, **Fail-Closed Safety**, **SSE Stream Trace**, and **Benchmark Suite** (reading live snapshots from `bench/`).
+
+Or test directly from Terminal 3 with `curl`:
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
@@ -233,6 +238,45 @@ Verify what the upstream received by checking `/demo/last`:
 curl http://127.0.0.1:8000/demo/last
 ```
 The upstream receives tokens like `[PAN_1]` and `[AADHAAR_1]`, while the client response contains the restored values `ABCPB1234F` and `367598341203`.
+
+### Running with Docker & Docker Compose
+
+`Dockerfile` uses a multi-stage `python:3.10-slim` build running as non-root user `vaultproxy` (UID `10001`), with `GET /healthz` healthchecks and bundled `demo/` and `bench/` assets.
+
+**1. Build the container image:**
+```bash
+# Default image (includes Antardhan Vision: RapidOCR, Pillow, libzbar0, DejaVu fonts, Tesseract):
+docker build -t vaultproxy:latest .
+
+# Optional lean text-only image (skips vision/OCR packages and OS media libs):
+docker build --build-arg INSTALL_VISION=false -t vaultproxy:text .
+```
+
+**2. Run CLI checks or start the full Demo + Antardhan Vision stack with Compose:**
+```bash
+# Dry-run Antardhan Vision locally inside Docker (no network calls):
+docker run --rm vaultproxy:latest check --image /app/demo/vision_samples/01_sample_bank_statement.png --json
+
+# Start VaultProxy + bundled mock-upstream for the Workbench UI (http://127.0.0.1:8000/demo/vision):
+DEMO_MODE=true VISION_ENABLED=true UPSTREAM_BASE_URL=http://mock-upstream:8001 docker compose --profile demo up --build -d
+
+# Stop the Compose stack:
+docker compose --profile demo down
+```
+
+**3. Production / Upstream Compose usage (`VISION_ENABLED=false`, `DEMO_MODE=false` by default):**
+```bash
+# Forward to an external OpenAI-compatible upstream with client bearer auth required:
+VAULT_PROFILE=production \
+VAULT_AUTH_TOKEN="$(openssl rand -hex 24)" \
+UPSTREAM_BASE_URL=https://api.openai.com/v1 \
+UPSTREAM_API_KEY="$OPENAI_API_KEY" \
+VISION_ENABLED=true \
+docker compose up -d
+
+# Optional: include the bundled Ollama service for hybrid Gemma SLM detection:
+GEMMA_BACKEND=ollama GEMMA_MODEL=gemma4:e2b docker compose --profile slm up -d
+```
 
 ---
 
@@ -558,7 +602,7 @@ Evaluated with `bench/run.py`:
 
 - **Next Release Fixes**: Health check reflecting actual SLM reachability on `/readyz` (B13).
 - **CLI & Diagnostics**: Standalone `vaultproxy doctor` command to check upstream connectivity and local Ollama setup.
-- **Packaging**: Container images (Docker / Compose) and PyPI release.
+- **Packaging**: Multi-stage `Dockerfile` and `docker-compose.yml` (`--profile demo`, `--profile slm`) included; PyPI and prebuilt multi-arch registry images planned.
 - **Detector Expansion**: Additional Indian entity detectors (GSTIN, Driving Licence, Voter ID, lower-case PAN, dotted formatting).
 - **Live Gemma Verification**: Automated test against real local Gemma model in CI.
 

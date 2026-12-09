@@ -10,6 +10,11 @@ from fastapi.responses import JSONResponse, StreamingResponse
 app = FastAPI(title="Mock Upstream OpenAI API")
 
 
+@app.get("/healthz")
+async def healthz() -> dict[str, str]:
+    return {"status": "ok"}
+
+
 def _extract_image_ocr_text(url: str) -> str:
     """Simulate a Vision LLM reading text/tokens inside a received data URI image."""
     if not isinstance(url, str) or not url.startswith("data:image/"):
