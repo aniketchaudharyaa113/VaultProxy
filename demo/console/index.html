@@ -11,7 +11,7 @@
     } catch (e) {}
   </script>
   <title>VaultProxy — Antardhan Vision &amp; Privacy Workbench</title>
-  <link rel="stylesheet" href="/demo/console/style.css?v=0.3.1">
+  <link rel="stylesheet" href="/demo/console/style.css?v=0.3.2">
 </head>
 <body>
   <a href="#main-workspace" class="skip-link visually-hidden">Skip to workbench</a>
@@ -262,6 +262,7 @@
               <div id="vUpstreamReplyWrap" hidden>
                 <div class="field-label-row">
                   <span class="field-label">Raw Upstream Reply (Tokens Only)</span>
+                  <a id="vDownloadMaskedBtn" href="#" download="vaultproxy_masked.png" class="btn-ghost" hidden>Download PNG</a>
                 </div>
                 <pre role="region" aria-label="Raw upstream reply" tabindex="0" class="code-box"><code id="vUpstreamCode"></code></pre>
               </div>
@@ -474,10 +475,14 @@
           <div>
             <h2 id="heading-gemma">Gemma SLM Layer Intelligence</h2>
             <p class="view-subtitle">
-              Compare deterministic rule regexes alone against combined Rules + Local Gemma SLM contextual spans on the active prompt.
+              Compare deterministic rule regexes alone against combined Rules + Local Gemma SLM evaluation on the active prompt from Live Text Proxy.
             </p>
           </div>
           <button type="button" id="gemmaEvalBtn" class="btn-primary">Run SLM Evaluation</button>
+        </div>
+
+        <div id="gemmaStatusNote" class="status-callout margin-bottom">
+          SLM Status: Checking configuration&hellip;
         </div>
 
         <div class="two-col-grid">
@@ -593,7 +598,31 @@
         <div class="stack-gap">
           <article class="panel-card">
             <header class="panel-header">
-              <h3>Text Masking Datasets (<code>bench/results.json</code>)</h3>
+              <h3>Text Evaluation Datasets Overview (<code>bench/results.json</code>)</h3>
+              <span class="status-tag tag-ok">Summary</span>
+            </header>
+            <div tabindex="0" role="region" aria-labelledby="bench-datasets-cap" class="table-wrapper">
+              <table id="benchDatasetsTable" class="data-table table-datasets">
+                <caption id="bench-datasets-cap" class="visually-hidden">Overall precision, recall, F1, and mean latency per dataset</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Dataset</th>
+                    <th scope="col">Precision</th>
+                    <th scope="col">Recall</th>
+                    <th scope="col">F1 Score</th>
+                    <th scope="col">TP / FP / FN (Latency)</th>
+                  </tr>
+                </thead>
+                <tbody id="benchDatasetsBody">
+                  <tr><td colspan="5" class="empty-cell">Loading dataset overview&hellip;</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="panel-card">
+            <header class="panel-header">
+              <h3>Text Per-Entity Breakdown (Generated Suite)</h3>
               <span class="status-tag tag-ok">Rules / Evaluation</span>
             </header>
             <div tabindex="0" role="region" aria-labelledby="bench-text-cap" class="table-wrapper">
@@ -601,8 +630,8 @@
                 <caption id="bench-text-cap" class="visually-hidden">Text redaction precision, recall, and F1 scores</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Dataset</th>
-                    <th scope="col">Samples</th>
+                    <th scope="col">Entity Type</th>
+                    <th scope="col">TP / FP / FN</th>
                     <th scope="col">Precision</th>
                     <th scope="col">Recall</th>
                     <th scope="col">F1 Score</th>
@@ -644,6 +673,6 @@
     </main>
   </div>
 
-  <script defer src="/demo/console/app.js?v=0.3.1"></script>
+  <script defer src="/demo/console/app.js?v=0.3.2"></script>
 </body>
 </html>

@@ -207,6 +207,7 @@ async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
     use_gemma = payload.get("use_gemma", False)
     strict = payload.get("strict", False)
     stream = payload.get("stream", False)
+    simulate_timeout = bool(payload.get("simulate_timeout", False))
 
     url = f"{settings.UPSTREAM_BASE_URL.rstrip('/')}/v1/chat/completions"
 
@@ -218,38 +219,44 @@ async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
             "stream": stream,
         }
         t0 = time.perf_counter()
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(url, json=req_payload)
-            upstream_ms = (time.perf_counter() - t0) * 1000
-            if resp.status_code != 200:
-                raise HTTPException(
-                    status_code=resp.status_code, detail=f"Upstream error: {resp.text}"
-                )
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(url, json=req_payload)
+        except httpx.RequestError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Upstream connection error ({type(exc).__name__}): {settings.UPSTREAM_BASE_URL}",
+            ) from exc
+        upstream_ms = (time.perf_counter() - t0) * 1000
+        if resp.status_code != 200:
+            raise HTTPException(
+                status_code=resp.status_code, detail=f"Upstream error: {resp.text}"
+            )
 
-            if stream:
-                reply_text = ""
-                async for line in resp.aiter_lines():
-                    line = line.strip()
-                    if not line.startswith("data: ") or line == "data: [DONE]":
-                        continue
-                    try:
-                        cdata = json.loads(line[6:])
-                        delta = (
-                            cdata.get("choices", [{}])[0]
-                            .get("delta", {})
-                            .get("content", "")
-                        )
-                        if delta:
-                            reply_text += delta
-                    except Exception:
-                        pass
-            else:
-                resp_data = resp.json()
-                reply_text = (
-                    resp_data.get("choices", [{}])[0]
-                    .get("message", {})
-                    .get("content", "")
-                )
+        if stream:
+            reply_text = ""
+            async for line in resp.aiter_lines():
+                line = line.strip()
+                if not line.startswith("data: ") or line == "data: [DONE]":
+                    continue
+                try:
+                    cdata = json.loads(line[6:])
+                    delta = (
+                        cdata.get("choices", [{}])[0]
+                        .get("delta", {})
+                        .get("content", "")
+                    )
+                    if delta:
+                        reply_text += delta
+                except Exception:
+                    pass
+        else:
+            resp_data = resp.json()
+            reply_text = (
+                resp_data.get("choices", [{}])[0]
+                .get("message", {})
+                .get("content", "")
+            )
 
         return {
             "typed_text": text,
@@ -278,7 +285,7 @@ async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
     degraded = False
     gemma_used = False
 
-    if SIMULATED_GEMMA_DOWN and use_gemma:
+    if (SIMULATED_GEMMA_DOWN or simulate_timeout) and use_gemma:
         if strict:
             raise HTTPException(
                 status_code=503,
@@ -317,42 +324,48 @@ async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
     t2 = time.perf_counter()
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.post(url, json=upstream_payload)
-        upstream_ms = (time.perf_counter() - t2) * 1000
-        if resp.status_code != 200:
-            raise HTTPException(
-                status_code=resp.status_code, detail=f"Upstream error: {resp.text}"
-            )
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(url, json=upstream_payload)
+    except httpx.RequestError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"VaultProxy fail-closed: Upstream connection error ({type(exc).__name__}) at {settings.UPSTREAM_BASE_URL}",
+        ) from exc
+    upstream_ms = (time.perf_counter() - t2) * 1000
+    if resp.status_code != 200:
+        raise HTTPException(
+            status_code=resp.status_code, detail=f"Upstream error: {resp.text}"
+        )
 
-        if stream:
-            reply_raw = ""
-            restorer = StreamRestorer(vault)
-            restored_chunks = []
-            async for line in resp.aiter_lines():
-                line = line.strip()
-                if not line.startswith("data: ") or line == "data: [DONE]":
-                    continue
-                try:
-                    cdata = json.loads(line[6:])
-                    delta = (
-                        cdata.get("choices", [{}])[0]
-                        .get("delta", {})
-                        .get("content", "")
-                    )
-                    if delta:
-                        reply_raw += delta
-                        restored_chunks.append(restorer.feed(delta))
-                except Exception:
-                    pass
-            restored_chunks.append(restorer.flush())
-            restored_reply = "".join(restored_chunks)
-        else:
-            resp_data = resp.json()
-            reply_raw = (
-                resp_data.get("choices", [{}])[0].get("message", {}).get("content", "")
-            )
-            restored_reply = restore_text(reply_raw, vault)
+    if stream:
+        reply_raw = ""
+        restorer = StreamRestorer(vault)
+        restored_chunks = []
+        async for line in resp.aiter_lines():
+            line = line.strip()
+            if not line.startswith("data: ") or line == "data: [DONE]":
+                continue
+            try:
+                cdata = json.loads(line[6:])
+                delta = (
+                    cdata.get("choices", [{}])[0]
+                    .get("delta", {})
+                    .get("content", "")
+                )
+                if delta:
+                    reply_raw += delta
+                    restored_chunks.append(restorer.feed(delta))
+            except Exception:
+                pass
+        restored_chunks.append(restorer.flush())
+        restored_reply = "".join(restored_chunks)
+    else:
+        resp_data = resp.json()
+        reply_raw = (
+            resp_data.get("choices", [{}])[0].get("message", {}).get("content", "")
+        )
+        restored_reply = restore_text(reply_raw, vault)
 
     t3 = time.perf_counter()
     restore_ms = (time.perf_counter() - t3) * 1000
@@ -767,6 +780,8 @@ async def demo_vision_run(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "proxy_used": True,
         "vision_enabled": True,
+        "self_verify_enabled": self_verify,
+        "qr_scan_enabled": qr_scan,
         "ocr_lines": ocr_lines_out,
         "entities": entities_out,
         "masked_image_data_uri": masked_uri,

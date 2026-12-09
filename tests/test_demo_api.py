@@ -159,4 +159,42 @@ def test_demo_vision_samples_and_run():
         )
         assert inj_res.status_code == 503
         assert "STRICT_MODE" in inj_res.json()["detail"]
+
+        # Corrupt image bytes fail-closed in strict mode and omit safely in non-strict mode
+        bad_uri = "data:image/png;base64,bm90LWEtcG5n"
+        assert (
+            client.post("/demo/vision-run", json={"image_data_uri": bad_uri, "strict": True}).status_code
+            == 503
+        )
+        with patch("httpx.AsyncClient.send", _route_to_mock):
+            deg_res = client.post(
+                "/demo/vision-run", json={"image_data_uri": bad_uri, "strict": False}
+            )
+            assert deg_res.status_code == 200
+            assert deg_res.json()["receipt"]["degraded"] is True
+            assert "[Image omitted:" in deg_res.json()["upstream_raw_reply"]
+
+            # simulate_timeout=True works reliably on /demo/run without sticky state
+            deg_text = client.post(
+                "/demo/run",
+                json={"text": "PAN ABCPB1234F", "use_gemma": True, "strict": False, "simulate_timeout": True},
+            )
+            assert deg_text.status_code == 200
+            assert deg_text.json()["receipt"]["degraded"] is True
+        strict_text = client.post(
+            "/demo/run",
+            json={"text": "PAN ABCPB1234F", "use_gemma": True, "strict": True, "simulate_timeout": True},
+        )
+        assert strict_text.status_code == 503
         assert orig_send is not None
+
+
+def test_demo_console_dom_ids_integrity():
+    import re
+    from pathlib import Path
+
+    html = Path("demo/console/index.html").read_text(encoding="utf-8")
+    js = Path("demo/console/app.js").read_text(encoding="utf-8")
+    html_ids = set(re.findall(r'id="([^"]+)"', html))
+    js_ids = set(re.findall(r'getElementById\("([^"]+)"\)', js))
+    assert not (js_ids - html_ids)

@@ -199,6 +199,18 @@ async function refreshStatus() {
         ? "Status: ⚠️ Simulated Timeout"
         : "Status: ✓ Normal";
     }
+
+    const gemmaNote = document.getElementById("gemmaStatusNote");
+    if (gemmaNote) {
+      gemmaNote.className = `status-callout margin-bottom ${s.reachable ? "callout-ok" : ""}`;
+      if (s.simulated_gemma_down) {
+        gemmaNote.textContent = "⚠️ Simulated Gemma timeout is currently active — Hybrid evaluation will report timeout fallback.";
+      } else if (s.reachable) {
+        gemmaNote.textContent = `✓ Gemma SLM ready (${s.gemma_backend}: ${s.model_name}). Hybrid engine adds contextual PII spans beyond regex rules.`;
+      } else {
+        gemmaNote.textContent = `ℹ️ Gemma SLM backend is '${s.gemma_backend}' (not running locally). Hybrid evaluation runs rules + reports SLM status='Not assessed'.`;
+      }
+    }
   } catch (_) {}
 }
 
@@ -235,6 +247,7 @@ function initVisionWorkspace() {
   const cloudTag = document.getElementById("vCloudTag");
   const upstreamWrap = document.getElementById("vUpstreamReplyWrap");
   const upstreamCode = document.getElementById("vUpstreamCode");
+  const downloadMaskedBtn = document.getElementById("vDownloadMaskedBtn");
 
   const restoredCode = document.getElementById("vRestoredCode");
   const copyRestoredBtn = document.getElementById("vCopyRestoredBtn");
@@ -266,6 +279,7 @@ function initVisionWorkspace() {
     maskedFigure.hidden = true;
     degradedBanner.hidden = true;
     upstreamWrap.hidden = true;
+    downloadMaskedBtn.hidden = true;
     auditWrap.hidden = true;
     copyRestoredBtn.hidden = true;
     restoredCode.textContent = 'Ready — click "Scan & Mask Image".';
@@ -326,6 +340,7 @@ function initVisionWorkspace() {
   fileInput.addEventListener("change", (event) => {
     const f = event.target.files && event.target.files[0];
     if (f) loadFileBlob(f, f.name);
+    event.target.value = "";
   });
 
   dropzone.addEventListener("dragover", (event) => {
@@ -372,6 +387,7 @@ function initVisionWorkspace() {
     maskedFigure.hidden = true;
     degradedBanner.hidden = true;
     upstreamWrap.hidden = true;
+    downloadMaskedBtn.hidden = true;
     auditWrap.hidden = true;
     copyRestoredBtn.hidden = true;
     restoredCode.textContent = "Awaiting scan…";
@@ -465,7 +481,7 @@ function initVisionWorkspace() {
       maskedEmpty.hidden = true;
       const isDegraded = Boolean(data.receipt && data.receipt.degraded);
       degradedBanner.hidden = !isDegraded;
-      if (!isDegraded) {
+      if (!isDegraded && data.masked_image_data_uri) {
         maskedImg.src = data.masked_image_data_uri;
         maskedImg.alt = data.proxy_used
           ? "Redacted PNG sent upstream with opaque token boxes"
@@ -474,8 +490,12 @@ function initVisionWorkspace() {
           ? `Redacted PNG sent upstream (${data.masked_image_bytes.toLocaleString()} bytes)`
           : "⚠️ Protection bypassed — raw unmasked image transmitted!";
         maskedFigure.hidden = false;
+        downloadMaskedBtn.href = data.masked_image_data_uri;
+        downloadMaskedBtn.download = `${(state.visionFileName || "image").replace(/\.[^.]+$/, "")}_masked.png`;
+        downloadMaskedBtn.hidden = !data.proxy_used;
       } else {
         maskedFigure.hidden = true;
+        downloadMaskedBtn.hidden = true;
       }
 
       cloudTag.className = `status-tag ${data.proxy_used ? "tag-warn" : "tag-danger"}`;
@@ -491,27 +511,46 @@ function initVisionWorkspace() {
       const v = (data.receipt && data.receipt.vision) || {};
       const leakPct = ((v.residual_leak_rate || 0) * 100).toFixed(2);
       const hasLeak = (v.residual_leak_rate || 0) > 0;
-      verifyCallout.className = `status-callout ${hasLeak ? "callout-warn" : "callout-ok"}`;
-      verifyCallout.textContent =
-        `${hasLeak ? "⚠️" : "✓"} Self-Attack Re-OCR Residual Leak: ${leakPct}% ` +
-        `(${v.recovered || 0}/${v.total_masked || 0} recovered)`;
+      if (!data.proxy_used) {
+        verifyCallout.className = "status-callout callout-warn";
+        verifyCallout.textContent = "⚠️ Unprotected bypass — image sent raw without redaction or self-verification.";
+      } else if (isDegraded) {
+        verifyCallout.className = "status-callout callout-warn";
+        verifyCallout.textContent = "⚠️ Self-Attack Re-OCR: Skipped (failed image safely omitted before upstream).";
+      } else if (data.self_verify_enabled === false) {
+        verifyCallout.className = "status-callout";
+        verifyCallout.textContent = "Self-Attack Re-OCR: Disabled by toggle.";
+      } else if ((v.total_masked || 0) === 0) {
+        verifyCallout.className = "status-callout callout-ok";
+        verifyCallout.textContent = "✓ Self-Attack Re-OCR: No entities required masking (0/0 recovered).";
+      } else {
+        verifyCallout.className = `status-callout ${hasLeak ? "callout-warn" : "callout-ok"}`;
+        verifyCallout.textContent =
+          `${hasLeak ? "⚠️" : "✓"} Self-Attack Re-OCR Residual Leak: ${leakPct}% ` +
+          `(${v.recovered || 0}/${v.total_masked || 0} recovered)`;
+      }
 
       const qrFlags = v.qr_flags || [];
-      qrCallout.className = `status-callout ${
-        qrFlags.some((q) => q.suspicious) ? "callout-warn" : ""
-      }`;
-      qrCallout.textContent =
-        qrFlags.length === 0
-          ? "QR Code Scan: None detected"
-          : "QR Code Scan: " +
-            qrFlags
-              .map(
-                (q) =>
-                  `${q.suspicious ? "⚠️ Suspicious" : "✓ Clear"} (${q.payload_type}${
-                    q.reasons && q.reasons.length ? `: ${q.reasons.join(", ")}` : ""
-                  })`,
-              )
-              .join(" | ");
+      if (data.qr_scan_enabled === false) {
+        qrCallout.className = "status-callout";
+        qrCallout.textContent = "QR Code Scan: Disabled by toggle";
+      } else {
+        qrCallout.className = `status-callout ${
+          qrFlags.some((q) => q.suspicious) ? "callout-warn" : ""
+        }`;
+        qrCallout.textContent =
+          qrFlags.length === 0
+            ? "QR Code Scan: None detected"
+            : "QR Code Scan: " +
+              qrFlags
+                .map(
+                  (q) =>
+                    `${q.suspicious ? "⚠️ Suspicious" : "✓ Clear"} (${q.payload_type}${
+                      q.reasons && q.reasons.length ? `: ${q.reasons.join(", ")}` : ""
+                    })`,
+                )
+                .join(" | ");
+      }
 
       const injFlags = v.injection_flags || [];
       injCallout.className = `status-callout ${injFlags.length ? "callout-warn" : ""}`;
@@ -705,13 +744,19 @@ function initSecondaryWorkspaces() {
           body: JSON.stringify({ text: getPrompt(), proxy: true, stream: false }),
         }),
       ]);
-      const rawJson = await rawRes.json();
-      const maskedJson = await maskedRes.json();
-      rawEl.textContent = rawJson.cloud_saw || JSON.stringify(rawJson, null, 2);
-      renderTokenNodes(
-        maskedEl,
-        maskedJson.cloud_saw || JSON.stringify(maskedJson, null, 2),
-      );
+      const rawJson = await rawRes.json().catch(() => ({ detail: rawRes.statusText }));
+      const maskedJson = await maskedRes.json().catch(() => ({ detail: maskedRes.statusText }));
+      rawEl.textContent = rawRes.ok
+        ? (rawJson.cloud_saw || JSON.stringify(rawJson, null, 2))
+        : `HTTP ${rawRes.status}: ${rawJson.detail || JSON.stringify(rawJson, null, 2)}`;
+      if (maskedRes.ok) {
+        renderTokenNodes(
+          maskedEl,
+          maskedJson.cloud_saw || JSON.stringify(maskedJson, null, 2),
+        );
+      } else {
+        maskedEl.textContent = `HTTP ${maskedRes.status}: ${maskedJson.detail || JSON.stringify(maskedJson, null, 2)}`;
+      }
     } catch (err) {
       rawEl.textContent = `Error: ${err.message}`;
       maskedEl.textContent = `Error: ${err.message}`;
@@ -741,8 +786,28 @@ function initSecondaryWorkspaces() {
           body: JSON.stringify({ text: getPrompt(), use_gemma: true }),
         }),
       ]);
-      rulesEl.textContent = JSON.stringify((await rRes.json()).spans, null, 2);
-      comboEl.textContent = JSON.stringify((await cRes.json()).spans, null, 2);
+      const [rData, cData] = await Promise.all([rRes.json(), cRes.json()]);
+      rulesEl.textContent = JSON.stringify(
+        {
+          engine: "Rules Only",
+          timings_ms: rData.timings_ms,
+          masked_text: rData.masked_text,
+          spans: rData.spans,
+        },
+        null,
+        2,
+      );
+      comboEl.textContent = JSON.stringify(
+        {
+          engine: "Rules + Gemma SLM",
+          gemma: cData.gemma,
+          timings_ms: cData.timings_ms,
+          masked_text: cData.masked_text,
+          spans: cData.spans,
+        },
+        null,
+        2,
+      );
     } catch (err) {
       rulesEl.textContent = `Error: ${err.message}`;
       comboEl.textContent = `Error: ${err.message}`;
@@ -773,6 +838,7 @@ function initSecondaryWorkspaces() {
           proxy: true,
           use_gemma: true,
           strict,
+          simulate_timeout: true,
         }),
       });
       const data = await res.json().catch(() => ({ detail: res.statusText }));
@@ -854,6 +920,7 @@ function initSecondaryWorkspaces() {
 }
 
 async function loadBenchmarks() {
+  const datasetsBody = document.getElementById("benchDatasetsBody");
   const textBody = document.getElementById("benchTextBody");
   const visionBody = document.getElementById("benchVisionBody");
   const visionSummary = document.getElementById("benchVisionSummary");
@@ -862,6 +929,36 @@ async function loadBenchmarks() {
   try {
     const res = await fetch("/demo/benchmark");
     const data = await res.json();
+
+    datasetsBody.textContent = "";
+    const datasetDefs = [
+      ["generated", "Generated Synthetic PII"],
+      ["heldout", "Held-Out Test Set v1"],
+      ["heldout_v2", "Held-Out Challenging v2"],
+    ];
+    let hasDatasets = false;
+    for (const [key, label] of datasetDefs) {
+      const ds = data[key];
+      if (!ds || !ds.overall) continue;
+      hasDatasets = true;
+      const ov = ds.overall;
+      const tr = el("tr");
+      tr.appendChild(el("td", "", label));
+      tr.appendChild(el("td", "", `${((ov.precision || 0) * 100).toFixed(2)}%`));
+      tr.appendChild(el("td", "", `${((ov.recall || 0) * 100).toFixed(2)}%`));
+      tr.appendChild(el("td", "", `${((ov.f1 || 0) * 100).toFixed(2)}%`));
+      tr.appendChild(
+        el("td", "", `${ov.tp ?? 0} / ${ov.fp ?? 0} / ${ov.fn ?? 0} (${ov.mean_latency_ms ?? 0} ms)`),
+      );
+      datasetsBody.appendChild(tr);
+    }
+    if (!hasDatasets) {
+      const tr = el("tr");
+      const td = el("td", "empty-cell", data.error || "No dataset summary found.");
+      td.colSpan = 5;
+      tr.appendChild(td);
+      datasetsBody.appendChild(tr);
+    }
 
     textBody.textContent = "";
     const textMetrics = data.metrics || {};
@@ -873,11 +970,11 @@ async function loadBenchmarks() {
       tr.appendChild(td);
       textBody.appendChild(tr);
     } else {
-      for (const ds of dsKeys) {
-        const m = textMetrics[ds];
+      for (const ent of dsKeys) {
+        const m = textMetrics[ent];
         const tr = el("tr");
-        tr.appendChild(el("td", "", ds.toUpperCase()));
-        tr.appendChild(el("td", "", String(m.total_samples || "—")));
+        tr.appendChild(el("td", "", ent.toUpperCase()));
+        tr.appendChild(el("td", "", `${m.tp ?? 0} / ${m.fp ?? 0} / ${m.fn ?? 0}`));
         tr.appendChild(el("td", "", `${(m.precision * 100).toFixed(2)}%`));
         tr.appendChild(el("td", "", `${(m.recall * 100).toFixed(2)}%`));
         tr.appendChild(el("td", "", `${(m.f1 * 100).toFixed(2)}%`));
