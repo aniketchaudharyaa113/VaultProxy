@@ -90,12 +90,13 @@ async def demo_last(request: Request) -> dict[str, Any]:
 async def demo_page() -> Response:
     if not settings.DEMO_MODE:
         raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    headers = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"}
     try:
         if os.path.exists("demo/console/index.html"):
             with open("demo/console/index.html", encoding="utf-8") as f:
-                return HTMLResponse(content=f.read())
+                return HTMLResponse(content=f.read(), headers=headers)
         with open("demo/index.html", encoding="utf-8") as f:
-            return HTMLResponse(content=f.read())
+            return HTMLResponse(content=f.read(), headers=headers)
     except FileNotFoundError:
         raise HTTPException(
             status_code=404, detail="demo/console/index.html not found."

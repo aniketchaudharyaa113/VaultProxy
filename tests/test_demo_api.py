@@ -110,12 +110,18 @@ def test_demo_vision_samples_and_run():
         assert page_res.status_code == 200
         assert "Antardhan Vision" in page_res.text
         assert "unpkg.com" not in page_res.text
+        assert "no-store" in page_res.headers.get("cache-control", "")
 
         demo_res = client.get("/demo")
         assert demo_res.status_code == 200
         assert "Antardhan Vision" in demo_res.text
-        assert client.get("/demo/console/app.js").status_code == 200
-        assert client.get("/demo/console/style.css").status_code == 200
+        assert "no-store" in demo_res.headers.get("cache-control", "")
+        js_res = client.get("/demo/console/app.js")
+        css_res = client.get("/demo/console/style.css")
+        assert js_res.status_code == 200
+        assert css_res.status_code == 200
+        assert "no-store" in js_res.headers.get("cache-control", "")
+        assert "no-store" in css_res.headers.get("cache-control", "")
 
         file_res = client.get("/demo/vision-samples/01_sample_bank_statement.png")
         assert file_res.status_code == 200

@@ -34,9 +34,9 @@ _CONSOLE_HTML_PATH = (
 )
 _VISION_SAMPLES_DIR = Path(__file__).resolve().parent.parent / "demo" / "vision_samples"
 _VISION_SAMPLE_ALLOWLIST: dict[str, str] = {
-    "01_sample_bank_statement.png": "1. Sample Bank Statement (PAN, IFSC, Mobile, Email, UPI)",
-    "02_sample_aadhaar_card.png": "2. Sample Aadhaar Card (SAMPLE stamp + Verhoeff Aadhaar)",
-    "03_sample_qr_injection.png": "3. QR + Prompt Injection Security Test",
+    "01_sample_bank_statement.png": "1. Bank Statement",
+    "02_sample_aadhaar_card.png": "2. Aadhaar Card",
+    "03_sample_qr_injection.png": "3. QR + Injection",
 }
 
 router = APIRouter(prefix="/demo", tags=["demo"])
@@ -445,7 +445,10 @@ async def demo_vision_page() -> HTMLResponse:
         raise HTTPException(status_code=404, detail="Demo mode disabled.")
     if not _CONSOLE_HTML_PATH.is_file():
         raise HTTPException(status_code=404, detail="demo/console/index.html not found.")
-    return HTMLResponse(content=_CONSOLE_HTML_PATH.read_text(encoding="utf-8"))
+    return HTMLResponse(
+        content=_CONSOLE_HTML_PATH.read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
 
 
 @router.get("/vision-samples")

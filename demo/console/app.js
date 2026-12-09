@@ -1,3 +1,6 @@
+(() => {
+"use strict";
+
 const VALID_TABS = new Set([
   "vision",
   "live",
@@ -957,3 +960,4 @@ function bootstrap() {
 }
 
 bootstrap();
+})();

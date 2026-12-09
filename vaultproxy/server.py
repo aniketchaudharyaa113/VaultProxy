@@ -111,10 +111,20 @@ async def _http_exception_with_request_id(
         headers={"x-request-id": req_id},
     )
 
+class _NoCacheStaticFiles(StaticFiles):
+    """Serve console assets without stale browser disk caching."""
+
+    async def get_response(self, path: str, scope: Any) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        return response
+
+
 if os.path.exists("demo/console"):
     app.mount(
         "/demo/console",
-        StaticFiles(directory="demo/console", html=True),
+        _NoCacheStaticFiles(directory="demo/console", html=True),
         name="console_static",
     )
 
