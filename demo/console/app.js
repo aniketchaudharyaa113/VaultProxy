@@ -498,9 +498,7 @@ function initVisionWorkspace() {
 
   async function fetchSamples() {
     try {
-      const res = await fetch("/demo/vision-samples");
-      if (!res.ok) return;
-      const data = await res.json();
+      const { data } = await fetchJson("/demo/vision-samples");
       const row = document.getElementById("visionSampleButtons");
       row.textContent = "";
       for (const sample of data.samples || []) {
@@ -524,7 +522,9 @@ function initVisionWorkspace() {
         });
         row.appendChild(btn);
       }
-    } catch (_) {}
+    } catch (err) {
+      setBannerError(errorAlert, `Could not load synthetic sample list — ${err.message}`);
+    }
   }
 
   fileInput.addEventListener("change", (event) => {
@@ -593,11 +593,13 @@ function initVisionWorkspace() {
     try {
       await navigator.clipboard.writeText(state.visionRestoredText);
       copyRestoredBtn.textContent = "✓ Copied";
-      announce("Restored reply copied to clipboard.");
+      showToast("Restored reply copied to clipboard.", "ok");
       setTimeout(() => {
         copyRestoredBtn.textContent = "Copy Reply";
       }, 1500);
-    } catch (_) {}
+    } catch (err) {
+      showToast(`Clipboard copy unavailable (${err.name || "Error"}). Select the reply box and copy manually.`, "warn");
+    }
   });
 
   form.addEventListener("submit", async (event) => {
@@ -611,13 +613,15 @@ function initVisionWorkspace() {
       return;
     }
 
+    const resultsGrid = document.getElementById("visionResultsGrid");
+    const loadingStatus = document.getElementById("visionLoadingStatus");
     submitBtn.disabled = true;
     submitLabel.textContent = "Masking Locally…";
     setBannerError(errorAlert, "");
-    announce("Scanning and masking image locally.");
+    setLoading(resultsGrid, loadingStatus, true, "Scanning and masking image locally.");
 
     try {
-      const res = await fetch("/demo/vision-run", {
+      const { data } = await fetchJson("/demo/vision-run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -630,14 +634,6 @@ function initVisionWorkspace() {
           strict: document.getElementById("vSwStrict").checked,
         }),
       });
-      const data = await res.json().catch(() => ({ detail: res.statusText }));
-      if (!res.ok) {
-        const msg =
-          data.detail || (data.error && data.error.message) || "Vision request failed.";
-        setBannerError(errorAlert, `HTTP ${res.status}: ${msg}`);
-        announce(`Stopped with HTTP ${res.status}.`);
-        return;
-      }
 
       // Panel 1: Entities + OCR lines
       const ents = data.entities || [];
@@ -760,11 +756,17 @@ function initVisionWorkspace() {
 
       receiptCode.textContent = JSON.stringify(data.receipt, null, 2);
       auditWrap.hidden = false;
-      announce(`Vision scan completed in ${tm.total ?? 0} milliseconds.`);
+      showToast(
+        isDegraded
+          ? `Vision degraded — image safely omitted (${tm.total ?? 0} ms).`
+          : `Vision scan completed in ${tm.total ?? 0} ms.`,
+        isDegraded ? "warn" : "ok",
+      );
     } catch (err) {
-      setBannerError(errorAlert, `Network error: ${err.message}`);
-      announce("Network error contacting VaultProxy.");
+      setBannerError(errorAlert, err.message || "Network error contacting VaultProxy.");
+      showToast(err.message || "Vision scan failed.", "danger");
     } finally {
+      setLoading(resultsGrid, loadingStatus, false);
       submitBtn.disabled = false;
       submitLabel.textContent = "Scan & Mask Image";
     }
@@ -786,6 +788,22 @@ function initTextWorkspace() {
   const cloudCode = document.getElementById("tCloudSawCode");
   const restoredCode = document.getElementById("tRestoredCode");
   const receiptCode = document.getElementById("tReceiptCode");
+  const copyTextBtn = document.getElementById("tCopyRestoredBtn");
+  let lastRestoredText = "";
+
+  copyTextBtn.addEventListener("click", async () => {
+    if (!lastRestoredText) return;
+    try {
+      await navigator.clipboard.writeText(lastRestoredText);
+      copyTextBtn.textContent = "✓ Copied";
+      showToast("Restored reply copied to clipboard.", "ok");
+      setTimeout(() => {
+        copyTextBtn.textContent = "Copy Reply";
+      }, 1500);
+    } catch (err) {
+      showToast(`Clipboard copy unavailable (${err.name || "Error"}).`, "warn");
+    }
+  });
 
   function renderSpans(text, spans) {
     spansBox.textContent = "";
@@ -825,7 +843,7 @@ function initTextWorkspace() {
       return;
     }
     try {
-      const res = await fetch("/demo/analyze", {
+      const { data } = await fetchJson("/demo/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -833,11 +851,15 @@ function initTextWorkspace() {
           use_gemma: document.getElementById("tSwGemma").checked,
         }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        renderSpans(text, data.spans || []);
+      renderSpans(text, data.spans || []);
+      if (errAlert.dataset.source === "analyze") {
+        setBannerError(errAlert, "");
+        delete errAlert.dataset.source;
       }
-    } catch (_) {}
+    } catch (err) {
+      errAlert.dataset.source = "analyze";
+      setBannerError(errAlert, `Live span analysis failed — ${err.message}`);
+    }
   }
 
   function scheduleAnalyze() {
@@ -862,12 +884,16 @@ function initTextWorkspace() {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const resultsGrid = document.getElementById("liveResultsGrid");
+    const loadingStatus = document.getElementById("liveLoadingStatus");
     execBtn.disabled = true;
     execLabel.textContent = "Processing…";
     setBannerError(errAlert, "");
+    delete errAlert.dataset.source;
+    setLoading(resultsGrid, loadingStatus, true, "Running live text proxy request.");
 
     try {
-      const res = await fetch("/demo/run", {
+      const { data } = await fetchJson("/demo/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -878,15 +904,10 @@ function initTextWorkspace() {
           stream: document.getElementById("tSwStream").checked,
         }),
       });
-      const data = await res.json().catch(() => ({ detail: res.statusText }));
-      if (!res.ok) {
-        setBannerError(errAlert, `HTTP ${res.status}: ${data.detail || "Proxy error"}`);
-        cloudCode.textContent = "Request stopped before upstream.";
-        restoredCode.textContent = `HTTP ${res.status}: ${data.detail || "Error"}`;
-        return;
-      }
       renderTokenNodes(cloudCode, data.cloud_saw || "");
-      restoredCode.textContent = data.restored_reply || "";
+      lastRestoredText = data.restored_reply || "";
+      restoredCode.textContent = lastRestoredText || "(empty reply)";
+      copyTextBtn.hidden = !lastRestoredText;
       receiptCode.textContent = JSON.stringify(data.receipt || {}, null, 2);
 
       const tm = data.timings_ms || {};
@@ -894,10 +915,20 @@ function initTextWorkspace() {
       document.getElementById("tLatGemma").textContent = `${tm.gemma ?? 0} ms`;
       document.getElementById("tLatUp").textContent = `${tm.upstream ?? 0} ms`;
       document.getElementById("tLatRes").textContent = `${tm.restore ?? 0} ms`;
-      announce("Text proxy request finished.");
+      const isDegraded = Boolean(data.receipt && data.receipt.degraded);
+      showToast(
+        isDegraded ? "Text proxy finished in degraded rules-only mode." : "Text proxy request finished.",
+        isDegraded ? "warn" : "ok",
+      );
     } catch (err) {
-      setBannerError(errAlert, `Network error: ${err.message}`);
+      setBannerError(errAlert, err.message || "Proxy request failed.");
+      cloudCode.textContent = "Request stopped before upstream.";
+      restoredCode.textContent = err.message || "Error";
+      lastRestoredText = "";
+      copyTextBtn.hidden = true;
+      showToast(err.message || "Text proxy error.", "danger");
     } finally {
+      setLoading(resultsGrid, loadingStatus, false);
       execBtn.disabled = false;
       execLabel.textContent = "Execute Proxy Request";
     }
