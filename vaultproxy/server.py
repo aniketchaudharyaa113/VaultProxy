@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from vaultproxy.config import settings
+from vaultproxy.config import build_upstream_url, settings
 from vaultproxy.demo_api import router as demo_router
 from vaultproxy.gemma_layer import GemmaLayerError, circuit_breaker
 from vaultproxy.health import is_authenticated_request
@@ -173,28 +173,6 @@ _concurrency_semaphore: asyncio.Semaphore | None = None
 _concurrency_loop: asyncio.AbstractEventLoop | None = None
 
 
-def build_upstream_url(base_url: str, endpoint: str) -> str:
-    """Build upstream URL following OpenAI SDK conventions.
-
-    Treats UPSTREAM_BASE_URL like base_url: appends endpoint (e.g. chat/completions,
-    embeddings, models). If base_url has no path component at all, /v1 is added.
-    """
-    from urllib.parse import urlparse
-
-    parsed = urlparse(base_url.rstrip("/"))
-    clean_endpoint = endpoint.lstrip("/")
-    base_path = parsed.path.rstrip("/")
-
-    # If the URL has no path at all (e.g. https://api.openai.com), add /v1
-    if not base_path:
-        path = f"/v1/{clean_endpoint}"
-    else:
-        path = f"{base_path}/{clean_endpoint}"
-
-    port_str = f":{parsed.port}" if parsed.port else ""
-    return f"{parsed.scheme}://{parsed.hostname}{port_str}{path}"
-
-
 def get_httpx_client() -> httpx.AsyncClient:
     global _httpx_client
     if _httpx_client is None or _httpx_client.is_closed:
@@ -272,7 +250,7 @@ def restore_json_payload(obj: Any, vault: RequestVault, parent_key: str = "") ->
             try:
                 json.loads(obj)
                 return restore_json_text(obj, vault)
-            except Exception:
+            except (json.JSONDecodeError, ValueError):
                 pass
         return restore_text(obj, vault)
     return obj
@@ -288,7 +266,7 @@ async def parse_and_validate_request_body(request: Request) -> tuple[bytes, dict
                     detail="Request body size exceeds maximum allowed limit.",
                 )
         except ValueError:
-            pass
+            logger.debug("Ignoring malformed Content-Length header.")
 
     body_chunks = []
     total_bytes = 0
@@ -614,8 +592,13 @@ async def chat_completions(request: Request) -> Response:
                             body_json, vault
                         )
                         skip_vision_uris = True
-                        if vision_degraded and warning_header is None:
-                            warning_header = "Vision inspection degraded; image omitted"
+                        if vision_degraded:
+                            vision_warn = "Vision inspection degraded; image omitted"
+                            warning_header = (
+                                f"{warning_header}; {vision_warn}"
+                                if warning_header
+                                else vision_warn
+                            )
                     except VisionClientError as vce:
                         raise HTTPException(
                             status_code=vce.status_code,
@@ -700,8 +683,16 @@ async def chat_completions(request: Request) -> Response:
                 resp_headers["x-vault-warning"] = warning_header
 
             res: Response
-            if upstream_resp.headers.get("content-type", "").startswith("text/event-stream"):
-                model_name = body_json.get("model", "proxy-model")
+            if (
+                upstream_resp.headers.get("content-type", "")
+                .lower()
+                .startswith("text/event-stream")
+            ):
+                model_name = (
+                    body_json.get("model", "proxy-model")
+                    if isinstance(body_json, dict)
+                    else "proxy-model"
+                )
 
                 async def sem_holding_stream() -> AsyncGenerator[str, None]:
                     # Note: slot_held is NOT checked here — we unconditionally
@@ -752,10 +743,15 @@ async def chat_completions(request: Request) -> Response:
 
                 try:
                     resp_json = json.loads(content.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    logger.debug(
+                        "Passing through non-JSON upstream body (%s)",
+                        type(exc).__name__,
+                    )
+                    restored_content = content
+                else:
                     restored_json = restore_json_payload(resp_json, vault)
                     restored_content = json.dumps(restored_json).encode("utf-8")
-                except Exception:
-                    restored_content = content
 
                 res = Response(
                     content=restored_content,
