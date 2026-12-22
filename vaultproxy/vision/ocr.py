@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import logging
 import shutil
 import threading
 from dataclasses import dataclass
 from typing import Any
 
 from vaultproxy.config import settings
+
+logger = logging.getLogger("vaultproxy.vision.ocr")
 
 BoundingBox = tuple[int, int, int, int]
 OcrSegment = tuple[str, BoundingBox, float]
@@ -68,7 +71,8 @@ def decode_image_rgb(image_bytes: bytes) -> Any:
             return transposed.convert("RGB")
     except VisionOcrError:
         raise
-    except Exception as exc:
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        logger.warning("Failed decoding image bytes (%s)", type(exc).__name__)
         raise VisionOcrError(f"Failed to decode image bytes: {type(exc).__name__}") from exc
     finally:
         Image.MAX_IMAGE_PIXELS = prev_max
@@ -307,6 +311,9 @@ def extract_ocr_lines(image_bytes: bytes, backend: str | None = None) -> list[Oc
     except VisionOcrError:
         raise
     except Exception as exc:
+        logger.warning(
+            "OCR backend '%s' raised %s", resolved, type(exc).__name__
+        )
         raise VisionOcrError(
             f"OCR backend '{resolved}' failed: {type(exc).__name__}"
         ) from exc
