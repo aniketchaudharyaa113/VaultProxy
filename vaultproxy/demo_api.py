@@ -464,19 +464,31 @@ async def demo_stream_trace(payload: dict[str, Any]) -> StreamingResponse:
 
 @router.get("/benchmark")
 async def demo_benchmark() -> dict[str, Any]:
-    if not settings.DEMO_MODE:
-        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    _require_demo_mode()
 
     res_path = "bench/results.json"
     vision_path = "bench/vision_results.json"
     out: dict[str, Any] = {}
+    errors: list[str] = []
     if os.path.exists(res_path):
-        with open(res_path, encoding="utf-8") as f:
-            res_dict: dict[str, Any] = json.load(f)
-            out.update(res_dict)
+        try:
+            with open(res_path, encoding="utf-8") as f:
+                res_dict: dict[str, Any] = json.load(f)
+                out.update(res_dict)
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning("Failed reading %s (%s)", res_path, type(exc).__name__)
+            errors.append(f"Could not read {res_path} ({type(exc).__name__}).")
     if os.path.exists(vision_path):
-        with open(vision_path, encoding="utf-8") as vf:
-            out["vision_benchmark"] = json.load(vf)
+        try:
+            with open(vision_path, encoding="utf-8") as vf:
+                out["vision_benchmark"] = json.load(vf)
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning("Failed reading %s (%s)", vision_path, type(exc).__name__)
+            errors.append(f"Could not read {vision_path} ({type(exc).__name__}).")
+    if errors and not out:
+        return {"error": " ".join(errors)}
+    if errors:
+        out["warnings"] = errors
     if out:
         return out
 
@@ -485,8 +497,7 @@ async def demo_benchmark() -> dict[str, Any]:
 
 @router.get("/vision", response_class=HTMLResponse)
 async def demo_vision_page() -> HTMLResponse:
-    if not settings.DEMO_MODE:
-        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    _require_demo_mode()
     if not _CONSOLE_HTML_PATH.is_file():
         raise HTTPException(status_code=404, detail="demo/console/index.html not found.")
     return HTMLResponse(
@@ -497,8 +508,7 @@ async def demo_vision_page() -> HTMLResponse:
 
 @router.get("/vision-samples")
 async def demo_vision_samples() -> dict[str, Any]:
-    if not settings.DEMO_MODE:
-        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    _require_demo_mode()
 
     samples = []
     for filename, label in _VISION_SAMPLE_ALLOWLIST.items():
@@ -517,8 +527,7 @@ async def demo_vision_samples() -> dict[str, Any]:
 
 @router.get("/vision-samples/{filename}")
 async def demo_vision_sample_file(filename: str) -> FileResponse:
-    if not settings.DEMO_MODE:
-        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    _require_demo_mode()
     if filename not in _VISION_SAMPLE_ALLOWLIST:
         raise HTTPException(status_code=404, detail="Unknown sample image.")
     path = _VISION_SAMPLES_DIR / filename
@@ -529,8 +538,7 @@ async def demo_vision_sample_file(filename: str) -> FileResponse:
 
 @router.post("/vision-run")
 async def demo_vision_run(payload: dict[str, Any]) -> dict[str, Any]:
-    if not settings.DEMO_MODE:
-        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    _require_demo_mode()
 
     image_data_uri = payload.get("image_data_uri", "")
     prompt = str(
@@ -550,7 +558,7 @@ async def demo_vision_run(payload: dict[str, Any]) -> dict[str, Any]:
     except VisionClientError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-    url = f"{settings.UPSTREAM_BASE_URL.rstrip('/')}/v1/chat/completions"
+    url = build_upstream_url(settings.UPSTREAM_BASE_URL, "chat/completions")
     t_total0 = time.perf_counter()
 
     # Bypass proxy completely to demonstrate raw unmasked leak vs Antardhan protection
@@ -580,11 +588,10 @@ async def demo_vision_run(payload: dict[str, Any]) -> dict[str, Any]:
         upstream_ms = (time.perf_counter() - t_up0) * 1000.0
         if resp.status_code != 200:
             raise HTTPException(
-                status_code=resp.status_code, detail=f"Upstream error: {resp.text}"
+                status_code=resp.status_code,
+                detail=f"Upstream returned HTTP {resp.status_code}.",
             )
-        reply_raw = (
-            resp.json().get("choices", [{}])[0].get("message", {}).get("content", "")
-        )
+        reply_raw = _extract_reply_text(resp)
         total_ms = (time.perf_counter() - t_total0) * 1000.0
         preview_payload = {
             "model": "gpt-4o",
@@ -783,12 +790,11 @@ async def demo_vision_run(payload: dict[str, Any]) -> dict[str, Any]:
 
     if resp.status_code != 200:
         raise HTTPException(
-            status_code=resp.status_code, detail=f"Upstream error: {resp.text}"
+            status_code=resp.status_code,
+            detail=f"Upstream returned HTTP {resp.status_code}.",
         )
 
-    raw_reply = (
-        resp.json().get("choices", [{}])[0].get("message", {}).get("content", "")
-    )
+    raw_reply = _extract_reply_text(resp)
     t_res0 = time.perf_counter()
     restored_reply = restore_text(raw_reply, vault)
     restore_ms = (time.perf_counter() - t_res0) * 1000.0
