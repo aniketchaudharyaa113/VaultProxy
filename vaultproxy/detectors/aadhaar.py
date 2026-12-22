@@ -3,8 +3,8 @@ import re
 from vaultproxy.detectors import Span
 from vaultproxy.detectors.verhoeff import validate_verhoeff
 
-# Aadhaar: 12 digits, first digit 2-9, optional single space or hyphen after every 4 digits
-AADHAAR_REGEX = re.compile(r"\b[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}\b")
+# Aadhaar: 12 digits, first digit 2-9, optional consistent separator (space, NBSP, hyphen, dot)
+AADHAAR_REGEX = re.compile(r"\b[2-9]\d{3}([ .\u00a0-]?)\d{4}\1\d{4}\b")
 
 
 def detect_aadhaar(text: str) -> list[Span]:
