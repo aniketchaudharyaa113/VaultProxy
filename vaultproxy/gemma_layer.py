@@ -145,8 +145,8 @@ async def check_slm_readiness() -> tuple[bool, str | None]:
                         _last_probe_model = model_names[0]
                         LAST_SLM_MODEL_NAME = model_names[0]
                         return True, _last_probe_model
-        except Exception:
-            pass
+        except (httpx.HTTPError, json.JSONDecodeError, ValueError, KeyError, TypeError) as exc:
+            logger.debug("SLM readiness probe failed (%s)", type(exc).__name__)
         _last_probe_ok = False
         _last_probe_model = None
         return False, None
@@ -192,7 +192,7 @@ def parse_gemma_json(
 
     try:
         data = json.loads(clean_str)
-    except Exception:
+    except json.JSONDecodeError:
         return [], False
 
     items_list: list[dict[str, Any]] = []
@@ -367,12 +367,14 @@ async def run_gemma_detection(text: str) -> tuple[list[Span], bool, bool]:
                 resp = await client.post(url, headers=headers, json=payload)
                 resp.raise_for_status()
                 res_data = resp.json()
-                raw_json = (
-                    res_data.get("candidates", [{}])[0]
-                    .get("content", {})
-                    .get("parts", [{}])[0]
-                    .get("text", "")
-                )
+                candidates = res_data.get("candidates")
+                if not isinstance(candidates, list) or not candidates:
+                    raise ValueError("Gemini SLM response returned no candidates.")
+                first_cand = candidates[0] if isinstance(candidates[0], dict) else {}
+                parts = first_cand.get("content", {}).get("parts")
+                if not isinstance(parts, list) or not parts:
+                    raise ValueError("Gemini SLM response returned no content parts.")
+                raw_json = parts[0].get("text", "") if isinstance(parts[0], dict) else ""
                 src_label = get_source_label(model_to_use)
                 spans, valid_parse = parse_gemma_json(
                     raw_json, text, source_label=src_label
@@ -390,17 +392,41 @@ async def run_gemma_detection(text: str) -> tuple[list[Span], bool, bool]:
 
             raise ValueError(f"Unsupported backend {backend}")
 
-    except Exception as e:
-        err_msg = str(e)
-        if "http" in err_msg.lower() or "://" in err_msg or "key=" in err_msg.lower():
+    except (
+        httpx.HTTPError,
+        json.JSONDecodeError,
+        ValueError,
+        KeyError,
+        TypeError,
+        IndexError,
+    ) as e:
+        if isinstance(e, ValueError):
+            raw_msg = str(e)
+            if (
+                "http" in raw_msg.lower()
+                or "://" in raw_msg
+                or "key=" in raw_msg.lower()
+                or len(raw_msg) > 160
+            ):
+                err_msg = f"{type(e).__name__} (details redacted)"
+            else:
+                err_msg = raw_msg
+        else:
             err_msg = f"{type(e).__name__} (details redacted)"
-        logger.warning(f"Gemma layer error ({type(e).__name__}): {err_msg}")
+        logger.warning("Gemma layer error (%s): %s", type(e).__name__, err_msg)
         circuit_breaker.record_failure()
 
         if settings.STRICT_MODE:
             raise GemmaLayerError(f"Gemma layer failed in STRICT_MODE: {err_msg}") from e
 
+        return [], True, False
+    except Exception as e:
+        err_msg = f"{type(e).__name__} (details redacted)"
+        logger.error("Unexpected Gemma layer error (%s)", type(e).__name__)
+        circuit_breaker.record_failure()
 
+        if settings.STRICT_MODE:
+            raise GemmaLayerError(f"Gemma layer failed in STRICT_MODE: {err_msg}") from e
 
         return [], True, False
     finally:
@@ -423,8 +449,10 @@ async def startup_self_test() -> tuple[bool, str, float]:
             LAST_SLM_MODEL_NAME or settings.GEMMA_MODEL,
             LAST_SLM_LATENCY_MS,
         )
-    except Exception as e:
+    except (GemmaLayerError, httpx.HTTPError, ValueError, OSError) as e:
         logger.warning(
-            f"Startup self-test failed for model '{settings.GEMMA_MODEL}': {e}"
+            "Startup self-test failed for model '%s' (%s)",
+            settings.GEMMA_MODEL,
+            type(e).__name__,
         )
         return False, settings.GEMMA_MODEL, 0.0
