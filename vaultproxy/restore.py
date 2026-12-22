@@ -1,9 +1,12 @@
 import json
+import logging
 import re
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
 from vaultproxy.vault import RequestVault
+
+logger = logging.getLogger("vaultproxy.restore")
 
 
 def _make_repl(v: str) -> Callable[[re.Match[str]], str]:
@@ -149,56 +152,77 @@ async def process_sse_stream(
                     else:
                         try:
                             data_obj = json.loads(payload)
-                            choices = data_obj.get("choices", [])
-                            if choices and isinstance(choices, list):
-                                for c in choices:
-                                    c_idx = c.get("index", 0)
-                                    delta = c.get("delta", {})
-                                    if "content" in delta and isinstance(
-                                        delta["content"], str
-                                    ):
-                                        r = get_restorer(
-                                            c_idx, 0, "content", json_escape=False
+                        except (json.JSONDecodeError, ValueError) as exc:
+                            logger.warning(
+                                "Skipping malformed SSE JSON payload (%s)",
+                                type(exc).__name__,
+                            )
+                            yield f"data: {payload}\n\n"
+                            continue
+
+                        if not isinstance(data_obj, dict):
+                            yield f"data: {json.dumps(data_obj)}\n\n"
+                            continue
+
+                        choices = data_obj.get("choices")
+                        if choices and isinstance(choices, list):
+                            for c in choices:
+                                if not isinstance(c, dict):
+                                    continue
+                                raw_c_idx = c.get("index", 0)
+                                c_idx = raw_c_idx if isinstance(raw_c_idx, int) else 0
+                                delta = c.get("delta")
+                                if not isinstance(delta, dict):
+                                    continue
+                                if "content" in delta and isinstance(
+                                    delta["content"], str
+                                ):
+                                    r = get_restorer(
+                                        c_idx, 0, "content", json_escape=False
+                                    )
+                                    delta["content"] = r.feed(delta["content"])
+                                if "tool_calls" in delta and isinstance(
+                                    delta["tool_calls"], list
+                                ):
+                                    for t_idx, tc in enumerate(delta["tool_calls"]):
+                                        if not isinstance(tc, dict):
+                                            continue
+                                        raw_tc_idx = tc.get("index", t_idx)
+                                        tc_idx = (
+                                            raw_tc_idx
+                                            if isinstance(raw_tc_idx, int)
+                                            else t_idx
                                         )
-                                        restored_part = r.feed(delta["content"])
-                                        delta["content"] = restored_part
-                                    if "tool_calls" in delta and isinstance(
-                                        delta["tool_calls"], list
-                                    ):
-                                        for t_idx, tc in enumerate(delta["tool_calls"]):
-                                            tc_idx = tc.get("index", t_idx)
-                                            func = tc.get("function", {})
-                                            if "arguments" in func and isinstance(
-                                                func["arguments"], str
-                                            ):
-                                                r = get_restorer(
-                                                    c_idx,
-                                                    tc_idx,
-                                                    "arguments",
-                                                    json_escape=True,
-                                                )
-                                                func["arguments"] = r.feed(
-                                                    func["arguments"]
-                                                )
-                                    if "function_call" in delta and isinstance(
-                                        delta["function_call"], dict
-                                    ):
-                                        fc = delta["function_call"]
-                                        if "arguments" in fc and isinstance(
-                                            fc["arguments"], str
+                                        func = tc.get("function")
+                                        if (
+                                            isinstance(func, dict)
+                                            and "arguments" in func
+                                            and isinstance(func["arguments"], str)
                                         ):
                                             r = get_restorer(
                                                 c_idx,
-                                                0,
-                                                "function_call_arguments",
+                                                tc_idx,
+                                                "arguments",
                                                 json_escape=True,
                                             )
-                                            fc["arguments"] = r.feed(fc["arguments"])
-                                yield f"data: {json.dumps(data_obj)}\n\n"
-                            else:
-                                yield f"data: {json.dumps(data_obj)}\n\n"
-                        except Exception:
-                            yield f"data: {payload}\n\n"
+                                            func["arguments"] = r.feed(
+                                                func["arguments"]
+                                            )
+                                if "function_call" in delta and isinstance(
+                                    delta["function_call"], dict
+                                ):
+                                    fc = delta["function_call"]
+                                    if "arguments" in fc and isinstance(
+                                        fc["arguments"], str
+                                    ):
+                                        r = get_restorer(
+                                            c_idx,
+                                            0,
+                                            "function_call_arguments",
+                                            json_escape=True,
+                                        )
+                                        fc["arguments"] = r.feed(fc["arguments"])
+                        yield f"data: {json.dumps(data_obj)}\n\n"
                 else:
                     yield f"{line_str}\n\n"
 
@@ -232,6 +256,7 @@ async def process_sse_stream(
                     yield "data: [DONE]\n\n"
 
     except Exception as exc:
+        logger.warning("SSE stream interrupted (%s)", type(exc).__name__)
         flushed_chunks = []
         for key, r in restorers.items():
             flushed_val = r.flush()
