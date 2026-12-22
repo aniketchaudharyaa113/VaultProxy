@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import time
 from pathlib import Path
@@ -9,7 +10,7 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 
-from vaultproxy.config import settings
+from vaultproxy.config import build_upstream_url, settings
 from vaultproxy.detectors.registry import run_rule_detectors
 from vaultproxy.detectors.verhoeff import validate_verhoeff
 from vaultproxy.gemma_layer import GemmaLayerError, run_gemma_detection
@@ -45,9 +46,49 @@ _VISION_SAMPLE_ALLOWLIST: dict[str, str] = {
     "03_sample_qr_injection.png": "3. QR + Injection",
 }
 
+logger = logging.getLogger("vaultproxy.demo_api")
 router = APIRouter(prefix="/demo", tags=["demo"])
 
 SIMULATED_GEMMA_DOWN = False
+
+
+def _require_demo_mode() -> None:
+    if not settings.DEMO_MODE or settings.VAULT_PROFILE.lower() == "production":
+        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+
+
+def _safe_error_label(exc: Exception) -> str:
+    msg = str(exc)
+    if (
+        "http" in msg.lower()
+        or "://" in msg
+        or "key=" in msg.lower()
+        or len(msg) > 160
+    ):
+        return type(exc).__name__
+    return msg or type(exc).__name__
+
+
+def _extract_reply_text(resp: httpx.Response) -> str:
+    try:
+        resp_data = resp.json()
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Upstream returned invalid JSON ({type(exc).__name__}).",
+        ) from exc
+    if not isinstance(resp_data, dict):
+        raise HTTPException(
+            status_code=502, detail="Upstream returned unexpected JSON structure."
+        )
+    choices = resp_data.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return ""
+    msg = choices[0].get("message")
+    if not isinstance(msg, dict):
+        return ""
+    content = msg.get("content", "")
+    return content if isinstance(content, str) else ""
 
 
 def is_simulated_gemma_down() -> bool:
@@ -56,8 +97,7 @@ def is_simulated_gemma_down() -> bool:
 
 @router.get("/status")
 async def demo_status() -> dict[str, Any]:
-    if not settings.DEMO_MODE:
-        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    _require_demo_mode()
 
     backend = settings.GEMMA_BACKEND.lower()
     reachable = False
@@ -76,7 +116,8 @@ async def demo_status() -> dict[str, Any]:
                             settings.GEMMA_MODEL in name for name in model_names
                         ):
                             model_name = model_names[0]
-        except Exception:
+        except (httpx.HTTPError, json.JSONDecodeError, ValueError, KeyError, TypeError) as exc:
+            logger.debug("Demo Ollama status check failed (%s)", type(exc).__name__)
             reachable = False
     elif backend == "gemini":
         reachable = bool(settings.GEMINI_API_KEY)
@@ -103,8 +144,7 @@ async def demo_status() -> dict[str, Any]:
 
 @router.post("/simulate")
 async def demo_simulate(payload: dict[str, Any]) -> dict[str, Any]:
-    if not settings.DEMO_MODE:
-        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    _require_demo_mode()
 
     global SIMULATED_GEMMA_DOWN
     mode = payload.get("mode")
@@ -120,11 +160,12 @@ async def demo_simulate(payload: dict[str, Any]) -> dict[str, Any]:
 
 @router.post("/analyze")
 async def demo_analyze(payload: dict[str, Any]) -> dict[str, Any]:
-    if not settings.DEMO_MODE:
-        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    _require_demo_mode()
 
     text = payload.get("text", "")
-    use_gemma = payload.get("use_gemma", False)
+    if not isinstance(text, str):
+        raise HTTPException(status_code=400, detail="'text' must be a string.")
+    use_gemma = bool(payload.get("use_gemma", False))
 
     # 1. Rules detection
     t0 = time.perf_counter()
@@ -142,8 +183,9 @@ async def demo_analyze(payload: dict[str, Any]) -> dict[str, Any]:
             gemma_spans, g_deg, gemma_used = await run_gemma_detection(text)
             if g_deg:
                 gemma_err = "Gemma detection degraded"
-        except Exception as e:
-            gemma_err = str(e)
+        except (GemmaLayerError, httpx.HTTPError, ValueError) as e:
+            logger.warning("Demo analyze SLM error (%s)", type(e).__name__)
+            gemma_err = _safe_error_label(e)
     elif SIMULATED_GEMMA_DOWN and use_gemma:
         gemma_err = "Simulated Gemma connection timeout"
 
@@ -205,17 +247,18 @@ async def demo_analyze(payload: dict[str, Any]) -> dict[str, Any]:
 
 @router.post("/run")
 async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
-    if not settings.DEMO_MODE:
-        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    _require_demo_mode()
 
     text = payload.get("text", "")
-    proxy = payload.get("proxy", True)
-    use_gemma = payload.get("use_gemma", False)
-    strict = payload.get("strict", False)
-    stream = payload.get("stream", False)
+    if not isinstance(text, str):
+        raise HTTPException(status_code=400, detail="'text' must be a string.")
+    proxy = bool(payload.get("proxy", True))
+    use_gemma = bool(payload.get("use_gemma", False))
+    strict = bool(payload.get("strict", False))
+    stream = bool(payload.get("stream", False))
     simulate_timeout = bool(payload.get("simulate_timeout", False))
 
-    url = f"{settings.UPSTREAM_BASE_URL.rstrip('/')}/v1/chat/completions"
+    url = build_upstream_url(settings.UPSTREAM_BASE_URL, "chat/completions")
 
     if not proxy:
         # Send raw text directly to upstream to demonstrate the leak!
@@ -236,7 +279,8 @@ async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
         upstream_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code != 200:
             raise HTTPException(
-                status_code=resp.status_code, detail=f"Upstream error: {resp.text}"
+                status_code=resp.status_code,
+                detail=f"Upstream returned HTTP {resp.status_code}.",
             )
 
         if stream:
@@ -247,22 +291,16 @@ async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
                     continue
                 try:
                     cdata = json.loads(line[6:])
-                    delta = (
-                        cdata.get("choices", [{}])[0]
-                        .get("delta", {})
-                        .get("content", "")
-                    )
-                    if delta:
+                    choices = cdata.get("choices") if isinstance(cdata, dict) else None
+                    first = choices[0] if isinstance(choices, list) and choices else {}
+                    delta_obj = first.get("delta") if isinstance(first, dict) else {}
+                    delta = delta_obj.get("content", "") if isinstance(delta_obj, dict) else ""
+                    if isinstance(delta, str) and delta:
                         reply_text += delta
-                except Exception:
-                    pass
+                except (json.JSONDecodeError, ValueError) as exc:
+                    logger.debug("Skipping malformed demo SSE chunk (%s)", type(exc).__name__)
         else:
-            resp_data = resp.json()
-            reply_text = (
-                resp_data.get("choices", [{}])[0]
-                .get("message", {})
-                .get("content", "")
-            )
+            reply_text = _extract_reply_text(resp)
 
         return {
             "typed_text": text,
@@ -299,7 +337,7 @@ async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
             )
         else:
             degraded = True
-            gemma_used = True
+            gemma_used = False
     elif use_gemma and settings.GEMMA_BACKEND != "off":
         try:
             gemma_spans, degraded, gemma_used = await run_gemma_detection(text)
@@ -310,7 +348,7 @@ async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
                     detail=f"VaultProxy fail-closed: Gemma layer error in STRICT_MODE. {gle}",
                 ) from gle
             degraded = True
-            gemma_used = True
+            gemma_used = False
 
     gemma_ms = (time.perf_counter() - t1) * 1000
 
@@ -341,7 +379,8 @@ async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
     upstream_ms = (time.perf_counter() - t2) * 1000
     if resp.status_code != 200:
         raise HTTPException(
-            status_code=resp.status_code, detail=f"Upstream error: {resp.text}"
+            status_code=resp.status_code,
+            detail=f"Upstream returned HTTP {resp.status_code}.",
         )
 
     if stream:
@@ -354,23 +393,19 @@ async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
                 continue
             try:
                 cdata = json.loads(line[6:])
-                delta = (
-                    cdata.get("choices", [{}])[0]
-                    .get("delta", {})
-                    .get("content", "")
-                )
-                if delta:
+                choices = cdata.get("choices") if isinstance(cdata, dict) else None
+                first = choices[0] if isinstance(choices, list) and choices else {}
+                delta_obj = first.get("delta") if isinstance(first, dict) else {}
+                delta = delta_obj.get("content", "") if isinstance(delta_obj, dict) else ""
+                if isinstance(delta, str) and delta:
                     reply_raw += delta
                     restored_chunks.append(restorer.feed(delta))
-            except Exception:
-                pass
+            except (json.JSONDecodeError, ValueError) as exc:
+                logger.debug("Skipping malformed demo SSE chunk (%s)", type(exc).__name__)
         restored_chunks.append(restorer.flush())
         restored_reply = "".join(restored_chunks)
     else:
-        resp_data = resp.json()
-        reply_raw = (
-            resp_data.get("choices", [{}])[0].get("message", {}).get("content", "")
-        )
+        reply_raw = _extract_reply_text(resp)
         restored_reply = restore_text(reply_raw, vault)
 
     t3 = time.perf_counter()
@@ -396,27 +431,17 @@ async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
 
 @router.post("/stream-trace")
 async def demo_stream_trace(payload: dict[str, Any]) -> StreamingResponse:
-    if not settings.DEMO_MODE:
-        raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    _require_demo_mode()
 
     text = payload.get("text", "")
+    if not isinstance(text, str):
+        raise HTTPException(status_code=400, detail="'text' must be a string.")
     vault = RequestVault()
     spans = merge_spans(run_rule_detectors(text))
     masked_text = vault.mask_text(text, spans)
 
     async def event_generator() -> Any:
-        trace_events = []
-
-        def trace_cb(upstream_chunk: str, held_buffer: str, emitted: str) -> None:
-            trace_events.append(
-                {
-                    "upstream_chunk": upstream_chunk,
-                    "held_buffer": held_buffer,
-                    "emitted": emitted,
-                }
-            )
-
-        restorer = StreamRestorer(vault, trace=trace_cb)
+        restorer = StreamRestorer(vault)
 
         chunk_size = 4
         for i in range(0, len(masked_text), chunk_size):
