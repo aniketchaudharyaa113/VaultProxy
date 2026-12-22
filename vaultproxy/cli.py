@@ -11,11 +11,30 @@ from urllib.parse import urlparse
 import httpx
 
 from vaultproxy import __version__
-from vaultproxy.config import settings
+from vaultproxy.config import build_upstream_url, settings
 from vaultproxy.masking import MaskingEngine
 from vaultproxy.vault import RequestVault
 from vaultproxy.vision.ocr import VisionError
 from vaultproxy.vision.pipeline import process_image_bytes
+
+
+def _use_color(stream: object | None = None) -> bool:
+    target = sys.stdout if stream is None else stream
+    return (
+        bool(getattr(target, "isatty", lambda: False)())
+        and os.getenv("NO_COLOR") is None
+        and os.getenv("TERM") != "dumb"
+    )
+
+
+def _tag(level: str, *, use_stderr: bool = False) -> str:
+    stream = sys.stderr if use_stderr else sys.stdout
+    label = f"[{level}]"
+    if not _use_color(stream):
+        return label
+    colors = {"PASS": "32", "WARN": "33", "FAIL": "31", "INFO": "36"}
+    code = colors.get(level)
+    return f"\033[{code}m{label}\033[0m" if code else label
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -142,13 +161,27 @@ STRICT_MODE=false
 def _cmd_check_image(args: argparse.Namespace) -> int:
     image_path = Path(args.image)
     if not image_path.exists() or not image_path.is_file():
-        print(f"[FAIL] Image file not found: {args.image}", file=sys.stderr)
+        print(
+            f"{_tag('FAIL', use_stderr=True)} Image file not found: {args.image} "
+            "(Fix: verify the path exists and points to a readable image file.)",
+            file=sys.stderr,
+        )
         return 1
 
-    raw_bytes = image_path.read_bytes()
+    try:
+        raw_bytes = image_path.read_bytes()
+    except OSError as exc:
+        print(
+            f"{_tag('FAIL', use_stderr=True)} Could not read image {args.image} ({type(exc).__name__}). "
+            "(Fix: check file permissions.)",
+            file=sys.stderr,
+        )
+        return 1
     if len(raw_bytes) > settings.VISION_MAX_IMAGE_BYTES:
         print(
-            f"[FAIL] Image size ({len(raw_bytes)} bytes) exceeds VISION_MAX_IMAGE_BYTES ({settings.VISION_MAX_IMAGE_BYTES}).",
+            f"{_tag('FAIL', use_stderr=True)} Image size ({len(raw_bytes)} bytes) exceeds "
+            f"VISION_MAX_IMAGE_BYTES ({settings.VISION_MAX_IMAGE_BYTES}). "
+            "(Fix: resize/compress the image or raise VISION_MAX_IMAGE_BYTES.)",
             file=sys.stderr,
         )
         return 1
@@ -164,7 +197,11 @@ def _cmd_check_image(args: argparse.Namespace) -> int:
             strict_mode=False,
         )
     except VisionError as exc:
-        print(f"[FAIL] Vision inspection error: {exc}", file=sys.stderr)
+        print(
+            f"{_tag('FAIL', use_stderr=True)} Vision inspection error: {exc} "
+            "(Fix: install extras via 'pip install vaultproxy[vision]' or verify the image is valid.)",
+            file=sys.stderr,
+        )
         return 1
 
     suspicious_qr = any(bool(flag.get("suspicious")) for flag in res.qr_flags)
@@ -173,7 +210,7 @@ def _cmd_check_image(args: argparse.Namespace) -> int:
     if getattr(args, "json", False):
         import json as _json
 
-        masked_preview = MaskingEngine(RequestVault()).mask_text(res.ocr_text)
+        masked_preview = MaskingEngine(vault).mask_text(res.ocr_text)
         output_data = {
             "detected": bool(res.masked_entities),
             "counts": res.masked_entities,
@@ -228,16 +265,32 @@ def cmd_check(args: argparse.Namespace) -> int:
     content: str = ""
     if args.file:
         file_path = Path(args.file)
-        if not file_path.exists():
-            print(f"[FAIL] File not found: {args.file}", file=sys.stderr)
+        if not file_path.exists() or not file_path.is_file():
+            print(
+                f"{_tag('FAIL', use_stderr=True)} File not found: {args.file} "
+                "(Fix: verify the path exists and is a regular file.)",
+                file=sys.stderr,
+            )
             return 1
-        content = file_path.read_text(encoding="utf-8")
+        try:
+            content = file_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            print(
+                f"{_tag('FAIL', use_stderr=True)} Could not read {args.file} ({type(exc).__name__}). "
+                "(Fix: ensure the file is readable UTF-8 text.)",
+                file=sys.stderr,
+            )
+            return 1
     elif args.text:
         content = args.text
     elif not sys.stdin.isatty():
         content = sys.stdin.read()
     else:
-        print("[FAIL] Please provide text to check, --file <path>, or --image <path>.", file=sys.stderr)
+        print(
+            f"{_tag('FAIL', use_stderr=True)} No input provided. "
+            "(Fix: pass text, --file <path>, --image <path>, or pipe via stdin.)",
+            file=sys.stderr,
+        )
         return 1
 
     vault = RequestVault()
@@ -346,7 +399,11 @@ def cmd_scan(args: argparse.Namespace) -> int:
     for file_path in files_to_scan:
         try:
             content = file_path.read_text(encoding="utf-8", errors="ignore")
-        except Exception:
+        except (OSError, UnicodeError) as exc:
+            print(
+                f"{_tag('WARN', use_stderr=True)} Skipping unreadable file {file_path} ({type(exc).__name__}).",
+                file=sys.stderr,
+            )
             continue
         if not content.strip():
             continue
@@ -399,25 +456,24 @@ async def run_doctor(port: int = 8000) -> int:
     # 1. Python version
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
     if sys.version_info >= (3, 10):  # noqa: UP036
-        print(f"[PASS] Python version: {py_ver}")
+        print(f"{_tag('PASS')} Python version: {py_ver}")
     else:
-        print(f"[FAIL] Python version: {py_ver} (Python >= 3.10 required)")
+        print(f"{_tag('FAIL')} Python version: {py_ver} (Python >= 3.10 required)")
         all_ok = False
 
     # 2. Port free
     if _check_port_free("127.0.0.1", port):
-        print(f"[PASS] Port {port}: Free")
+        print(f"{_tag('PASS')} Port {port}: Free")
     else:
-        print(f"[WARN] Port {port}: In use (Fix hint: free the port or specify --port <port>)")
+        print(f"{_tag('WARN')} Port {port}: In use (Fix hint: free the port or specify --port <port>)")
 
     # 3. UPSTREAM_BASE_URL form & reachability
     upstream_url = settings.UPSTREAM_BASE_URL
     if upstream_url:
         parsed = urlparse(upstream_url)
         if parsed.scheme in ("http", "https") and parsed.netloc:
-            print(f"[PASS] UPSTREAM_BASE_URL format: Valid ({upstream_url})")
-            # Try a lightweight check GET {base}/models
-            models_url = upstream_url.rstrip("/") + ("/models" if "v1" in upstream_url else "/v1/models")
+            print(f"{_tag('PASS')} UPSTREAM_BASE_URL format: Valid ({upstream_url})")
+            models_url = build_upstream_url(upstream_url, "models")
             try:
                 headers = {}
                 if settings.UPSTREAM_API_KEY:
@@ -425,43 +481,55 @@ async def run_doctor(port: int = 8000) -> int:
                 async with httpx.AsyncClient(timeout=2.0) as client:
                     resp = await client.get(models_url, headers=headers)
                     if resp.status_code in (200, 401, 403):
-                        print(f"[PASS] Upstream endpoint responds (status {resp.status_code})")
+                        print(f"{_tag('PASS')} Upstream endpoint responds (status {resp.status_code})")
                     else:
-                        print(f"[WARN] Upstream endpoint returned status {resp.status_code}")
-            except Exception as e:
-                print(f"[WARN] Upstream reachability probe failed: {type(e).__name__} (Fix hint: verify upstream is running)")
+                        print(f"{_tag('WARN')} Upstream endpoint returned status {resp.status_code} at {models_url}")
+            except httpx.HTTPError as e:
+                print(
+                    f"{_tag('WARN')} Upstream reachability probe failed: {type(e).__name__} "
+                    f"(Fix hint: verify upstream is running at {models_url})"
+                )
         else:
-            print(f"[FAIL] UPSTREAM_BASE_URL format invalid: {upstream_url}")
+            print(
+                f"{_tag('FAIL')} UPSTREAM_BASE_URL format invalid: {upstream_url} "
+                "(Fix hint: use http:// or https:// followed by host[:port])"
+            )
             all_ok = False
     else:
-        print("[WARN] UPSTREAM_BASE_URL is not set (Fix hint: set UPSTREAM_BASE_URL in .env)")
+        print(f"{_tag('WARN')} UPSTREAM_BASE_URL is not set (Fix hint: set UPSTREAM_BASE_URL in .env)")
 
     # 4. Upstream key present (never printed)
     if settings.UPSTREAM_API_KEY:
-        print("[PASS] UPSTREAM_API_KEY is configured (value withheld)")
+        print(f"{_tag('PASS')} UPSTREAM_API_KEY is configured (value withheld)")
     else:
-        print("[INFO] UPSTREAM_API_KEY is not set (optional for mock/local upstreams)")
+        print(f"{_tag('INFO')} UPSTREAM_API_KEY is not set (optional for mock/local upstreams)")
 
     # 5. Auth token
     token = settings.VAULT_AUTH_TOKEN
     is_prod = settings.VAULT_PROFILE.lower() == "production"
     if token:
         if len(token) >= 24:
-            print(f"[PASS] VAULT_AUTH_TOKEN configured ({len(token)} chars)")
+            print(f"{_tag('PASS')} VAULT_AUTH_TOKEN configured ({len(token)} chars)")
         else:
-            print(f"[FAIL] VAULT_AUTH_TOKEN too short ({len(token)} chars; min 24 required)")
+            print(
+                f"{_tag('FAIL')} VAULT_AUTH_TOKEN too short ({len(token)} chars; min 24 required). "
+                "(Fix hint: run 'vaultproxy init' or set a token >=24 chars)"
+            )
             all_ok = False
     else:
         if is_prod:
-            print("[FAIL] VAULT_AUTH_TOKEN required in production profile (Fix hint: set VAULT_AUTH_TOKEN in .env)")
+            print(
+                f"{_tag('FAIL')} VAULT_AUTH_TOKEN required in production profile "
+                "(Fix hint: set VAULT_AUTH_TOKEN in .env)"
+            )
             all_ok = False
         else:
-            print("[INFO] VAULT_AUTH_TOKEN not set (development profile allows unauthenticated access)")
+            print(f"{_tag('INFO')} VAULT_AUTH_TOKEN not set (development profile allows unauthenticated access)")
 
     # 6. SLM reachable & model check
     backend = settings.GEMMA_BACKEND.lower()
     if backend == "off":
-        print("[PASS] GEMMA_BACKEND=off (rules-only mode, offline)")
+        print(f"{_tag('PASS')} GEMMA_BACKEND=off (rules-only mode, offline)")
     elif backend == "ollama":
         ollama_url = settings.OLLAMA_URL.rstrip("/")
         try:
@@ -473,30 +541,65 @@ async def run_doctor(port: int = 8000) -> int:
                 models = [m.get("name", "") for m in resp.json().get("models", [])]
                 model_present = any(settings.GEMMA_MODEL in name for name in models)
                 if model_present:
-                    print(f"[PASS] Ollama reachable at {ollama_url}, model '{settings.GEMMA_MODEL}' installed (latency: {t_latency:.1f}ms)")
+                    print(
+                        f"{_tag('PASS')} Ollama reachable at {ollama_url}, "
+                        f"model '{settings.GEMMA_MODEL}' installed (latency: {t_latency:.1f}ms)"
+                    )
                 else:
-                    print(f"[WARN] Ollama reachable, but model '{settings.GEMMA_MODEL}' not found. (Fix hint: run 'ollama pull {settings.GEMMA_MODEL}')")
+                    print(
+                        f"{_tag('WARN')} Ollama reachable, but model '{settings.GEMMA_MODEL}' not found. "
+                        f"(Fix hint: run 'ollama pull {settings.GEMMA_MODEL}')"
+                    )
 
-                # SLM concurrency and estimated throughput
                 concurrency = getattr(settings, "GEMMA_CONCURRENCY_LIMIT", 4)
                 latency_sec = max(t_latency / 1000.0, 0.05)
                 est_throughput = concurrency / latency_sec
-                print(f"[INFO] SLM concurrency limit: {concurrency} slots, estimated max throughput: {est_throughput:.1f} req/s")
+                print(
+                    f"{_tag('INFO')} SLM concurrency limit: {concurrency} slots, "
+                    f"estimated max throughput: {est_throughput:.1f} req/s"
+                )
                 if settings.STRICT_MODE:
-                    print("[WARN] STRICT_MODE is ON: incoming requests exceeding SLM throughput will be refused with 503.")
+                    print(
+                        f"{_tag('WARN')} STRICT_MODE is ON: incoming requests exceeding SLM throughput will be refused with 503."
+                    )
             else:
-                print(f"[WARN] Ollama returned status {resp.status_code} at {ollama_url}")
-        except Exception as e:
-            print(f"[WARN] Ollama unreachable at {ollama_url}: {type(e).__name__} (Fix hint: start Ollama or set GEMMA_BACKEND=off)")
+                print(f"{_tag('WARN')} Ollama returned status {resp.status_code} at {ollama_url}")
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+            print(
+                f"{_tag('WARN')} Ollama unreachable at {ollama_url}: {type(e).__name__} "
+                "(Fix hint: start Ollama or set GEMMA_BACKEND=off)"
+            )
     elif backend == "gemini":
         if settings.GEMINI_API_KEY:
-            print("[PASS] GEMINI_API_KEY configured (value withheld)")
+            print(f"{_tag('PASS')} GEMINI_API_KEY configured (value withheld)")
         else:
-            print("[FAIL] GEMINI_API_KEY not configured for GEMMA_BACKEND=gemini")
+            print(
+                f"{_tag('FAIL')} GEMINI_API_KEY not configured for GEMMA_BACKEND=gemini "
+                "(Fix hint: set GEMINI_API_KEY or switch GEMMA_BACKEND=off)"
+            )
             all_ok = False
     else:
-        print(f"[FAIL] Unknown GEMMA_BACKEND: {backend}")
+        print(f"{_tag('FAIL')} Unknown GEMMA_BACKEND: {backend} (allowed: off, ollama, gemini)")
         all_ok = False
+
+    # 7. Vision subsystem status
+    if settings.VISION_ENABLED:
+        import importlib.util
+
+        has_pil = importlib.util.find_spec("PIL") is not None
+        has_rapid = importlib.util.find_spec("rapidocr_onnxruntime") is not None
+        if has_pil and (settings.VISION_OCR_BACKEND != "rapidocr" or has_rapid):
+            print(
+                f"{_tag('PASS')} VISION_ENABLED=true (backend={settings.VISION_OCR_BACKEND}, "
+                f"self_verify={settings.VISION_SELF_VERIFY}, qr_scan={settings.VISION_QR_SCAN})"
+            )
+        else:
+            print(
+                f"{_tag('WARN')} VISION_ENABLED=true but optional vision dependencies are missing "
+                "(Fix hint: pip install 'vaultproxy[vision]')"
+            )
+    else:
+        print(f"{_tag('INFO')} VISION_ENABLED=false (images governed by NON_TEXT_POLICY={settings.effective_non_text_policy})")
 
     # 7. Production profile checks
     if is_prod:
@@ -531,16 +634,38 @@ def cmd_run(args: argparse.Namespace) -> int:
     import uvicorn
 
     if args.upstream:
+        parsed = urlparse(args.upstream)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            print(
+                f"{_tag('FAIL', use_stderr=True)} Invalid --upstream URL '{args.upstream}'. "
+                "(Fix: pass an http:// or https:// base URL such as https://api.openai.com/v1.)",
+                file=sys.stderr,
+            )
+            return 1
         os.environ["UPSTREAM_BASE_URL"] = args.upstream
     if args.strict:
         os.environ["STRICT_MODE"] = "true"
+    if args.workers < 1:
+        print(
+            f"{_tag('FAIL', use_stderr=True)} --workers must be >= 1 (got {args.workers}).",
+            file=sys.stderr,
+        )
+        return 1
 
-    uvicorn.run(
-        "vaultproxy.server:app",
-        host=args.host,
-        port=args.port,
-        workers=args.workers,
-    )
+    try:
+        uvicorn.run(
+            "vaultproxy.server:app",
+            host=args.host,
+            port=args.port,
+            workers=args.workers,
+        )
+    except OSError as exc:
+        print(
+            f"{_tag('FAIL', use_stderr=True)} Failed to bind {args.host}:{args.port} ({type(exc).__name__}). "
+            "(Fix: pick another --port or stop the process already using it.)",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 
