@@ -950,35 +950,52 @@ function initSecondaryWorkspaces() {
     btn.disabled = true;
     const rawEl = document.getElementById("compareRawCode");
     const maskedEl = document.getElementById("compareMaskedCode");
+    const compareAlert = document.getElementById("compareErrorAlert");
+    setBannerError(compareAlert, "");
     rawEl.textContent = "Running unprotected call…";
     maskedEl.textContent = "Running protected call…";
     try {
-      const [rawRes, maskedRes] = await Promise.all([
-        fetch("/demo/run", {
+      const [rawOut, maskedOut] = await Promise.allSettled([
+        fetchJson("/demo/run", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: getPrompt(), proxy: false, stream: false }),
         }),
-        fetch("/demo/run", {
+        fetchJson("/demo/run", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: getPrompt(), proxy: true, stream: false }),
         }),
       ]);
-      const rawJson = await rawRes.json().catch(() => ({ detail: rawRes.statusText }));
-      const maskedJson = await maskedRes.json().catch(() => ({ detail: maskedRes.statusText }));
-      rawEl.textContent = rawRes.ok
-        ? (rawJson.cloud_saw || JSON.stringify(rawJson, null, 2))
-        : `HTTP ${rawRes.status}: ${rawJson.detail || JSON.stringify(rawJson, null, 2)}`;
-      if (maskedRes.ok) {
+
+      const errs = [];
+      if (rawOut.status === "fulfilled") {
+        const rawJson = rawOut.value.data;
+        rawEl.textContent = rawJson.cloud_saw || JSON.stringify(rawJson, null, 2);
+      } else {
+        rawEl.textContent = rawOut.reason.message;
+        errs.push(`Proxy OFF: ${rawOut.reason.message}`);
+      }
+
+      if (maskedOut.status === "fulfilled") {
+        const maskedJson = maskedOut.value.data;
         renderTokenNodes(
           maskedEl,
           maskedJson.cloud_saw || JSON.stringify(maskedJson, null, 2),
         );
       } else {
-        maskedEl.textContent = `HTTP ${maskedRes.status}: ${maskedJson.detail || JSON.stringify(maskedJson, null, 2)}`;
+        maskedEl.textContent = maskedOut.reason.message;
+        errs.push(`Proxy ON: ${maskedOut.reason.message}`);
+      }
+
+      if (errs.length) {
+        setBannerError(compareAlert, errs.join(" | "));
+        showToast("Side-by-side comparison finished with errors.", "warn");
+      } else {
+        showToast("Side-by-side comparison updated.", "ok");
       }
     } catch (err) {
+      setBannerError(compareAlert, err.message);
       rawEl.textContent = `Error: ${err.message}`;
       maskedEl.textContent = `Error: ${err.message}`;
     } finally {
@@ -992,22 +1009,25 @@ function initSecondaryWorkspaces() {
     btn.disabled = true;
     const rulesEl = document.getElementById("gemmaRulesCode");
     const comboEl = document.getElementById("gemmaComboCode");
+    const gemmaAlert = document.getElementById("gemmaErrorAlert");
+    setBannerError(gemmaAlert, "");
     rulesEl.textContent = "Evaluating rules baseline…";
     comboEl.textContent = "Evaluating rules + Gemma…";
     try {
-      const [rRes, cRes] = await Promise.all([
-        fetch("/demo/analyze", {
+      const [rOut, cOut] = await Promise.all([
+        fetchJson("/demo/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: getPrompt(), use_gemma: false }),
         }),
-        fetch("/demo/analyze", {
+        fetchJson("/demo/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: getPrompt(), use_gemma: true }),
         }),
       ]);
-      const [rData, cData] = await Promise.all([rRes.json(), cRes.json()]);
+      const rData = rOut.data;
+      const cData = cOut.data;
       rulesEl.textContent = JSON.stringify(
         {
           engine: "Rules Only",
@@ -1029,26 +1049,42 @@ function initSecondaryWorkspaces() {
         null,
         2,
       );
+      showToast("SLM evaluation complete.", "ok");
     } catch (err) {
+      setBannerError(gemmaAlert, err.message);
       rulesEl.textContent = `Error: ${err.message}`;
       comboEl.textContent = `Error: ${err.message}`;
+      showToast(`SLM evaluation failed: ${err.message}`, "danger");
     } finally {
       btn.disabled = false;
     }
   });
 
   // Fail-Closed Simulation
+  const failureAlert = document.getElementById("failureErrorAlert");
+
   async function sendSim(mode) {
-    await fetch("/demo/simulate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode }),
-    });
-    await refreshStatus();
+    setBannerError(failureAlert, "");
+    try {
+      await fetchJson("/demo/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      await refreshStatus();
+      showToast(
+        mode === "gemma_down" ? "Simulated SLM timeout enabled." : "Simulation reset to normal.",
+        mode === "gemma_down" ? "warn" : "ok",
+      );
+    } catch (err) {
+      setBannerError(failureAlert, err.message);
+      showToast(`Simulation update failed: ${err.message}`, "danger");
+    }
   }
 
   async function runFailTest(strict, targetId) {
     const out = document.getElementById(targetId);
+    setBannerError(failureAlert, "");
     out.textContent = "Sending request…";
     try {
       const res = await fetch("/demo/run", {
@@ -1064,7 +1100,15 @@ function initSecondaryWorkspaces() {
       });
       const data = await res.json().catch(() => ({ detail: res.statusText }));
       out.textContent = `HTTP ${res.status}\n` + JSON.stringify(data, null, 2);
+      if (strict && res.status === 503) {
+        showToast("Fail-closed verified: blocked with HTTP 503.", "ok");
+      } else if (!strict && res.ok) {
+        showToast("Degraded rules-only fallback verified.", "ok");
+      } else {
+        showToast(`Fail-closed test returned HTTP ${res.status}.`, "warn");
+      }
     } catch (err) {
+      setBannerError(failureAlert, err.message);
       out.textContent = `Error: ${err.message}`;
     }
   }
@@ -1083,6 +1127,8 @@ function initSecondaryWorkspaces() {
     const btn = event.currentTarget;
     btn.disabled = true;
     const tbody = document.getElementById("streamTraceBody");
+    const streamAlert = document.getElementById("streamErrorAlert");
+    setBannerError(streamAlert, "");
     tbody.textContent = "";
     try {
       const res = await fetch("/demo/stream-trace", {
@@ -1090,10 +1136,18 @@ function initSecondaryWorkspaces() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: getPrompt() }),
       });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(`HTTP ${res.status}: ${errBody.detail || res.statusText}`);
+      }
+      if (!res.body || !res.body.getReader) {
+        throw new Error("Streaming response body is unavailable in this browser.");
+      }
       const reader = res.body.getReader();
       const decoder = new TextDecoder("utf-8");
       let step = 1;
       let remainder = "";
+      let malformedChunks = 0;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -1116,22 +1170,22 @@ function initSecondaryWorkspaces() {
             tr.appendChild(el("td", "", item.emitted || "—"));
             tbody.appendChild(tr);
             step += 1;
-          } catch (_) {}
+          } catch (_) {
+            malformedChunks += 1;
+          }
         }
       }
+      if (malformedChunks > 0) {
+        setBannerError(streamAlert, `Skipped ${malformedChunks} malformed SSE trace event(s).`);
+      }
       if (tbody.children.length === 0) {
-        const tr = el("tr");
-        const td = el("td", "empty-cell", "No SSE events emitted.");
-        td.colSpan = 4;
-        tr.appendChild(td);
-        tbody.appendChild(tr);
+        tbody.appendChild(createEmptyRow(4, "No SSE events emitted."));
+      } else {
+        showToast(`SSE trace completed (${step - 1} chunks).`, "ok");
       }
     } catch (err) {
-      const tr = el("tr");
-      const td = el("td", "empty-cell", `Stream error: ${err.message}`);
-      td.colSpan = 4;
-      tr.appendChild(td);
-      tbody.appendChild(tr);
+      setBannerError(streamAlert, err.message);
+      tbody.appendChild(createEmptyRow(4, `Stream error: ${err.message}`));
     } finally {
       btn.disabled = false;
     }
@@ -1146,10 +1200,18 @@ async function loadBenchmarks() {
   const visionBody = document.getElementById("benchVisionBody");
   const visionSummary = document.getElementById("benchVisionSummary");
   const visionMeta = document.getElementById("benchVisionMeta");
+  const benchAlert = document.getElementById("benchErrorAlert");
+  const benchStack = document.getElementById("benchContentStack");
+  const benchStatus = document.getElementById("benchLoadingStatus");
+
+  setBannerError(benchAlert, "");
+  setLoading(benchStack, benchStatus, true, "Loading benchmark metrics.");
 
   try {
-    const res = await fetch("/demo/benchmark");
-    const data = await res.json();
+    const { data } = await fetchJson("/demo/benchmark");
+    if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+      setBannerError(benchAlert, data.warnings.join(" "));
+    }
 
     datasetsBody.textContent = "";
     const datasetDefs = [
@@ -1174,22 +1236,14 @@ async function loadBenchmarks() {
       datasetsBody.appendChild(tr);
     }
     if (!hasDatasets) {
-      const tr = el("tr");
-      const td = el("td", "empty-cell", data.error || "No dataset summary found.");
-      td.colSpan = 5;
-      tr.appendChild(td);
-      datasetsBody.appendChild(tr);
+      datasetsBody.appendChild(createEmptyRow(5, data.error || "No dataset summary found."));
     }
 
     textBody.textContent = "";
     const textMetrics = data.metrics || {};
     const dsKeys = Object.keys(textMetrics);
     if (dsKeys.length === 0) {
-      const tr = el("tr");
-      const td = el("td", "empty-cell", data.error || "No text benchmark results found.");
-      td.colSpan = 5;
-      tr.appendChild(td);
-      textBody.appendChild(tr);
+      textBody.appendChild(createEmptyRow(5, data.error || "No text benchmark results found."));
     } else {
       for (const ent of dsKeys) {
         const m = textMetrics[ent];
@@ -1207,11 +1261,9 @@ async function loadBenchmarks() {
     visionBody.textContent = "";
     visionSummary.textContent = "";
     if (!vb || !vb.metrics) {
-      const tr = el("tr");
-      const td = el("td", "empty-cell", "Run `python bench/run.py --vision` to populate Vision metrics.");
-      td.colSpan = 5;
-      tr.appendChild(td);
-      visionBody.appendChild(tr);
+      visionBody.appendChild(
+        createEmptyRow(5, "Run `python bench/run.py --vision` to populate Vision metrics."),
+      );
       return;
     }
 
@@ -1242,12 +1294,15 @@ async function loadBenchmarks() {
       visionBody.appendChild(tr);
     }
   } catch (err) {
+    setBannerError(benchAlert, err.message);
+    datasetsBody.textContent = "";
     textBody.textContent = "";
-    const tr = el("tr");
-    const td = el("td", "empty-cell", `Error loading benchmarks: ${err.message}`);
-    td.colSpan = 5;
-    tr.appendChild(td);
-    textBody.appendChild(tr);
+    visionBody.textContent = "";
+    datasetsBody.appendChild(createEmptyRow(5, `Error loading benchmarks: ${err.message}`));
+    textBody.appendChild(createEmptyRow(5, `Error loading benchmarks: ${err.message}`));
+    visionBody.appendChild(createEmptyRow(5, `Error loading benchmarks: ${err.message}`));
+  } finally {
+    setLoading(benchStack, benchStatus, false);
   }
 }
 
