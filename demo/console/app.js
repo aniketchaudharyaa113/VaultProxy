@@ -82,12 +82,16 @@ function renderTokenNodes(targetEl, rawText) {
   }
 }
 
-function announce(msg) {
-  const region = document.getElementById("liveAnnouncer");
-  if (region) region.textContent = msg;
+function announce(msg, { assertive = false } = {}) {
+  const regionId = assertive ? "alertAnnouncer" : "liveAnnouncer";
+  const region = document.getElementById(regionId);
+  if (region) {
+    region.textContent = region.textContent === msg ? `${msg}\u00a0` : msg;
+  }
 }
 
 function setBannerError(node, msg) {
+  if (!node) return;
   if (!msg) {
     node.hidden = true;
     node.textContent = "";
@@ -95,6 +99,179 @@ function setBannerError(node, msg) {
   }
   node.textContent = "⚠️ " + msg;
   node.hidden = false;
+}
+
+function createEmptyRow(colSpan, text) {
+  const tr = el("tr");
+  const td = el("td", "empty-cell", text);
+  td.colSpan = colSpan;
+  tr.appendChild(td);
+  return tr;
+}
+
+const _lastStatusMsg = new WeakMap();
+
+function setLoading(container, statusEl, isLoading, message = "Loading…") {
+  if (container) {
+    container.setAttribute("aria-busy", String(isLoading));
+    if (isLoading) {
+      container.setAttribute("inert", "");
+      container.setAttribute("aria-hidden", "true");
+    } else {
+      container.removeAttribute("inert");
+      container.removeAttribute("aria-hidden");
+    }
+  }
+  if (!statusEl) return;
+  if (isLoading) {
+    const prev = _lastStatusMsg.get(statusEl) || "";
+    const next = message === prev ? `${message}\u00a0` : message;
+    _lastStatusMsg.set(statusEl, next);
+    statusEl.textContent = next;
+  } else {
+    statusEl.textContent = "";
+  }
+}
+
+const _activeToasts = [];
+let _lastFocusedBeforeToast = null;
+
+function _reflowToasts() {
+  let offset = 0;
+  for (let i = _activeToasts.length - 1; i >= 0; i -= 1) {
+    const toast = _activeToasts[i];
+    toast.style.setProperty("--toast-offset", `${offset}px`);
+    offset += toast.offsetHeight + 10;
+  }
+}
+
+function showToast(message, kind = "info", { persist = false } = {}) {
+  const region = document.getElementById("toastRegion");
+  if (!region) {
+    announce(message, { assertive: kind === "danger" });
+    return;
+  }
+
+  const toast = el("div", `toast-item toast-${kind}`);
+  toast.setAttribute("role", "status");
+  if (Object.hasOwn(HTMLElement.prototype, "popover")) {
+    toast.setAttribute("popover", "manual");
+  }
+
+  const textSpan = el("span", "", message);
+  const closeBtn = el("button", "toast-close", "×");
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "Dismiss notification");
+
+  let timerId = null;
+
+  function dismiss(manual = false) {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+    const idx = _activeToasts.indexOf(toast);
+    const hadFocus = toast.contains(document.activeElement);
+    if (idx !== -1) _activeToasts.splice(idx, 1);
+
+    try {
+      if (toast.matches && toast.matches(":popover-open")) {
+        toast.hidePopover();
+      }
+    } catch (_) {
+      // Ignore if popover API is unavailable in this browser.
+    }
+    toast.remove();
+    _reflowToasts();
+
+    if (manual && hadFocus) {
+      const nextToast = _activeToasts[_activeToasts.length - 1];
+      if (nextToast) {
+        const nextBtn = nextToast.querySelector(".toast-close");
+        if (nextBtn) nextBtn.focus();
+      } else if (_lastFocusedBeforeToast && typeof _lastFocusedBeforeToast.focus === "function") {
+        _lastFocusedBeforeToast.focus();
+      }
+    }
+  }
+
+  function scheduleAutoDismiss() {
+    if (persist || kind === "danger") return;
+    if (timerId !== null) clearTimeout(timerId);
+    timerId = setTimeout(() => {
+      if (toast.contains(document.activeElement)) {
+        scheduleAutoDismiss();
+        return;
+      }
+      dismiss(false);
+    }, 4500);
+  }
+
+  closeBtn.addEventListener("focus", () => {
+    if (!_lastFocusedBeforeToast && document.activeElement) {
+      _lastFocusedBeforeToast = document.activeElement;
+    }
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+  });
+  closeBtn.addEventListener("blur", scheduleAutoDismiss);
+  closeBtn.addEventListener("click", () => dismiss(true));
+
+  toast.append(textSpan, closeBtn);
+  region.appendChild(toast);
+  _activeToasts.push(toast);
+
+  if (Object.hasOwn(HTMLElement.prototype, "popover")) {
+    try {
+      toast.showPopover();
+    } catch (_) {
+      toast.classList.add("is-open");
+    }
+  } else {
+    toast.classList.add("is-open");
+  }
+  _reflowToasts();
+
+  if (typeof document.ariaNotify === "function") {
+    document.ariaNotify(message);
+  } else {
+    announce(message, { assertive: kind === "danger" });
+  }
+  scheduleAutoDismiss();
+}
+
+function formatHttpRecoveryHint(status) {
+  if (status === 404) return "Ensure DEMO_MODE=true and restart VaultProxy.";
+  if (status === 413) return "Try a smaller image or text payload.";
+  if (status === 503) return "Upstream or fail-closed check stopped the request.";
+  if (status === 429) return "Wait a moment and retry.";
+  return "";
+}
+
+async function fetchJson(url, options = {}) {
+  const res = await fetch(url, options);
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (_) {
+    data = { detail: res.statusText || "Non-JSON response from server." };
+  }
+  if (!res.ok) {
+    const rawMsg =
+      (data && data.detail) ||
+      (data && data.error && data.error.message) ||
+      res.statusText ||
+      "Request failed.";
+    const hint = formatHttpRecoveryHint(res.status);
+    const fullMsg = hint ? `HTTP ${res.status}: ${rawMsg} (${hint})` : `HTTP ${res.status}: ${rawMsg}`;
+    const err = new Error(fullMsg);
+    err.status = res.status;
+    err.payload = data;
+    throw err;
+  }
+  return { res, data };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -169,11 +346,13 @@ function switchTab(tabId, { pushUrl = true } = {}) {
   }
 }
 
-async function refreshStatus() {
+async function refreshStatus({ manual = false } = {}) {
+  const banner = document.getElementById("statusErrorBanner");
+  const bannerText = document.getElementById("statusErrorText");
   try {
-    const res = await fetch("/demo/status");
-    if (!res.ok) return;
-    const s = await res.json();
+    const { data: s } = await fetchJson("/demo/status");
+    if (banner) banner.hidden = true;
+    if (bannerText) bannerText.textContent = "";
 
     const vChip = document.getElementById("chipVision");
     const vText = document.getElementById("chipVisionText");
@@ -211,7 +390,18 @@ async function refreshStatus() {
         gemmaNote.textContent = `ℹ️ Gemma SLM backend is '${s.gemma_backend}' (not running locally). Hybrid evaluation runs rules + reports SLM status='Not assessed'.`;
       }
     }
-  } catch (_) {}
+    if (manual) {
+      showToast("Runtime status refreshed.", "ok");
+    }
+  } catch (err) {
+    if (banner && bannerText) {
+      bannerText.textContent = `⚠️ Unable to reach /demo/status — ${err.message}`;
+      banner.hidden = false;
+    }
+    if (manual) {
+      showToast(`Status refresh failed: ${err.message}`, "danger");
+    }
+  }
 }
 
 /* -------------------------------------------------------------------------- */
