@@ -1,8 +1,28 @@
 import os
 import sys
+from urllib.parse import urlparse
 
-from pydantic import field_validator, model_validator
+from pydantic import ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def build_upstream_url(base_url: str, endpoint: str) -> str:
+    """Build upstream URL following OpenAI SDK conventions.
+
+    Treats UPSTREAM_BASE_URL like base_url: appends endpoint (e.g. chat/completions,
+    embeddings, models). If base_url has no path component at all, /v1 is added.
+    """
+    parsed = urlparse(base_url.rstrip("/"))
+    clean_endpoint = endpoint.lstrip("/")
+    base_path = parsed.path.rstrip("/")
+
+    if not base_path:
+        path = f"/v1/{clean_endpoint}"
+    else:
+        path = f"{base_path}/{clean_endpoint}"
+
+    port_str = f":{parsed.port}" if parsed.port else ""
+    return f"{parsed.scheme}://{parsed.hostname}{port_str}{path}"
 
 
 class Settings(BaseSettings):
@@ -106,6 +126,26 @@ class Settings(BaseSettings):
             raise ValueError("VISION_MAX_IMAGE_BYTES must be positive.")
         return v
 
+    @field_validator("MAX_BODY_BYTES", "MAX_CONCURRENT_REQUESTS", "GEMMA_CONCURRENCY_LIMIT")
+    @classmethod
+    def validate_positive_ints(cls, v: int, info: object) -> int:
+        field_name = getattr(info, "field_name", "value")
+        if v <= 0:
+            raise ValueError(f"{field_name} must be a positive integer.")
+        return v
+
+    @field_validator(
+        "REQUEST_TIMEOUT_SECONDS",
+        "GEMMA_TIMEOUT_SECONDS",
+        "GEMMA_QUEUE_TIMEOUT_SECONDS",
+    )
+    @classmethod
+    def validate_positive_floats(cls, v: float, info: object) -> float:
+        field_name = getattr(info, "field_name", "value")
+        if v <= 0:
+            raise ValueError(f"{field_name} must be greater than zero.")
+        return v
+
     @model_validator(mode="after")
     def check_production_constraints(self) -> "Settings":
         """Validate startup production rules."""
@@ -121,7 +161,7 @@ class Settings(BaseSettings):
 
 try:
     settings = Settings()
-except Exception as exc:
+except ValidationError as exc:
     err_str = str(exc)
     if "Invalid GEMMA_BACKEND" in err_str:
         backend_val = os.getenv("GEMMA_BACKEND", "")
@@ -137,12 +177,14 @@ except Exception as exc:
         sys.exit(1)
     if "VAULT_AUTH_TOKEN" in err_str:
         sys.stderr.write(
-            "Configuration error: VAULT_AUTH_TOKEN is required in production profile and must be at least 24 characters long.\n"
+            "Configuration error: VAULT_AUTH_TOKEN is required in production profile and must be at least 24 characters long. "
+            "Fix: run 'vaultproxy init' or set a strong VAULT_AUTH_TOKEN (>=24 chars) in your environment.\n"
         )
         sys.exit(1)
     if "DEMO_MODE=true is refused" in err_str:
         sys.stderr.write(
-            "Configuration error: DEMO_MODE=true is refused when VAULT_PROFILE=production.\n"
+            "Configuration error: DEMO_MODE=true is refused when VAULT_PROFILE=production. "
+            "Fix: set DEMO_MODE=false (or switch VAULT_PROFILE=development for local demos).\n"
         )
         sys.exit(1)
     sys.stderr.write(f"Configuration error: {err_str}\n")
