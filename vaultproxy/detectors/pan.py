@@ -2,7 +2,7 @@ import re
 
 from vaultproxy.detectors import Span
 
-PAN_REGEX = re.compile(r"\b[A-Z]{3}[PCHFABLJGT][A-Z]\d{4}[A-Z]\b")
+PAN_REGEX = re.compile(r"\b[A-Z]{3}[PCHFABLJGT][A-Z]\d{4}[A-Z]\b", re.IGNORECASE)
 
 
 def detect_pan(text: str) -> list[Span]:
