@@ -205,12 +205,7 @@ class MaskingEngine:
             return text
         spans = run_rule_detectors(text)
         merged = merge_spans(spans)
-        result = text
-        for span in sorted(merged, key=lambda s: s.start, reverse=True):
-            orig_val = text[span.start:span.end]
-            token = self.vault.get_or_create_token(orig_val, span.type)
-            result = result[:span.start] + token + result[span.end:]
-        return result
+        return self.vault.mask_text(text, merged)
 
     async def mask_payload(
         self,
@@ -261,7 +256,7 @@ class MaskingEngine:
                             if isinstance(parsed_args, (dict, list)):
                                 _collect(parsed_args, path + [k])
                                 continue
-                        except Exception:
+                        except (json.JSONDecodeError, TypeError):
                             pass
                     _collect(v, path + [k])
             elif isinstance(obj, list):
@@ -438,7 +433,7 @@ class MaskingEngine:
                                 )
                                 res[new_k] = json.dumps(reconstructed_args)
                                 continue
-                        except Exception:
+                        except (json.JSONDecodeError, TypeError):
                             pass
                         res[new_k] = masked_string_map[str_counter]
                         str_counter += 1
