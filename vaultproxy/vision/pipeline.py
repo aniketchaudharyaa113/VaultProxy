@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import copy
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -16,6 +18,8 @@ from vaultproxy.vision.mask import mask_image
 from vaultproxy.vision.ocr import VisionError, VisionOcrError, extract_ocr_lines
 from vaultproxy.vision.qr_scan import scan_qr_codes
 from vaultproxy.vision.verify import verify_masked_image
+
+logger = logging.getLogger("vaultproxy.vision.pipeline")
 
 _DATA_URI_RE = re.compile(
     r"^data:image/(?P<fmt>[a-zA-Z0-9.+-]+);base64,(?P<data>.+)$",
@@ -93,7 +97,7 @@ def decode_image_data_uri(url: str, max_bytes: int | None = None) -> bytes:
 
     try:
         raw = base64.b64decode(b64_payload, validate=True)
-    except Exception as exc:
+    except (binascii.Error, ValueError) as exc:
         raise VisionClientError("Invalid base64 image payload.", status_code=400) from exc
 
     if len(raw) > limit:
@@ -206,6 +210,13 @@ def process_payload_images(
                 except (VisionSecurityError, VisionClientError):
                     raise
                 except Exception as exc:
+                    logger.warning(
+                        "Vision processing error on image %d (%s); strict=%s policy=%s",
+                        img_idx,
+                        type(exc).__name__,
+                        settings.STRICT_MODE,
+                        settings.effective_non_text_policy,
+                    )
                     if (
                         settings.STRICT_MODE
                         or settings.effective_non_text_policy == "block"
