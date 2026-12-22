@@ -2,6 +2,44 @@
 
 All notable changes to VaultProxy will be documented in this file.
 
+## [0.3.3] - 2026-12-22
+
+### Fixed & Hardened — Backend Error Handling, Honesty & Security
+- **Streaming Restore (`vaultproxy/restore.py`)**:
+  - Narrowed SSE JSON decoding error handling (`json.JSONDecodeError`, `ValueError`) with non-PII warnings instead of broad `except Exception:`.
+  - Guarded null `delta`/`function` fields in SSE chunks.
+  - Extracted shared `_flush_restorer_events` helper so buffered `tool_calls` and `function_call` argument tokens are flushed with valid OpenAI delta shapes instead of dropped.
+  - Fixed EOF handling so a final SSE `data: {...}` line without a trailing newline is restored instead of silently skipped.
+- **Server & Config (`vaultproxy/server.py`, `vaultproxy/config.py`, `vaultproxy/health.py`)**:
+  - Moved `build_upstream_url` into `vaultproxy/config.py` and reused it across `server.py`, `demo_api.py`, and `cli.py` (fixing `/v1/v1/...` and `"v1" in hostname` URL bugs).
+  - Narrowed `ValidationError` handling in `config.py`, added positive-bound validators for body/concurrency/timeout limits, and added actionable fix hints for production startup errors.
+  - Narrowed restore/JSON error catches in `server.py`, distinguished `httpx.HTTPError` from unexpected failures, preserved combined non-text + vision-degraded `X-Vault-Warning` headers, normalized 401 responses with `x-request-id`, and added `X-Content-Type-Options: nosniff`.
+  - Added defense-in-depth `VAULT_PROFILE=production` checks in `health.py` and `demo_api.py` so `/demo/*` routes stay disabled even if `DEMO_MODE` is toggled.
+- **Masking & SLM (`vaultproxy/masking.py`, `vaultproxy/gemma_layer.py`, `vaultproxy/demo_api.py`)**:
+  - Narrowed JSON parse catches on `tool_calls` arguments and reused `RequestVault.mask_text`.
+  - Guarded empty Gemini `candidates: []` responses, narrowed readiness/JSON catches, and redacted error messages across `gemma_layer.py` and `demo_api.py`.
+  - Fixed honesty bug in `demo_api.py` where `gemma_used` was reported as `True` during simulated timeout or `GemmaLayerError` fallback (now `False`).
+  - Added clean HTTP 502 handling for invalid upstream JSON in demo endpoints and safe error reporting for unreadable benchmark files.
+- **Vision & CLI (`vaultproxy/vision/*`, `vaultproxy/cli.py`)**:
+  - Narrowed base64, Pillow decode, and text-anchor exceptions in `vaultproxy/vision/`; added structured non-PII logging on OCR/QR fallback and degraded vision omission paths.
+  - Improved `cli.py` error messages with fix hints, added vision dependency diagnostics to `doctor`, validated `--upstream` and `--workers` in `run`, and added TTY-only ANSI coloring (plain in `--json` and pipes).
+- **Detectors (`vaultproxy/detectors/*`)**:
+  - Removed dead overwritten Aadhaar regex and added dotted and NBSP separator support with consistent-separator matching (Verhoeff-checked).
+  - Fixed mobile false positive on hyphenated alphanumeric serial numbers (`PROD-9988776655-REV2`), raising `bench/heldout_v2.jsonl` overall precision from `97.37%` to `100.00%` (F1 `100.00%`).
+  - Added case-insensitive PAN matching and expanded common Indian UPI handles with negative lookahead to avoid matching email domains such as `@sbi.co.in`.
+
+### Changed — Demo Console UI/UX & Accessibility (`demo/console/`)
+- Refined CSS design tokens, dark-mode muted text contrast, button press/hover micro-interactions, status-dot pulse (respecting `prefers-reduced-motion`), and `tabular-nums` alignment for latencies and tables.
+- Added skeleton loading states (`aria-busy="true"` + `inert`) with screen-reader status regions for Vision, Live Text Proxy, and Benchmark views.
+- Added progressive `popover="manual"` toast notifications with fixed fallback, keyboard-focusable dismiss, and focus return.
+- Replaced silent `catch (_)` handlers with a shared `fetchJson` helper, recoverable inline error banners across all 7 tabs, and a retryable `/demo/status` outage banner.
+- Added `aria-current="page"` navigation semantics, arrow-key/Home/End nav rail shortcuts, collapsible mobile navigation with `Escape` dismissal, copy-reply button on Live Text Proxy, and `Ctrl/Cmd+Enter` submit shortcuts.
+- Kept console 100% dependency-free and zero-CDN; aligned package version, `__version__`, console version pill, and `?v=0.3.3` asset query strings.
+
+### Tests
+- Added `tests/test_hardening_regressions.py` covering SSE tool-call flush/EOF handling, URL builder and limit validators, empty Gemini candidates, production demo-route guards, `gemma_used` honesty, `nosniff`/`x-request-id`, detector fixes, CLI validation, and vision base64 errors.
+- Configured `asyncio_default_fixture_loop_scope = "function"` in `pyproject.toml`.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added — Antardhan Vision Masking (Optional, Default OFF)
