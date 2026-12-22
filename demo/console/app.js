@@ -322,18 +322,45 @@ const state = {
   analyzeTimer: null,
 };
 
+const TAB_TITLES = {
+  vision: "Antardhan Vision",
+  live: "Live Text Proxy",
+  compare: "Cloud Leak Compare",
+  gemma: "Gemma SLM Layer",
+  failure: "Fail-Closed Safety",
+  streaming: "SSE Stream Trace",
+  benchmark: "Benchmark Suite",
+};
+
+function setMobileNavOpen(open) {
+  const toggle = document.getElementById("mobileNavToggle");
+  const groups = document.getElementById("primaryNavGroups");
+  const label = document.getElementById("mobileNavLabel");
+  if (!toggle || !groups) return;
+  toggle.setAttribute("aria-expanded", String(open));
+  groups.setAttribute("data-open", String(open));
+  if (label) label.textContent = open ? "▴" : "▾";
+}
+
 function switchTab(tabId, { pushUrl = true } = {}) {
   const resolved = VALID_TABS.has(tabId) ? tabId : "vision";
   state.activeTab = resolved;
 
   document.querySelectorAll(".nav-btn").forEach((btn) => {
     const isActive = btn.dataset.tab === resolved;
-    btn.setAttribute("aria-pressed", String(isActive));
+    if (isActive) {
+      btn.setAttribute("aria-current", "page");
+    } else {
+      btn.removeAttribute("aria-current");
+    }
   });
 
   document.querySelectorAll(".workspace-view").forEach((panel) => {
     panel.hidden = panel.id !== `panel-${resolved}`;
   });
+
+  document.title = `${TAB_TITLES[resolved] || "Workbench"} — VaultProxy`;
+  setMobileNavOpen(false);
 
   if (pushUrl) {
     const url = new URL(window.location.href);
@@ -1315,9 +1342,64 @@ function bootstrap() {
   initTextWorkspace();
   initSecondaryWorkspaces();
 
-  document.querySelectorAll(".nav-btn").forEach((btn) => {
+  const navButtons = Array.from(document.querySelectorAll(".nav-btn"));
+  navButtons.forEach((btn, idx) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    btn.addEventListener("keydown", (event) => {
+      let targetIdx = -1;
+      if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+        targetIdx = (idx + 1) % navButtons.length;
+      } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+        targetIdx = (idx - 1 + navButtons.length) % navButtons.length;
+      } else if (event.key === "Home") {
+        targetIdx = 0;
+      } else if (event.key === "End") {
+        targetIdx = navButtons.length - 1;
+      }
+      if (targetIdx !== -1) {
+        event.preventDefault();
+        navButtons[targetIdx].focus();
+      }
+    });
   });
+
+  const mobileToggle = document.getElementById("mobileNavToggle");
+  const navGroups = document.getElementById("primaryNavGroups");
+  if (mobileToggle && navGroups) {
+    mobileToggle.addEventListener("click", () => {
+      const open = mobileToggle.getAttribute("aria-expanded") !== "true";
+      setMobileNavOpen(open);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && mobileToggle.getAttribute("aria-expanded") === "true") {
+        setMobileNavOpen(false);
+        mobileToggle.focus();
+      }
+    });
+  }
+
+  const retryBtn = document.getElementById("statusRetryBtn");
+  if (retryBtn) {
+    retryBtn.addEventListener("click", () => refreshStatus({ manual: true }));
+  }
+
+  const bindSubmitShortcut = (inputId, formId) => {
+    const input = document.getElementById(inputId);
+    const form = document.getElementById(formId);
+    if (!input || !form) return;
+    input.addEventListener("keydown", (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        event.preventDefault();
+        if (typeof form.requestSubmit === "function") {
+          form.requestSubmit();
+        } else {
+          form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+        }
+      }
+    });
+  };
+  bindSubmitShortcut("visionPromptInput", "visionForm");
+  bindSubmitShortcut("tPromptInput", "textRunForm");
 
   const params = new URLSearchParams(window.location.search);
   const urlTab = params.get("tab");
@@ -1329,7 +1411,12 @@ function bootstrap() {
 
   switchTab(initial, { pushUrl: false });
   refreshStatus();
-  setInterval(refreshStatus, 4000);
+  setInterval(() => {
+    if (!document.hidden) refreshStatus();
+  }, 4000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshStatus();
+  });
 }
 
 bootstrap();
