@@ -198,12 +198,27 @@ def get_concurrency_semaphore() -> asyncio.Semaphore:
     return _concurrency_semaphore
 
 
+def _auth_error_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=401,
+        headers={"x-request-id": str(uuid.uuid4())},
+        content={
+            "error": {
+                "message": "Invalid API key provided.",
+                "type": "invalid_request_error",
+                "code": "invalid_api_key",
+            }
+        },
+    )
+
+
 @app.middleware("http")
 async def production_route_filter(request: Request, call_next: Any) -> Response:
     if settings.VAULT_PROFILE.lower() == "production":
         if (request.method.upper(), request.url.path) not in PRODUCTION_ALLOWED_ROUTES:
             return JSONResponse(
                 status_code=404,
+                headers={"x-content-type-options": "nosniff"},
                 content={
                     "error": {
                         "message": "Route not permitted in production profile.",
@@ -212,6 +227,7 @@ async def production_route_filter(request: Request, call_next: Any) -> Response:
                 },
             )
     res: Response = await call_next(request)
+    res.headers.setdefault("x-content-type-options", "nosniff")
     return res
 
 
@@ -300,16 +316,7 @@ async def parse_and_validate_request_body(request: Request) -> tuple[bytes, dict
 @app.get("/metrics")
 async def get_metrics(request: Request) -> Response:
     if settings.VAULT_AUTH_TOKEN and not is_authenticated_request(request):
-        return JSONResponse(
-            status_code=401,
-            content={
-                "error": {
-                    "message": "Invalid API key provided.",
-                    "type": "invalid_request_error",
-                    "code": "invalid_api_key",
-                }
-            },
-        )
+        return _auth_error_response()
 
     if not METRICS_AVAILABLE:
         return JSONResponse(
@@ -333,16 +340,7 @@ async def get_models(request: Request) -> Response:
     req_id = str(uuid.uuid4())
 
     if settings.VAULT_AUTH_TOKEN and not is_authenticated_request(request):
-        return JSONResponse(
-            status_code=401,
-            content={
-                "error": {
-                    "message": "Invalid API key provided.",
-                    "type": "invalid_request_error",
-                    "code": "invalid_api_key",
-                }
-            },
-        )
+        return _auth_error_response()
 
     headers = clean_headers(request.headers)
     url = build_upstream_url(settings.UPSTREAM_BASE_URL, "models")
@@ -357,8 +355,15 @@ async def get_models(request: Request) -> Response:
             headers=clean_response_headers(resp.headers),
             media_type=resp.headers.get("content-type"),
         )
+    except httpx.HTTPError as e:
+        logger.error("Upstream models error: %s", type(e).__name__)
+        status_code = 503
+        raise HTTPException(
+            status_code=503,
+            detail="VaultProxy fail-closed: Upstream models endpoint error.",
+        ) from e
     except Exception as e:
-        logger.error(f"Error fetching models: {type(e).__name__}")
+        logger.error("Unexpected models proxy error: %s", type(e).__name__)
         status_code = 503
         raise HTTPException(
             status_code=503,
@@ -389,16 +394,7 @@ async def embeddings(request: Request) -> Response:
     req_id = str(uuid.uuid4())
 
     if settings.VAULT_AUTH_TOKEN and not is_authenticated_request(request):
-        return JSONResponse(
-            status_code=401,
-            content={
-                "error": {
-                    "message": "Invalid API key provided.",
-                    "type": "invalid_request_error",
-                    "code": "invalid_api_key",
-                }
-            },
-        )
+        return _auth_error_response()
 
     sem = get_concurrency_semaphore()
     if sem.locked():
@@ -460,7 +456,7 @@ async def embeddings(request: Request) -> Response:
         except HTTPException:
             raise
         except Exception as e:
-            logger.error(f"Error in embeddings masking: {type(e).__name__}")
+            logger.error("Error in embeddings masking: %s", type(e).__name__)
             raise HTTPException(
                 status_code=503,
                 detail="VaultProxy fail-closed: Internal masking failure.",
@@ -493,8 +489,15 @@ async def embeddings(request: Request) -> Response:
                 headers=resp_headers,
                 media_type=resp.headers.get("content-type"),
             )
+        except httpx.HTTPError as e:
+            logger.error("Upstream embeddings error: %s", type(e).__name__)
+            status_code = 503
+            raise HTTPException(
+                status_code=503,
+                detail="VaultProxy fail-closed: Upstream connection error.",
+            ) from e
         except Exception as e:
-            logger.error(f"Upstream embeddings error: {type(e).__name__}")
+            logger.error("Unexpected embeddings proxy error: %s", type(e).__name__)
             status_code = 503
             raise HTTPException(
                 status_code=503,
@@ -527,16 +530,7 @@ async def chat_completions(request: Request) -> Response:
     req_id = str(uuid.uuid4())
 
     if settings.VAULT_AUTH_TOKEN and not is_authenticated_request(request):
-        return JSONResponse(
-            status_code=401,
-            content={
-                "error": {
-                    "message": "Invalid API key provided.",
-                    "type": "invalid_request_error",
-                    "code": "invalid_api_key",
-                }
-            },
-        )
+        return _auth_error_response()
 
     sem = get_concurrency_semaphore()
     if sem.locked():
@@ -759,8 +753,15 @@ async def chat_completions(request: Request) -> Response:
                     headers=resp_headers,
                     media_type=upstream_resp.headers.get("content-type"),
                 )
+        except httpx.HTTPError as e:
+            logger.error("Upstream chat completions error: %s", type(e).__name__)
+            status_code = 503
+            raise HTTPException(
+                status_code=503,
+                detail="VaultProxy fail-closed: Upstream connection error.",
+            ) from e
         except Exception as e:
-            logger.error(f"Error in proxy server: {type(e).__name__}")
+            logger.error("Unexpected error in proxy server: %s", type(e).__name__)
             status_code = 503
             raise HTTPException(
                 status_code=503,
