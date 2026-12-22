@@ -538,9 +538,9 @@ See [docs/VISION.md](docs/VISION.md) for architecture details, fail-closed handl
 
 ## 10. Known Issues in This Release
 
-The following issues are known in release 0.3.0 and documented honestly:
-- `/readyz` can say `"ready"` when the configured SLM backend is unreachable (tracked under check B13, scheduled for next release).
-- Detector coverage gaps listed in the detector probes section above (lowercase PAN, dotted Aadhaar, arbitrary UPI handles).
+The following issues are known in release 0.3.3 and documented honestly:
+- `/readyz` checks SLM reachability when `GEMMA_BACKEND` is `ollama` or `gemini`, though network flaps between cached probes (10s window) may lag briefly.
+- Detector coverage gaps still remain for spaced PAN, arbitrary unlisted custom UPI handles, and non-prefixed secret formats (lowercase PAN, dotted/NBSP Aadhaar, and expanded common Indian UPI handles are now supported).
 - Azure OpenAI and native Anthropic `/v1/messages` APIs are not supported due to different path structures and auth headers.
 - Untested LLM providers and client libraries beyond OpenAI Python and curl.
 
