@@ -11,7 +11,7 @@
     } catch (e) {}
   </script>
   <title>VaultProxy — Antardhan Vision &amp; Privacy Workbench</title>
-  <link rel="stylesheet" href="/demo/console/style.css?v=0.3.2">
+  <link rel="stylesheet" href="/demo/console/style.css?v=0.3.3">
 </head>
 <body>
   <a href="#main-workspace" class="skip-link visually-hidden">Skip to workbench</a>
@@ -67,18 +67,22 @@
     </header>
 
     <aside class="nav-rail" aria-label="Workbench navigation">
-      <nav aria-label="Primary sections">
+      <button type="button" id="mobileNavToggle" class="mobile-nav-toggle" aria-expanded="false" aria-controls="primaryNavGroups">
+        <span>Navigation</span>
+        <span id="mobileNavLabel" aria-hidden="true">▾</span>
+      </button>
+      <nav id="primaryNavGroups" class="nav-groups" aria-label="Primary sections" data-open="false">
         <div class="nav-group">
           <h2 class="nav-group-title">Masking Studios</h2>
           <ul class="nav-list">
             <li>
-              <button type="button" class="nav-btn" data-tab="vision" aria-pressed="false">
+              <button type="button" class="nav-btn" data-tab="vision" aria-current="page">
                 <span class="nav-icon" aria-hidden="true">🖼️</span>
                 <span>Antardhan Vision</span>
               </button>
             </li>
             <li>
-              <button type="button" class="nav-btn" data-tab="live" aria-pressed="false">
+              <button type="button" class="nav-btn" data-tab="live">
                 <span class="nav-icon" aria-hidden="true">✍️</span>
                 <span>Live Text Proxy</span>
               </button>
@@ -90,19 +94,19 @@
           <h2 class="nav-group-title">Security &amp; Audits</h2>
           <ul class="nav-list">
             <li>
-              <button type="button" class="nav-btn" data-tab="compare" aria-pressed="false">
+              <button type="button" class="nav-btn" data-tab="compare">
                 <span class="nav-icon" aria-hidden="true">🔒</span>
                 <span>Cloud Leak Compare</span>
               </button>
             </li>
             <li>
-              <button type="button" class="nav-btn" data-tab="gemma" aria-pressed="false">
+              <button type="button" class="nav-btn" data-tab="gemma">
                 <span class="nav-icon" aria-hidden="true">🧠</span>
                 <span>Gemma SLM Layer</span>
               </button>
             </li>
             <li>
-              <button type="button" class="nav-btn" data-tab="failure" aria-pressed="false">
+              <button type="button" class="nav-btn" data-tab="failure">
                 <span class="nav-icon" aria-hidden="true">🛡️</span>
                 <span>Fail-Closed Safety</span>
               </button>
@@ -114,13 +118,13 @@
           <h2 class="nav-group-title">Streaming &amp; Eval</h2>
           <ul class="nav-list">
             <li>
-              <button type="button" class="nav-btn" data-tab="streaming" aria-pressed="false">
+              <button type="button" class="nav-btn" data-tab="streaming">
                 <span class="nav-icon" aria-hidden="true">🌊</span>
                 <span>SSE Stream Trace</span>
               </button>
             </li>
             <li>
-              <button type="button" class="nav-btn" data-tab="benchmark" aria-pressed="false">
+              <button type="button" class="nav-btn" data-tab="benchmark">
                 <span class="nav-icon" aria-hidden="true">📊</span>
                 <span>Benchmark Suite</span>
               </button>
@@ -132,6 +136,11 @@
 
     <main id="main-workspace" class="workspace-main" tabindex="-1">
       <div id="liveAnnouncer" aria-live="polite" class="visually-hidden"></div>
+      <div id="alertAnnouncer" aria-live="assertive" class="visually-hidden"></div>
+      <div id="statusErrorBanner" role="alert" class="alert-banner alert-warn" hidden>
+        <span id="statusErrorText" class="alert-banner-msg"></span>
+        <button type="button" id="statusRetryBtn" class="btn-secondary">Retry Status</button>
+      </div>
 
       <!-- TAB: ANTARDHAN VISION (IMAGES) -->
       <section id="panel-vision" class="workspace-view" aria-labelledby="heading-vision">
@@ -211,8 +220,9 @@
         </form>
 
         <div id="visionErrorAlert" role="alert" class="alert-banner alert-danger" hidden></div>
+        <p id="visionLoadingStatus" role="status" class="visually-hidden"></p>
 
-        <div class="three-col-grid">
+        <div id="visionResultsGrid" class="three-col-grid skeleton" aria-busy="false">
           <article class="panel-card">
             <header class="panel-header">
               <div class="panel-title-group">
@@ -223,7 +233,12 @@
             </header>
             <div class="panel-body">
               <div id="vOrigEmpty" class="empty-panel">
-                Select, drop, paste an image, or click a synthetic <strong>SAMPLE</strong> button above to inspect before transmission.
+                <p>Select, drop, paste an image, or click a synthetic <strong>SAMPLE</strong> button above to inspect before transmission.</p>
+                <ol class="empty-steps">
+                  <li>1. Pick a sample or upload a local PNG/JPEG.</li>
+                  <li>2. Keep <strong>Vision Masking</strong> on to redact locally.</li>
+                  <li>3. Click <strong>Scan &amp; Mask Image</strong> (or Ctrl/Cmd+Enter).</li>
+                </ol>
               </div>
               <figure id="vOrigFigure" class="media-frame" hidden>
                 <img id="vOrigImg" src="" alt="Original uploaded document preview">
@@ -358,8 +373,9 @@
         </form>
 
         <div id="tErrorAlert" role="alert" class="alert-banner alert-danger" hidden></div>
+        <p id="liveLoadingStatus" role="status" class="visually-hidden"></p>
 
-        <div class="three-col-grid">
+        <div id="liveResultsGrid" class="three-col-grid skeleton" aria-busy="false">
           <article class="panel-card">
             <header class="panel-header">
               <div class="panel-title-group">
@@ -400,7 +416,10 @@
               <span class="status-tag tag-ok">Lossless Restore</span>
             </header>
             <div class="panel-body">
-              <p class="field-label">Final Reconstructed Response</p>
+              <div class="field-label-row">
+                <span class="field-label">Final Reconstructed Response</span>
+                <button type="button" id="tCopyRestoredBtn" class="btn-ghost" hidden>Copy Reply</button>
+              </div>
               <pre role="region" aria-label="Restored text response" tabindex="0" class="code-box code-ok"><code id="tRestoredCode">Awaiting execution&hellip;</code></pre>
             </div>
           </article>
@@ -446,6 +465,8 @@
           <button type="button" id="compareRunBtn" class="btn-primary">Run Side-by-Side Comparison</button>
         </div>
 
+        <div id="compareErrorAlert" role="alert" class="alert-banner alert-danger" hidden></div>
+
         <div class="two-col-grid">
           <article class="panel-card card-danger">
             <header class="panel-header">
@@ -481,6 +502,7 @@
           <button type="button" id="gemmaEvalBtn" class="btn-primary">Run SLM Evaluation</button>
         </div>
 
+        <div id="gemmaErrorAlert" role="alert" class="alert-banner alert-danger" hidden></div>
         <div id="gemmaStatusNote" class="status-callout margin-bottom">
           SLM Status: Checking configuration&hellip;
         </div>
@@ -524,6 +546,8 @@
           </div>
         </div>
 
+        <div id="failureErrorAlert" role="alert" class="alert-banner alert-danger" hidden></div>
+
         <div class="two-col-grid">
           <article class="panel-card">
             <header class="panel-header">
@@ -561,6 +585,8 @@
           <button type="button" id="streamStartBtn" class="btn-primary">Start Live SSE Trace</button>
         </div>
 
+        <div id="streamErrorAlert" role="alert" class="alert-banner alert-danger" hidden></div>
+
         <article class="panel-card">
           <div tabindex="0" role="region" aria-labelledby="stream-table-cap" class="table-wrapper">
             <table id="streamTraceTable" class="data-table table-trace">
@@ -595,7 +621,10 @@
           <button type="button" id="benchRefreshBtn" class="btn-secondary">Refresh Metrics</button>
         </div>
 
-        <div class="stack-gap">
+        <div id="benchErrorAlert" role="alert" class="alert-banner alert-danger" hidden></div>
+        <p id="benchLoadingStatus" role="status" class="visually-hidden"></p>
+
+        <div id="benchContentStack" class="stack-gap skeleton" aria-busy="false">
           <article class="panel-card">
             <header class="panel-header">
               <h3>Text Evaluation Datasets Overview (<code>bench/results.json</code>)</h3>
@@ -673,6 +702,8 @@
     </main>
   </div>
 
-  <script defer src="/demo/console/app.js?v=0.3.2"></script>
+  <div role="region" aria-label="Notifications" id="toastRegion" class="toast-region"></div>
+
+  <script defer src="/demo/console/app.js?v=0.3.3"></script>
 </body>
 </html>
