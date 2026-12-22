@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, unquote, urlparse
 
 from vaultproxy.vision.constants import REDIRECT_PARAM_NAMES, SUSPICIOUS_URL_SCHEMES
 from vaultproxy.vision.ocr import BoundingBox, VisionError, decode_image_rgb
+
+logger = logging.getLogger("vaultproxy.vision.qr_scan")
 
 _SCHEME_RE = re.compile(r"^(?P<scheme>[a-zA-Z][a-zA-Z0-9+.-]*):")
 _EMBEDDED_SCHEME_RE = re.compile(
@@ -188,12 +191,15 @@ def scan_qr_codes(image_bytes: bytes) -> list[QrScanFinding]:
     raw_decoded: list[tuple[str, BoundingBox | None]]
     try:
         raw_decoded = _decode_with_pyzbar(img)
-    except (ImportError, OSError):
+    except (ImportError, OSError) as exc:
+        logger.debug("pyzbar unavailable (%s); falling back to OpenCV", type(exc).__name__)
         try:
             raw_decoded = _decode_with_cv2(img)
-        except Exception as exc:
-            raise VisionError(f"QR scanner failed: {type(exc).__name__}") from exc
+        except Exception as cv_exc:
+            logger.warning("OpenCV QR scanner failed (%s)", type(cv_exc).__name__)
+            raise VisionError(f"QR scanner failed: {type(cv_exc).__name__}") from cv_exc
     except Exception as exc:
+        logger.warning("pyzbar QR scanner failed (%s)", type(exc).__name__)
         raise VisionError(f"QR scanner failed: {type(exc).__name__}") from exc
 
     return [analyze_qr_payload(text, bbox=bbox) for text, bbox in raw_decoded]
