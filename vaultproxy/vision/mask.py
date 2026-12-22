@@ -113,7 +113,7 @@ def mask_image(
         cy = (ry1 + ry2) / 2.0
         try:
             draw.text((cx, cy), token, fill=(255, 255, 255), font=font, anchor="mm")
-        except Exception:
+        except (TypeError, ValueError, KeyError):
             tb = draw.textbbox((0, 0), token, font=font)
             tw = tb[2] - tb[0]
             th = tb[3] - tb[1]
