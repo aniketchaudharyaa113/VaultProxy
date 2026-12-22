@@ -70,7 +70,7 @@ async def favicon() -> Response:
 
 @router.get("/demo/last")
 async def demo_last(request: Request) -> dict[str, Any]:
-    if not settings.DEMO_MODE:
+    if not settings.DEMO_MODE or settings.VAULT_PROFILE.lower() == "production":
         raise HTTPException(status_code=404, detail="Demo mode disabled.")
     if settings.VAULT_AUTH_TOKEN and not is_authenticated_request(request):
         raise HTTPException(
@@ -88,7 +88,7 @@ async def demo_last(request: Request) -> dict[str, Any]:
 
 @router.get("/demo", response_class=HTMLResponse)
 async def demo_page() -> Response:
-    if not settings.DEMO_MODE:
+    if not settings.DEMO_MODE or settings.VAULT_PROFILE.lower() == "production":
         raise HTTPException(status_code=404, detail="Demo mode disabled.")
     headers = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"}
     try:
