@@ -94,6 +94,45 @@ class StreamRestorer:
         return emitted
 
 
+def _flush_restorer_events(
+    restorers: dict[tuple[int, int, str], StreamRestorer],
+    model_name: str,
+) -> list[str]:
+    """Flush all buffered StreamRestorers and emit proper OpenAI delta chunks."""
+    events: list[str] = []
+    for (c_idx, tc_idx, field), r in restorers.items():
+        flushed_val = r.flush()
+        if not flushed_val:
+            continue
+        if field == "content":
+            delta_dict: dict[str, Any] = {"content": flushed_val}
+        elif field == "arguments":
+            delta_dict = {
+                "tool_calls": [
+                    {"index": tc_idx, "function": {"arguments": flushed_val}}
+                ]
+            }
+        elif field == "function_call_arguments":
+            delta_dict = {"function_call": {"arguments": flushed_val}}
+        else:
+            delta_dict = {"content": flushed_val}
+        final_chunk = {
+            "id": "chatcmpl-restored",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": model_name,
+            "choices": [
+                {
+                    "index": c_idx,
+                    "delta": delta_dict,
+                    "finish_reason": None,
+                }
+            ],
+        }
+        events.append(f"data: {json.dumps(final_chunk)}\n\n")
+    return events
+
+
 async def process_sse_stream(
     upstream_resp: Any, client: Any, vault: RequestVault, model_name: str
 ) -> AsyncGenerator[str, None]:
@@ -108,6 +147,71 @@ async def process_sse_stream(
             restorers[key] = StreamRestorer(vault, json_escape=json_escape)
         return restorers[key]
 
+    def handle_data_payload(payload: str) -> list[str]:
+        if payload == "[DONE]":
+            out = _flush_restorer_events(restorers, model_name)
+            out.append("data: [DONE]\n\n")
+            return out
+
+        try:
+            data_obj = json.loads(payload)
+        except (json.JSONDecodeError, ValueError) as exc:
+            logger.warning(
+                "Skipping malformed SSE JSON payload (%s)",
+                type(exc).__name__,
+            )
+            return [f"data: {payload}\n\n"]
+
+        if not isinstance(data_obj, dict):
+            return [f"data: {json.dumps(data_obj)}\n\n"]
+
+        choices = data_obj.get("choices")
+        if choices and isinstance(choices, list):
+            for c in choices:
+                if not isinstance(c, dict):
+                    continue
+                raw_c_idx = c.get("index", 0)
+                c_idx = raw_c_idx if isinstance(raw_c_idx, int) else 0
+                delta = c.get("delta")
+                if not isinstance(delta, dict):
+                    continue
+                if "content" in delta and isinstance(delta["content"], str):
+                    r = get_restorer(c_idx, 0, "content", json_escape=False)
+                    delta["content"] = r.feed(delta["content"])
+                if "tool_calls" in delta and isinstance(delta["tool_calls"], list):
+                    for t_idx, tc in enumerate(delta["tool_calls"]):
+                        if not isinstance(tc, dict):
+                            continue
+                        raw_tc_idx = tc.get("index", t_idx)
+                        tc_idx = raw_tc_idx if isinstance(raw_tc_idx, int) else t_idx
+                        func = tc.get("function")
+                        if (
+                            isinstance(func, dict)
+                            and "arguments" in func
+                            and isinstance(func["arguments"], str)
+                        ):
+                            r = get_restorer(
+                                c_idx,
+                                tc_idx,
+                                "arguments",
+                                json_escape=True,
+                            )
+                            func["arguments"] = r.feed(func["arguments"])
+                if "function_call" in delta and isinstance(
+                    delta["function_call"], dict
+                ):
+                    fc = delta["function_call"]
+                    if "arguments" in fc and isinstance(fc["arguments"], str):
+                        r = get_restorer(
+                            c_idx,
+                            0,
+                            "function_call_arguments",
+                            json_escape=True,
+                        )
+                        fc["arguments"] = r.feed(fc["arguments"])
+        return [f"data: {json.dumps(data_obj)}\n\n"]
+
+    done_emitted = False
     try:
         async for chunk in upstream_resp.aiter_bytes():
             line_buffer += chunk.decode("utf-8", errors="replace")
@@ -124,163 +228,33 @@ async def process_sse_stream(
                 if line_str.startswith("data: "):
                     payload = line_str[6:].strip()
                     if payload == "[DONE]":
-                        flushed_chunks = []
-                        for key, r in restorers.items():
-                            flushed_val = r.flush()
-                            if flushed_val:
-                                flushed_chunks.append((key, flushed_val))
-                        if flushed_chunks:
-                            for (c_idx, _, field), val in flushed_chunks:
-                                delta_dict: dict[str, Any] = (
-                                    {"content": val} if field == "content" else {}
-                                )
-                                final_chunk = {
-                                    "id": "chatcmpl-restored",
-                                    "object": "chat.completion.chunk",
-                                    "created": 1700000000,
-                                    "model": model_name,
-                                    "choices": [
-                                        {
-                                            "index": c_idx,
-                                            "delta": delta_dict,
-                                            "finish_reason": None,
-                                        }
-                                    ],
-                                }
-                                yield f"data: {json.dumps(final_chunk)}\n\n"
-                        yield "data: [DONE]\n\n"
-                    else:
-                        try:
-                            data_obj = json.loads(payload)
-                        except (json.JSONDecodeError, ValueError) as exc:
-                            logger.warning(
-                                "Skipping malformed SSE JSON payload (%s)",
-                                type(exc).__name__,
-                            )
-                            yield f"data: {payload}\n\n"
-                            continue
-
-                        if not isinstance(data_obj, dict):
-                            yield f"data: {json.dumps(data_obj)}\n\n"
-                            continue
-
-                        choices = data_obj.get("choices")
-                        if choices and isinstance(choices, list):
-                            for c in choices:
-                                if not isinstance(c, dict):
-                                    continue
-                                raw_c_idx = c.get("index", 0)
-                                c_idx = raw_c_idx if isinstance(raw_c_idx, int) else 0
-                                delta = c.get("delta")
-                                if not isinstance(delta, dict):
-                                    continue
-                                if "content" in delta and isinstance(
-                                    delta["content"], str
-                                ):
-                                    r = get_restorer(
-                                        c_idx, 0, "content", json_escape=False
-                                    )
-                                    delta["content"] = r.feed(delta["content"])
-                                if "tool_calls" in delta and isinstance(
-                                    delta["tool_calls"], list
-                                ):
-                                    for t_idx, tc in enumerate(delta["tool_calls"]):
-                                        if not isinstance(tc, dict):
-                                            continue
-                                        raw_tc_idx = tc.get("index", t_idx)
-                                        tc_idx = (
-                                            raw_tc_idx
-                                            if isinstance(raw_tc_idx, int)
-                                            else t_idx
-                                        )
-                                        func = tc.get("function")
-                                        if (
-                                            isinstance(func, dict)
-                                            and "arguments" in func
-                                            and isinstance(func["arguments"], str)
-                                        ):
-                                            r = get_restorer(
-                                                c_idx,
-                                                tc_idx,
-                                                "arguments",
-                                                json_escape=True,
-                                            )
-                                            func["arguments"] = r.feed(
-                                                func["arguments"]
-                                            )
-                                if "function_call" in delta and isinstance(
-                                    delta["function_call"], dict
-                                ):
-                                    fc = delta["function_call"]
-                                    if "arguments" in fc and isinstance(
-                                        fc["arguments"], str
-                                    ):
-                                        r = get_restorer(
-                                            c_idx,
-                                            0,
-                                            "function_call_arguments",
-                                            json_escape=True,
-                                        )
-                                        fc["arguments"] = r.feed(fc["arguments"])
-                        yield f"data: {json.dumps(data_obj)}\n\n"
+                        done_emitted = True
+                    for event in handle_data_payload(payload):
+                        yield event
                 else:
                     yield f"{line_str}\n\n"
 
         if line_buffer.strip():
             lb = line_buffer.strip()
             if lb.startswith("data: "):
-                p = lb[6:].strip()
-                if p == "[DONE]":
-                    flushed_chunks = []
-                    for key, r in restorers.items():
-                        flushed_val = r.flush()
-                        if flushed_val:
-                            flushed_chunks.append((key, flushed_val))
-                    if flushed_chunks:
-                        for (c_idx, _, field), val in flushed_chunks:
-                            delta_dict = {"content": val} if field == "content" else {}
-                            final_chunk = {
-                                "id": "chatcmpl-restored",
-                                "object": "chat.completion.chunk",
-                                "created": 1700000000,
-                                "model": model_name,
-                                "choices": [
-                                    {
-                                        "index": c_idx,
-                                        "delta": delta_dict,
-                                        "finish_reason": None,
-                                    }
-                                ],
-                            }
-                            yield f"data: {json.dumps(final_chunk)}\n\n"
-                    yield "data: [DONE]\n\n"
+                payload = lb[6:].strip()
+                if payload == "[DONE]":
+                    done_emitted = True
+                for event in handle_data_payload(payload):
+                    yield event
+            elif lb.startswith(":"):
+                yield f"{lb}\n\n"
+            else:
+                yield f"{lb}\n\n"
+
+        if not done_emitted:
+            for event in _flush_restorer_events(restorers, model_name):
+                yield event
 
     except Exception as exc:
         logger.warning("SSE stream interrupted (%s)", type(exc).__name__)
-        flushed_chunks = []
-        for key, r in restorers.items():
-            flushed_val = r.flush()
-            if flushed_val:
-                flushed_chunks.append((key, flushed_val))
-        if flushed_chunks:
-            for (c_idx, _, field), val in flushed_chunks:
-                flushed_delta: dict[str, Any] = (
-                    {"content": val} if field == "content" else {}
-                )
-                final_chunk = {
-                    "id": "chatcmpl-restored",
-                    "object": "chat.completion.chunk",
-                    "created": 1700000000,
-                    "model": model_name,
-                    "choices": [
-                        {
-                            "index": c_idx,
-                            "delta": flushed_delta,
-                            "finish_reason": None,
-                        }
-                    ],
-                }
-                yield f"data: {json.dumps(final_chunk)}\n\n"
+        for event in _flush_restorer_events(restorers, model_name):
+            yield event
         yield f"data: {json.dumps({'error': {'message': f'Stream error or timeout: {type(exc).__name__}', 'type': 'stream_error'}})}\n\n"
 
     finally:
