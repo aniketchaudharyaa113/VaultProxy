@@ -66,7 +66,7 @@
       "tp": 126,
       "fp": 0,
       "fn": 0,
-      "mean_latency_ms": 0.06
+      "mean_latency_ms": 0.09
     },
     "false_positives": [],
     "false_negatives": []
@@ -137,7 +137,7 @@
       "tp": 9,
       "fp": 0,
       "fn": 0,
-      "mean_latency_ms": 0.04
+      "mean_latency_ms": 0.07
     },
     "false_positives": [],
     "false_negatives": []
@@ -169,11 +169,11 @@
         "fn": 0
       },
       "MOBILE": {
-        "precision": 0.8571,
+        "precision": 1.0,
         "recall": 1.0,
-        "f1": 0.9231,
+        "f1": 1.0,
         "tp": 6,
-        "fp": 1,
+        "fp": 0,
         "fn": 0
       },
       "PAN": {
@@ -202,21 +202,15 @@
       }
     },
     "overall": {
-      "precision": 0.9737,
+      "precision": 1.0,
       "recall": 1.0,
-      "f1": 0.9867,
+      "f1": 1.0,
       "tp": 37,
-      "fp": 1,
+      "fp": 0,
       "fn": 0,
-      "mean_latency_ms": 0.03
+      "mean_latency_ms": 0.05
     },
-    "false_positives": [
-      {
-        "sample_index": 29,
-        "type": "MOBILE",
-        "text": "9988776655"
-      }
-    ],
+    "false_positives": [],
     "false_negatives": []
   },
   "metrics": {
@@ -284,6 +278,6 @@
     "tp": 126,
     "fp": 0,
     "fn": 0,
-    "mean_latency_ms": 0.06
+    "mean_latency_ms": 0.09
   }
 }
