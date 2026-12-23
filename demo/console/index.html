@@ -6,8 +6,25 @@
   <meta name="color-scheme" content="light dark">
   <script>
     try {
-      var saved = localStorage.getItem("vp-color-scheme");
-      document.querySelector('meta[name="color-scheme"]').content = saved || "light dark";
+      var savedTheme = localStorage.getItem("vp-theme");
+      var savedScheme = localStorage.getItem("vp-color-scheme");
+      var darkThemes = { dark: 1, "dark-forest": 1, "dark-plum": 1, "dark-midnight": 1, "dark-espresso": 1 };
+      var lightThemes = {
+        light: 1,
+        "light-green": 1,
+        "light-pink": 1,
+        "light-lavender": 1,
+        "light-peach": 1,
+        "light-sky": 1,
+        "light-sage": 1
+      };
+      var theme = savedTheme || (savedScheme === "light" || savedScheme === "dark" ? savedScheme : "system");
+      var scheme = darkThemes[theme] ? "dark" : (lightThemes[theme] ? "light" : "light dark");
+      if (!darkThemes[theme] && !lightThemes[theme]) theme = "system";
+      document.querySelector('meta[name="color-scheme"]').content = scheme;
+      if (theme !== "system" && theme !== "light" && theme !== "dark") {
+        document.documentElement.dataset.theme = theme;
+      }
     } catch (e) {}
   </script>
   <title>VaultProxy — Antardhan Vision &amp; Privacy Workbench</title>
@@ -58,9 +75,25 @@
         <div class="theme-control">
           <label for="themeSelect" class="theme-label">Theme</label>
           <select id="themeSelect" name="color_scheme" class="theme-select">
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
+            <optgroup label="Default">
+              <option value="system">System</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </optgroup>
+            <optgroup label="Light">
+              <option value="light-green">Light Green</option>
+              <option value="light-pink">Light Pink</option>
+              <option value="light-lavender">Lavender</option>
+              <option value="light-peach">Peach</option>
+              <option value="light-sky">Sky Blue</option>
+              <option value="light-sage">Sage</option>
+            </optgroup>
+            <optgroup label="Dark">
+              <option value="dark-forest">Forest</option>
+              <option value="dark-plum">Plum</option>
+              <option value="dark-midnight">Midnight</option>
+              <option value="dark-espresso">Espresso</option>
+            </optgroup>
           </select>
         </div>
       </div>

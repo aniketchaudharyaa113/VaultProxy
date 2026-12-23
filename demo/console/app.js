@@ -275,36 +275,72 @@ async function fetchJson(url, options = {}) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Theme Switcher (System / Light / Dark synced via <meta name="color-scheme">) */
+/* Theme Switcher (Default / Light / Dark palettes synced with color-scheme)  */
 /* -------------------------------------------------------------------------- */
+const THEME_SCHEMES = {
+  system: "light dark",
+  light: "light",
+  dark: "dark",
+  "light-green": "light",
+  "light-pink": "light",
+  "light-lavender": "light",
+  "light-peach": "light",
+  "light-sky": "light",
+  "light-sage": "light",
+  "dark-forest": "dark",
+  "dark-plum": "dark",
+  "dark-midnight": "dark",
+  "dark-espresso": "dark",
+};
+
 function initThemeControl() {
   const select = document.getElementById("themeSelect");
   const meta = document.querySelector('meta[name="color-scheme"]');
+  const root = document.documentElement;
+
+  function applyTheme(themeId) {
+    const mode = Object.hasOwn(THEME_SCHEMES, themeId) ? themeId : "system";
+    const scheme = THEME_SCHEMES[mode];
+    select.value = mode;
+    meta.content = scheme;
+    if (mode === "system" || mode === "light" || mode === "dark") {
+      delete root.dataset.theme;
+    } else {
+      root.dataset.theme = mode;
+    }
+    return { mode, scheme };
+  }
 
   function syncSelectFromStorage() {
-    let saved = null;
+    let savedTheme = null;
+    let savedScheme = null;
     try {
-      saved = localStorage.getItem("vp-color-scheme");
+      savedTheme = localStorage.getItem("vp-theme");
+      savedScheme = localStorage.getItem("vp-color-scheme");
     } catch (_) {}
-    const mode = saved === "light" || saved === "dark" ? saved : "system";
-    select.value = mode;
-    meta.content = mode === "system" ? "light dark" : mode;
+    const candidate =
+      savedTheme ||
+      (savedScheme === "light" || savedScheme === "dark" ? savedScheme : "system");
+    applyTheme(candidate);
   }
 
   select.addEventListener("change", () => {
-    const val = select.value;
+    const { mode, scheme } = applyTheme(select.value);
     try {
-      if (val === "system") {
+      if (mode === "system") {
+        localStorage.removeItem("vp-theme");
         localStorage.removeItem("vp-color-scheme");
       } else {
-        localStorage.setItem("vp-color-scheme", val);
+        localStorage.setItem("vp-theme", mode);
+        localStorage.setItem("vp-color-scheme", scheme);
       }
     } catch (_) {}
-    meta.content = val === "system" ? "light dark" : val;
   });
 
   window.addEventListener("storage", (event) => {
-    if (event.key === "vp-color-scheme") syncSelectFromStorage();
+    if (event.key === "vp-theme" || event.key === "vp-color-scheme") {
+      syncSelectFromStorage();
+    }
   });
 
   syncSelectFromStorage();
