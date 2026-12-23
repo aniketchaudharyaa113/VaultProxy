@@ -231,3 +231,34 @@ VaultProxy handles requests with or without the `/v1` prefix:
 | `/v1/models` or `/models` | GET | `Authorization` |
 | `/healthz` | GET | None (Health probe) |
 | `/readyz` | GET | `Authorization` (optional in dev, diagnostic in prod) |
+
+---
+
+## Runnable Example Clients
+
+Start VaultProxy against `demo/mock_upstream.py` (or any OpenAI-compatible upstream), then run any of the repository examples (all use synthetic / fake data and print `X-Vault-Report`):
+
+- **Python (`openai` SDK)**: [`examples/python_openai_sdk.py`](../examples/python_openai_sdk.py) — demonstrates `with_raw_response` header inspection and SSE streaming.
+- **Node.js 18+ (`fetch`)**: [`examples/node_fetch.mjs`](../examples/node_fetch.mjs) — zero-dependency script inspecting `X-Vault-Report` and restored replies.
+- **cURL (`bash`)**: [`examples/curl.sh`](../examples/curl.sh) — non-streaming (`-D -`) and streaming (`--no-buffer`) requests.
+
+You can also print a ready-to-run snippet directly from the CLI:
+
+```bash
+vaultproxy run --print-sdk-snippet python
+vaultproxy run --print-sdk-snippet node
+vaultproxy run --print-sdk-snippet curl
+```
+
+---
+
+## Unsupported Native Provider APIs (Honest Status)
+
+VaultProxy speaks the OpenAI-compatible `/v1/chat/completions`, `/v1/embeddings`, and `/v1/models` contract only. Native Azure OpenAI and Anthropic APIs are **not supported directly** because their wire contracts differ:
+
+| Provider API | Why It Differs | Recommended Gateway Pattern |
+| :--- | :--- | :--- |
+| **Azure OpenAI** | Uses deployment-scoped paths (`/openai/deployments/{deployment}/chat/completions?api-version=...`) and sends auth via the `api-key` header instead of `Authorization: Bearer`. | Place an OpenAI-compatible gateway (such as LiteLLM) between VaultProxy and Azure OpenAI, then set VaultProxy's `UPSTREAM_BASE_URL` to that gateway. |
+| **Anthropic native (`/v1/messages`)** | Uses `/v1/messages`, `x-api-key` and `anthropic-version` headers, top-level `system` string, and `content[]` block schemas that differ from OpenAI `messages[]` / SSE chunk deltas. | Run an OpenAI-compatible translation gateway (such as LiteLLM) behind VaultProxy so apps talk OpenAI HTTP to VaultProxy and the gateway translates upstream to Anthropic. |
+
+This avoids duplicating fragile, provider-specific streaming parsers inside VaultProxy's core proxy while keeping local masking and restoration identical across providers.
