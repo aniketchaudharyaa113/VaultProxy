@@ -2,6 +2,7 @@ from vaultproxy.detectors import Span
 from vaultproxy.detectors.aadhaar import detect_aadhaar
 from vaultproxy.detectors.card import detect_card
 from vaultproxy.detectors.email import detect_email
+from vaultproxy.detectors.epic import detect_epic
 from vaultproxy.detectors.gstin import detect_gstin
 from vaultproxy.detectors.ifsc import detect_ifsc
 from vaultproxy.detectors.indic import normalize_indic_digits
@@ -19,6 +20,7 @@ def run_rule_detectors(text: str) -> list[Span]:
     spans.extend(detect_aadhaar(normalized_text))
     spans.extend(detect_card(normalized_text))
     spans.extend(detect_gstin(normalized_text))
+    spans.extend(detect_epic(normalized_text))
     spans.extend(detect_pan(normalized_text))
     spans.extend(detect_mobile(normalized_text))
     spans.extend(detect_upi(normalized_text))
