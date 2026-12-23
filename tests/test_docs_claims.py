@@ -10,8 +10,6 @@ FORBIDDEN_PHRASES = [
 ]
 
 EXCLUDED_FILES = {
-    "docs/dev/HARDENING_PLAN.md",
-    "docs/dev/PROGRESS.md",
     "CHANGELOG.md",
 }
 
