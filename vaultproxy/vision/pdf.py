@@ -90,7 +90,7 @@ def _extract_text_pages_pypdf(pdf_bytes: bytes) -> list[str] | None:
     try:
         import io
 
-       from pypdf import PdfReader  # type: ignore[import-not-found, unused-ignore]
+        from pypdf import PdfReader  # type: ignore[import-not-found, unused-ignore]
     except ImportError:
         return None
     reader = PdfReader(io.BytesIO(pdf_bytes))
@@ -163,7 +163,7 @@ def _render_pdf_page_png_pypdfium(pdf_bytes: bytes, page_idx: int) -> bytes | No
     try:
         import io
 
-       import pypdfium2 as pdfium  # type: ignore[import-not-found, import-untyped, unused-ignore]
+        import pypdfium2 as pdfium  # type: ignore[import-not-found, import-untyped, unused-ignore]
     except ImportError:
         return None
     doc = pdfium.PdfDocument(pdf_bytes)
