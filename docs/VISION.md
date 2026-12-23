@@ -113,6 +113,7 @@ Generates 30 synthetic `SAMPLE` / `TEST` documents (synthetic ID cards, payment 
 Measured results on 30 synthetic documents (RapidOCR + Rules + Self-Verify, `bench/VISION_RESULTS.md`):
 - **Exact-String Precision / Recall / F1**: **82.67%** / **81.58%** / **82.12%** (62 TP, 13 FP, 14 FN)
 - **Per-Entity F1**: `AADHAAR` 100.00%, `EMAIL` 100.00%, `IFSC` 100.00%, `MOBILE` 100.00%, `PAN` 94.74% (1 OCR `O`→`0` miss), `SECRET` 58.33%, `UPI_ID` 0.00% exact-string (all 8 UPI IDs were detected and masked, but `DejaVuSans` `1`→`l` / `0`→`o` OCR substitutions changed the recognized string)
+- **Known OCR Failure Modes**: Visually similar glyphs (`0`/`O`, `1`/`l`/`I`) and dark-mode whitespace insertion before `@` account for all misses on the synthetic set (`kyc_5` PAN trailing `O`→`0`, `AKIA...` `0`→`O`, `UPI_ID` `1`→`l` / `0`→`o`). Because `verify.py` uses the same OCR engine on the masked image, a value misread identically on both passes will not increment `residual_leak_rate` — treat `0.00%` as "not recovered by RapidOCR", not proof of zero visual exposure.
 - **Unprotected Exposure (Baseline)**: **82.89%** (`63/76` ground-truth entities readable by raw OCR with no masking)
 - **Residual Leak Rate**: **0.00%** (`0/75` masked entities recovered on re-OCR; `1/76` gold PAN missed visually on `kyc_5` due to `O`→`0` OCR read)
 - **Mean End-to-End Added Latency**: **1631.73 ms** per image (OCR + detect + mask + QR scan + injection scan + verify)
