@@ -217,6 +217,7 @@ def process_image_bytes(
     redact_faces: bool = False,
     redact_signatures: bool = False,
     redact_qr: bool = False,
+    qr_policy: str | None = None,
     ocr_langs: str | None = None,
     slm_spans: list[Span] | None = None,
     preextracted_lines: list[Any] | None = None,
@@ -261,16 +262,39 @@ def process_image_bytes(
 
     qr_flags: list[dict[str, Any]] = []
     qr_entities = []
-    if qr_scan or redact_qr:
-        qr_findings = scan_qr_codes(work_bytes)
-        qr_flags = [finding.to_report_dict() for finding in qr_findings]
-        if redact_qr and qr_findings:
-            img = decode_image_rgb(work_bytes)
-            qr_entities = qr_findings_to_entities(qr_findings, img.width, img.height)
-
+    effective_qr_policy = (
+        settings.VISION_QR_POLICY if qr_policy is None else qr_policy
+    ).strip().lower()
     visual_entities = []
     face_status = "disabled"
     img_degraded = not is_reliable
+
+    if qr_scan or redact_qr or effective_qr_policy != "redact":
+        qr_findings = scan_qr_codes(work_bytes)
+        qr_flags = [finding.to_report_dict() for finding in qr_findings]
+        if qr_findings:
+            has_suspicious_qr = any(f.suspicious for f in qr_findings)
+            if effective_qr_policy == "block":
+                raise VisionSecurityError(
+                    "QR code detected and restricted by VISION_QR_POLICY=block."
+                )
+            if effective_qr_policy == "block_suspicious" and has_suspicious_qr:
+                raise VisionSecurityError(
+                    "Suspicious QR code detected and restricted by VISION_QR_POLICY=block_suspicious."
+                )
+            if strict_mode and has_suspicious_qr:
+                raise VisionSecurityError(
+                    "Suspicious QR code detected in image under STRICT_MODE."
+                )
+        if redact_qr and qr_findings:
+            img = decode_image_rgb(work_bytes)
+            qr_entities = qr_findings_to_entities(qr_findings, img.width, img.height)
+            if len(qr_entities) < len(qr_findings):
+                if strict_mode:
+                    raise VisionSecurityError(
+                        "QR code detected without bounding box; cannot redact safely under STRICT_MODE."
+                    )
+                img_degraded = True
     if redact_faces:
         face_ents, face_available = detect_faces_with_status(work_bytes)
         if not face_available:
@@ -398,6 +422,7 @@ def process_payload_images(
                         redact_faces=settings.VISION_REDACT_FACES,
                         redact_signatures=settings.VISION_REDACT_SIGNATURES,
                         redact_qr=settings.VISION_REDACT_QR,
+                        qr_policy=settings.VISION_QR_POLICY,
                         ocr_langs=settings.VISION_OCR_LANGS or None,
                     )
                 except (VisionSecurityError, VisionClientError):
@@ -520,6 +545,7 @@ async def process_payload_images_async(
                     redact_faces=settings.VISION_REDACT_FACES,
                     redact_signatures=settings.VISION_REDACT_SIGNATURES,
                     redact_qr=settings.VISION_REDACT_QR,
+                    qr_policy=settings.VISION_QR_POLICY,
                     ocr_langs=settings.VISION_OCR_LANGS or None,
                     slm_spans=slm_spans,
                     preextracted_lines=pre_lines,

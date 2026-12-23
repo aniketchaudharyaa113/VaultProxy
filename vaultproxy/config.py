@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     VISION_SELF_VERIFY: bool = True
     VISION_QR_SCAN: bool = True
     VISION_REDACT_QR: bool = True
+    VISION_QR_POLICY: str = "redact"
     VISION_LABEL_REDACTION: bool = True
     VISION_REDACT_FACES: bool = True
     VISION_REDACT_SIGNATURES: bool = True
@@ -135,6 +136,18 @@ class Settings(BaseSettings):
             )
         return v_lower
 
+    @field_validator("VISION_QR_POLICY")
+    @classmethod
+    def validate_vision_qr_policy(cls, v: str) -> str:
+        valid_policies = {"redact", "block_suspicious", "block"}
+        v_lower = v.strip().lower()
+        if v_lower not in valid_policies:
+            allowed = ", ".join(sorted(valid_policies))
+            raise ValueError(
+                f"Invalid VISION_QR_POLICY '{v}'. Allowed values are: {allowed}."
+            )
+        return v_lower
+
     @field_validator("VISION_MAX_IMAGE_BYTES")
     @classmethod
     def validate_vision_max_image_bytes(cls, v: int) -> int:
@@ -194,6 +207,12 @@ except ValidationError as exc:
         ocr_val = os.getenv("VISION_OCR_BACKEND", "")
         sys.stderr.write(
             f"Configuration error: Invalid VISION_OCR_BACKEND '{ocr_val}'. Allowed values are: auto, easyocr, rapidocr, tesseract.\n"
+        )
+        sys.exit(1)
+    if "Invalid VISION_QR_POLICY" in err_str:
+        qr_val = os.getenv("VISION_QR_POLICY", "")
+        sys.stderr.write(
+            f"Configuration error: Invalid VISION_QR_POLICY '{qr_val}'. Allowed values are: block, block_suspicious, redact.\n"
         )
         sys.exit(1)
     if "VAULT_AUTH_TOKEN" in err_str:

@@ -231,7 +231,15 @@
               </label>
               <label for="vSwQr" class="toggle-item">
                 <input id="vSwQr" name="qr_scan" type="checkbox" checked class="toggle-input">
-                <span class="toggle-text">QR &amp; Injection Scan</span>
+                <span class="toggle-text">QR Detect &amp; Restrict</span>
+              </label>
+              <label for="vQrPolicy" class="theme-control">
+                <span class="theme-label">QR Policy</span>
+                <select id="vQrPolicy" name="qr_policy" class="theme-select">
+                  <option value="redact">Redact [QR_N]</option>
+                  <option value="block_suspicious">Block Suspicious</option>
+                  <option value="block">Block All QR</option>
+                </select>
               </label>
               <label for="vSwStrict" class="toggle-item">
                 <input id="vSwStrict" name="strict" type="checkbox" class="toggle-input">

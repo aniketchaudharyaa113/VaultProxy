@@ -293,6 +293,7 @@ async def process_pdf_bytes_async(
                 redact_faces=settings.VISION_REDACT_FACES,
                 redact_signatures=settings.VISION_REDACT_SIGNATURES,
                 redact_qr=settings.VISION_REDACT_QR,
+                qr_policy=settings.VISION_QR_POLICY,
                 ocr_langs=settings.VISION_OCR_LANGS or None,
             )
             if report is not None:

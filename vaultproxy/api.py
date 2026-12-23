@@ -48,6 +48,7 @@ def mask_image(
     redact_faces: bool | None = None,
     redact_signatures: bool | None = None,
     redact_qr: bool | None = None,
+    qr_policy: str | None = None,
     ocr_langs: str | None = None,
     strict_mode: bool = False,
 ) -> tuple[bytes, RequestVault, VisionImageResult]:
@@ -78,6 +79,7 @@ def mask_image(
             else redact_signatures
         ),
         redact_qr=settings.VISION_REDACT_QR if redact_qr is None else redact_qr,
+        qr_policy=settings.VISION_QR_POLICY if qr_policy is None else qr_policy,
         ocr_langs=ocr_langs if ocr_langs is not None else (settings.VISION_OCR_LANGS or None),
     )
     return res.masked_image_bytes, active_vault, res

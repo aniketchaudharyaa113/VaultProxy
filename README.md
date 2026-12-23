@@ -379,6 +379,7 @@ Generated from `vaultproxy.config.Settings`:
 | `VISION_SELF_VERIFY` | `True` | Re-run OCR on masked images to measure residual leak rate |
 | `VISION_QR_SCAN` | `True` | Decode and heuristically flag QR code payloads inside images |
 | `VISION_REDACT_QR` | `True` | Black out detected QR code regions on images |
+| `VISION_QR_POLICY` | `redact` | QR restriction policy (`redact`, `block_suspicious`, or `block`; `STRICT_MODE=true` also blocks suspicious QR codes) |
 | `VISION_LABEL_REDACTION` | `True` | Redact labeled Name, Address, and DOB fields in OCR output |
 | `VISION_REDACT_FACES` | `True` | Redact detected faces/ID-photo boxes when Haar cascade XML is available |
 | `VISION_REDACT_SIGNATURES` | `True` | Redact signature ink strokes anchored near signature labels |

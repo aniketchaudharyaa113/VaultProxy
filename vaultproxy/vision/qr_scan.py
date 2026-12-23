@@ -7,7 +7,10 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, unquote, urlparse
 
+from vaultproxy.detectors.registry import run_rule_detectors
+from vaultproxy.merge import merge_spans
 from vaultproxy.vision.constants import REDIRECT_PARAM_NAMES, SUSPICIOUS_URL_SCHEMES
+from vaultproxy.vision.injection_scan import scan_prompt_injection
 from vaultproxy.vision.ocr import BoundingBox, VisionError, decode_image_rgb
 
 logger = logging.getLogger("vaultproxy.vision.qr_scan")
@@ -121,6 +124,20 @@ def analyze_qr_payload(
                 reasons.append("nested_payload")
                 break
 
+    # 5. Inspect decoded QR payload for prompt injection and sensitive PII/secrets
+    # (never store raw payload text in findings or logs).
+    if scan_prompt_injection(stripped):
+        reasons.append("prompt_injection")
+
+    detected_spans = merge_spans(run_rule_detectors(stripped))
+    sensitive_spans = [
+        sp
+        for sp in detected_spans
+        if not (payload_type == "upi" and sp.type == "UPI_ID")
+    ]
+    if sensitive_spans:
+        reasons.append("sensitive_data")
+
     dedup_reasons = list(dict.fromkeys(reasons))
     return QrScanFinding(
         payload_type=payload_type,
@@ -151,14 +168,9 @@ def _decode_with_pyzbar(img: object) -> list[tuple[str, BoundingBox | None]]:
     return decoded
 
 
-def _decode_with_cv2(img: object) -> list[tuple[str, BoundingBox | None]]:
-    import cv2
-    import numpy as np
-
-    detector = cv2.QRCodeDetector()
-    arr = np.array(img)
+def _decode_with_cv2_arr(detector: object, arr: object, scale: float = 1.0) -> list[tuple[str, BoundingBox | None]]:
     decoded: list[tuple[str, BoundingBox | None]] = []
-    ok, infos, points, _ = detector.detectAndDecodeMulti(arr)
+    ok, infos, points, _ = detector.detectAndDecodeMulti(arr)  # type: ignore[attr-defined]
     if ok and infos:
         for idx, info in enumerate(infos):
             if not info:
@@ -166,40 +178,67 @@ def _decode_with_cv2(img: object) -> list[tuple[str, BoundingBox | None]]:
             bbox: BoundingBox | None = None
             if points is not None and idx < len(points):
                 pts = points[idx]
-                xs = [int(round(float(p[0]))) for p in pts]
-                ys = [int(round(float(p[1]))) for p in pts]
+                xs = [int(round(float(p[0]) / scale)) for p in pts]
+                ys = [int(round(float(p[1]) / scale)) for p in pts]
                 bbox = (min(xs), min(ys), max(xs), max(ys))
             decoded.append((str(info), bbox))
         return decoded
 
-    val, pts, _ = detector.detectAndDecode(arr)
+    val, pts, _ = detector.detectAndDecode(arr)  # type: ignore[attr-defined]
     if val:
         bbox_single: BoundingBox | None = None
         if pts is not None and len(pts) > 0:
             p_arr = pts[0]
-            xs = [int(round(float(p[0]))) for p in p_arr]
-            ys = [int(round(float(p[1]))) for p in p_arr]
+            xs = [int(round(float(p[0]) / scale)) for p in p_arr]
+            ys = [int(round(float(p[1]) / scale)) for p in p_arr]
             bbox_single = (min(xs), min(ys), max(xs), max(ys))
         decoded.append((str(val), bbox_single))
     return decoded
 
 
+def _decode_with_cv2(img: object) -> list[tuple[str, BoundingBox | None]]:
+    import cv2
+    import numpy as np
+
+    detector = cv2.QRCodeDetector()
+    arr = np.array(img)
+    found = _decode_with_cv2_arr(detector, arr, scale=1.0)
+    if found:
+        return found
+
+    # Lightweight second pass for small/faint/low-contrast QR codes: grayscale + 2x upscale.
+    gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY) if arr.ndim == 3 else arr
+    upscaled = cv2.resize(gray, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+    return _decode_with_cv2_arr(detector, upscaled, scale=2.0)
+
+
 def scan_qr_codes(image_bytes: bytes) -> list[QrScanFinding]:
-    """Decode QR codes and flag heuristically suspicious URL payloads."""
+    """Decode QR codes and flag heuristically suspicious URL, injection, or sensitive payloads."""
     img = decode_image_rgb(image_bytes)
 
-    raw_decoded: list[tuple[str, BoundingBox | None]]
+    raw_decoded: list[tuple[str, BoundingBox | None]] = []
+    pyzbar_available = True
     try:
         raw_decoded = _decode_with_pyzbar(img)
     except (ImportError, OSError) as exc:
+        pyzbar_available = False
         logger.debug("pyzbar unavailable (%s); falling back to OpenCV", type(exc).__name__)
-        try:
-            raw_decoded = _decode_with_cv2(img)
-        except Exception as cv_exc:
-            logger.warning("OpenCV QR scanner failed (%s)", type(cv_exc).__name__)
-            raise VisionError(f"QR scanner failed: {type(cv_exc).__name__}") from cv_exc
     except Exception as exc:
         logger.warning("pyzbar QR scanner failed (%s)", type(exc).__name__)
         raise VisionError(f"QR scanner failed: {type(exc).__name__}") from exc
+
+    if not raw_decoded:
+        try:
+            raw_decoded = _decode_with_cv2(img)
+        except (ImportError, OSError) as cv_exc:
+            if not pyzbar_available:
+                logger.warning("Neither pyzbar nor OpenCV QR scanner is available (%s)", type(cv_exc).__name__)
+                raise VisionError(f"QR scanner failed: {type(cv_exc).__name__}") from cv_exc
+            logger.debug("OpenCV unavailable for secondary QR pass (%s)", type(cv_exc).__name__)
+        except Exception as cv_exc:
+            if not pyzbar_available:
+                logger.warning("OpenCV QR scanner failed (%s)", type(cv_exc).__name__)
+                raise VisionError(f"QR scanner failed: {type(cv_exc).__name__}") from cv_exc
+            logger.debug("Secondary OpenCV QR pass failed (%s)", type(cv_exc).__name__)
 
     return [analyze_qr_payload(text, bbox=bbox) for text, bbox in raw_decoded]

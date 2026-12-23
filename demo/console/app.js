@@ -694,6 +694,8 @@ function initVisionWorkspace() {
           vision_enabled: document.getElementById("vSwMask").checked,
           self_verify: document.getElementById("vSwVerify").checked,
           qr_scan: document.getElementById("vSwQr").checked,
+          redact_qr: document.getElementById("vSwQr").checked,
+          qr_policy: document.getElementById("vQrPolicy").value,
           strict: document.getElementById("vSwStrict").checked,
         }),
       });
@@ -780,17 +782,26 @@ function initVisionWorkspace() {
       }
 
       const qrFlags = v.qr_flags || [];
-      if (data.qr_scan_enabled === false) {
+      const qrMaskedCount = (v.masked_entities && v.masked_entities.QR) || 0;
+      if (data.qr_scan_enabled === false && qrFlags.length === 0) {
         qrCallout.className = "status-callout";
-        qrCallout.textContent = "QR Code Scan: Disabled by toggle";
+        qrCallout.textContent = "QR Code Restrict: Disabled by toggle";
       } else {
         qrCallout.className = `status-callout ${
-          qrFlags.some((q) => q.suspicious) ? "callout-warn" : ""
+          qrFlags.some((q) => q.suspicious)
+            ? "callout-warn"
+            : qrMaskedCount > 0
+              ? "callout-ok"
+              : ""
         }`;
+        const maskedNote =
+          qrMaskedCount > 0
+            ? ` — restricted & masked (${qrMaskedCount} QR box${qrMaskedCount === 1 ? "" : "es"})`
+            : "";
         qrCallout.textContent =
           qrFlags.length === 0
-            ? "QR Code Scan: None detected"
-            : "QR Code Scan: " +
+            ? "QR Code Restrict: None detected"
+            : `QR Code Restrict (${qrFlags.length} detected${maskedNote}): ` +
               qrFlags
                 .map(
                   (q) =>

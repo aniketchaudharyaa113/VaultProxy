@@ -204,6 +204,8 @@ def _cmd_check_image(args: argparse.Namespace) -> int:
             vault,
             ocr_backend=settings.VISION_OCR_BACKEND,
             qr_scan=settings.VISION_QR_SCAN,
+            redact_qr=settings.VISION_REDACT_QR,
+            qr_policy=settings.VISION_QR_POLICY,
             self_verify=settings.VISION_SELF_VERIFY,
             strict_mode=False,
         )

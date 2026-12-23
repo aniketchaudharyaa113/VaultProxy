@@ -20,7 +20,7 @@ from vaultproxy.vault import RequestVault
 from vaultproxy.vision.detect import detect_entities_in_lines
 from vaultproxy.vision.injection_scan import scan_prompt_injection
 from vaultproxy.vision.mask import mask_image
-from vaultproxy.vision.ocr import VisionError, extract_ocr_lines
+from vaultproxy.vision.ocr import VisionError, decode_image_rgb, extract_ocr_lines
 from vaultproxy.vision.pipeline import (
     VisionClientError,
     VisionSecurityError,
@@ -28,6 +28,7 @@ from vaultproxy.vision.pipeline import (
     encode_png_data_uri,
 )
 from vaultproxy.vision.qr_scan import scan_qr_codes
+from vaultproxy.vision.redact import qr_findings_to_entities
 from vaultproxy.vision.verify import verify_masked_image
 
 
@@ -548,6 +549,13 @@ async def demo_vision_run(payload: dict[str, Any]) -> dict[str, Any]:
     vision_enabled = bool(payload.get("vision_enabled", True))
     self_verify = bool(payload.get("self_verify", True))
     qr_scan = bool(payload.get("qr_scan", True))
+    redact_qr = bool(payload.get("redact_qr", settings.VISION_REDACT_QR))
+    qr_policy = str(payload.get("qr_policy") or settings.VISION_QR_POLICY).strip().lower()
+    if qr_policy not in {"redact", "block_suspicious", "block"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid qr_policy. Allowed values are: redact, block_suspicious, block.",
+        )
     strict = bool(payload.get("strict", False))
 
     if not isinstance(image_data_uri, str) or not image_data_uri.strip():
@@ -697,12 +705,36 @@ async def demo_vision_run(payload: dict[str, Any]) -> dict[str, Any]:
         injection_flags = [
             {"image_index": 0, **flag.to_report_dict()} for flag in inj_findings
         ]
-        if qr_scan:
+        qr_entities = []
+        if qr_scan or redact_qr or qr_policy != "redact":
             qr_findings = scan_qr_codes(raw_bytes)
             qr_flags = [
                 {"image_index": 0, **finding.to_report_dict()}
                 for finding in qr_findings
             ]
+            if qr_findings:
+                has_suspicious_qr = any(f.suspicious for f in qr_findings)
+                if qr_policy == "block":
+                    raise VisionSecurityError(
+                        "QR code detected and restricted by VISION_QR_POLICY=block."
+                    )
+                if qr_policy == "block_suspicious" and has_suspicious_qr:
+                    raise VisionSecurityError(
+                        "Suspicious QR code detected and restricted by VISION_QR_POLICY=block_suspicious."
+                    )
+                if strict and has_suspicious_qr:
+                    raise VisionSecurityError(
+                        "Suspicious QR code detected in image under STRICT_MODE."
+                    )
+            if redact_qr and qr_findings:
+                img = decode_image_rgb(raw_bytes)
+                qr_entities = qr_findings_to_entities(qr_findings, img.width, img.height)
+                if len(qr_entities) < len(qr_findings):
+                    if strict:
+                        raise VisionSecurityError(
+                            "QR code detected without bounding box; cannot redact safely under STRICT_MODE."
+                        )
+                    degraded = True
         qr_inj_ms = (time.perf_counter() - t_qi0) * 1000.0
 
         if strict and injection_flags:
@@ -712,8 +744,9 @@ async def demo_vision_run(payload: dict[str, Any]) -> dict[str, Any]:
 
         t_dm0 = time.perf_counter()
         entities = detect_entities_in_lines(ocr_lines)
+        all_entities = [*entities, *qr_entities]
         masked_bytes, entity_counts, masked_values = mask_image(
-            raw_bytes, entities, vault
+            raw_bytes, all_entities, vault
         )
         masked_uri = encode_png_data_uri(masked_bytes)
         detect_mask_ms = (time.perf_counter() - t_dm0) * 1000.0
@@ -722,22 +755,35 @@ async def demo_vision_run(payload: dict[str, Any]) -> dict[str, Any]:
             {
                 "type": ent.entity_type,
                 "token": vault.value_to_token.get(ent.text, f"[{ent.entity_type}]"),
-                "text": ent.text,
+                "text": "[QR redacted]" if ent.entity_type == "QR" else ent.text,
                 "bbox": list(ent.bbox),
                 "confidence": round(ent.confidence, 3),
             }
-            for ent in entities
+            for ent in all_entities
         ]
 
+        text_masked_values = [
+            ent.text for ent in all_entities if ent.entity_type != "QR"
+        ]
         t_ver0 = time.perf_counter()
-        if self_verify and masked_values:
-            ver = verify_masked_image(masked_bytes, masked_values)
+        if self_verify and text_masked_values:
+            ver = verify_masked_image(masked_bytes, text_masked_values)
             residual_leak_rate = ver.residual_leak_rate
             recovered = ver.recovered
             if strict and residual_leak_rate > 0.0:
                 raise VisionSecurityError(
                     f"Vision self-verification detected residual leak rate {residual_leak_rate:.2f} under STRICT_MODE."
                 )
+        if self_verify and redact_qr and qr_entities:
+            surviving_qrs = scan_qr_codes(masked_bytes)
+            if surviving_qrs:
+                recovered += len(surviving_qrs)
+                total_checked = max(len(text_masked_values) + len(qr_entities), 1)
+                residual_leak_rate = recovered / total_checked
+                if strict:
+                    raise VisionSecurityError(
+                        "QR code remained readable after redaction under STRICT_MODE."
+                    )
         verify_ms = (time.perf_counter() - t_ver0) * 1000.0
 
     except VisionSecurityError as exc:
@@ -819,6 +865,7 @@ async def demo_vision_run(payload: dict[str, Any]) -> dict[str, Any]:
         "vision_enabled": True,
         "self_verify_enabled": self_verify,
         "qr_scan_enabled": qr_scan,
+        "qr_policy": qr_policy,
         "ocr_lines": ocr_lines_out,
         "entities": entities_out,
         "masked_image_data_uri": masked_uri,
