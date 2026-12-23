@@ -6,6 +6,8 @@ import importlib.util
 import tarfile
 from pathlib import Path
 
+from vaultproxy import __version__
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -32,13 +34,13 @@ def test_arch_packaging_files():
 
     content = pkgbuild.read_text(encoding="utf-8")
     assert "pkgname=vaultproxy" in content
-    assert "pkgver=0.2.1" in content
+    assert f"pkgver={__version__}" in content
     assert "vaultproxy.service" in content
     assert "config.env" in content
 
     srcinfo_content = srcinfo.read_text(encoding="utf-8")
     assert "pkgbase = vaultproxy" in srcinfo_content
-    assert "pkgver = 0.2.1" in srcinfo_content
+    assert f"pkgver = {__version__}" in srcinfo_content
 
 
 def test_debian_packaging_and_build():
@@ -56,7 +58,7 @@ def test_debian_packaging_and_build():
 
     control_text = control_file.read_text(encoding="utf-8")
     assert "Package: vaultproxy" in control_text
-    assert "Version: 0.2.1" in control_text
+    assert f"Version: {__version__}" in control_text
     assert "Architecture: all" in control_text
 
     # Generate .deb package
@@ -77,7 +79,7 @@ def test_fedora_packaging_and_source_tarball():
 
     spec_text = spec_file.read_text(encoding="utf-8")
     assert "Name:           vaultproxy" in spec_text
-    assert "Version:        0.2.1" in spec_text
+    assert f"Version:        {__version__}" in spec_text
     assert "License:        MIT" in spec_text
     assert "Requires:       python3 >= 3.10" in spec_text
 
@@ -88,9 +90,9 @@ def test_fedora_packaging_and_source_tarball():
     # Verify contents of tarball
     with tarfile.open(tar_path, "r:gz") as tar:
         names = tar.getnames()
-        assert "vaultproxy-0.2.1/pyproject.toml" in names
-        assert "vaultproxy-0.2.1/vaultproxy/server.py" in names
-        assert "vaultproxy-0.2.1/packaging/fedora/vaultproxy.spec" in names
+        assert f"vaultproxy-{__version__}/pyproject.toml" in names
+        assert f"vaultproxy-{__version__}/vaultproxy/server.py" in names
+        assert f"vaultproxy-{__version__}/packaging/fedora/vaultproxy.spec" in names
 
 
 def test_systemd_units():
