@@ -236,7 +236,7 @@ def test_vision_fail_closed_on_ocr_error_and_remote_url():
     with patch.object(settings, "VISION_ENABLED", True), patch.object(
         settings, "STRICT_MODE", True
     ), patch(
-        "vaultproxy.vision.pipeline.extract_ocr_lines",
+        "vaultproxy.vision.pipeline.extract_ocr_lines_with_orientation",
         side_effect=VisionOcrError("OCR crashed"),
     ), patch("httpx.AsyncClient.send", new_callable=AsyncMock) as mock_send:
         resp = client.post("/v1/chat/completions", json=payload)
@@ -249,7 +249,7 @@ def test_vision_fail_closed_on_ocr_error_and_remote_url():
     ), patch.object(settings, "VAULT_PROFILE", "development"), patch.object(
         settings, "NON_TEXT_POLICY", "allow"
     ), patch(
-        "vaultproxy.vision.pipeline.extract_ocr_lines",
+        "vaultproxy.vision.pipeline.extract_ocr_lines_with_orientation",
         side_effect=VisionOcrError("OCR crashed"),
     ), patch("httpx.AsyncClient.send", side_effect=_forward_to_mock_upstream()):
         resp = client.post("/v1/chat/completions", json=payload)

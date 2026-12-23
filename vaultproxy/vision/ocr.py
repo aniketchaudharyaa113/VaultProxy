@@ -20,7 +20,60 @@ OcrSegment = tuple[str, BoundingBox, float]
 _RAPIDOCR_LOCK = threading.Lock()
 _RAPIDOCR_INSTANCE: Any = None
 _EASYOCR_LOCK = threading.Lock()
-_EASYOCR_READER: Any = None
+_EASYOCR_READERS: dict[tuple[str, ...], Any] = {}
+
+_LOCALE_TESSERACT_LANGS: dict[str, str] = {
+    "in": "hin",
+    "cn": "chi_sim",
+    "es": "spa",
+    "br": "por",
+    "eu": "deu+fra",
+}
+_LOCALE_EASYOCR_LANGS: dict[str, list[str]] = {
+    "in": ["hi"],
+    "cn": ["ch_sim"],
+    "es": ["es"],
+    "br": ["pt"],
+    "eu": ["de", "fr"],
+}
+
+
+def resolve_ocr_langs(
+    langs: str | None = None,
+    *,
+    backend: str = "tesseract",
+    locales: str | None = None,
+) -> list[str]:
+    """Resolve OCR language list from explicit ``VISION_OCR_LANGS`` or ``VAULT_LOCALES``."""
+    raw = (settings.VISION_OCR_LANGS if langs is None else langs).strip()
+    if raw:
+        sep_normalized = raw.replace("+", ",")
+        items = [tok.strip() for tok in sep_normalized.split(",") if tok.strip()]
+        if items:
+            return items
+
+    from vaultproxy.detectors.base import parse_locales
+
+    active_locales = parse_locales(
+        settings.VAULT_LOCALES if locales is None else locales
+    )
+    if backend == "easyocr":
+        out = ["en"]
+        for loc in sorted(active_locales):
+            for code in _LOCALE_EASYOCR_LANGS.get(loc, []):
+                if code not in out:
+                    out.append(code)
+        return out
+
+    # Default Tesseract naming.
+    tess = ["eng"]
+    for loc in sorted(active_locales):
+        mapped = _LOCALE_TESSERACT_LANGS.get(loc)
+        if mapped:
+            for code in mapped.split("+"):
+                if code not in tess:
+                    tess.append(code)
+    return tess
 
 # Guard against decompression bombs on malformed image inputs.
 MAX_IMAGE_PIXELS = 40_000_000
@@ -52,7 +105,7 @@ def decode_image_rgb(image_bytes: bytes) -> Any:
         from PIL import Image, ImageOps
     except ImportError as exc:
         raise VisionOcrError(
-            "Pillow is required for vision masking. Install with 'pip install vaultproxy[vision]'."
+            "Pillow is required for vision masking. Install with 'pip install \"vaultproxy[vision] @ git+https://github.com/aniketchaudharyaa113/VaultProxy\"'."
         ) from exc
 
     prev_max = Image.MAX_IMAGE_PIXELS
@@ -104,7 +157,7 @@ def _get_rapidocr() -> Any:
                 from rapidocr_onnxruntime import RapidOCR  # type: ignore[import-untyped]
             except ImportError as exc:
                 raise VisionOcrError(
-                    "rapidocr-onnxruntime is not installed. Install with 'pip install vaultproxy[vision]'."
+                    "rapidocr-onnxruntime is not installed. Install with 'pip install \"vaultproxy[vision] @ git+https://github.com/aniketchaudharyaa113/VaultProxy\"'."
                 ) from exc
             _RAPIDOCR_INSTANCE = RapidOCR()
         return _RAPIDOCR_INSTANCE
@@ -178,7 +231,7 @@ def _extract_rapidocr(img: Any) -> list[OcrLine]:
     return lines
 
 
-def _extract_tesseract(img: Any) -> list[OcrLine]:
+def _extract_tesseract(img: Any, langs: str | None = None) -> list[OcrLine]:
     if shutil.which("tesseract") is None:
         raise VisionOcrError(
             "Tesseract binary not found on PATH. Install tesseract-ocr or set VISION_OCR_BACKEND=rapidocr."
@@ -189,7 +242,11 @@ def _extract_tesseract(img: Any) -> list[OcrLine]:
         raise VisionOcrError("pytesseract is not installed.") from exc
 
     orig_w, orig_h = img.size
-    data = pytesseract.image_to_data(img, output_type=pytesseract.Output.DICT)
+    lang_list = resolve_ocr_langs(langs, backend="tesseract")
+    tess_kwargs: dict[str, Any] = {"output_type": pytesseract.Output.DICT}
+    if lang_list:
+        tess_kwargs["lang"] = "+".join(lang_list)
+    data = pytesseract.image_to_data(img, **tess_kwargs)
     grouped: dict[tuple[int, int, int], list[tuple[str, BoundingBox, float]]] = {}
     n = len(data.get("text", []))
     for i in range(n):
@@ -255,18 +312,19 @@ def _extract_tesseract(img: Any) -> list[OcrLine]:
     return lines
 
 
-def _extract_easyocr(img: Any) -> list[OcrLine]:
-    global _EASYOCR_READER
+def _extract_easyocr(img: Any, langs: str | None = None) -> list[OcrLine]:
     try:
         import easyocr  # type: ignore[import-not-found]
         import numpy as np
     except ImportError as exc:
         raise VisionOcrError("easyocr is not installed.") from exc
 
+    lang_key = tuple(resolve_ocr_langs(langs, backend="easyocr"))
     with _EASYOCR_LOCK:
-        if _EASYOCR_READER is None:
-            _EASYOCR_READER = easyocr.Reader(["en"], gpu=False, verbose=False)
-        reader = _EASYOCR_READER
+        reader = _EASYOCR_READERS.get(lang_key)
+        if reader is None:
+            reader = easyocr.Reader(list(lang_key), gpu=False, verbose=False)
+            _EASYOCR_READERS[lang_key] = reader
 
     orig_w, orig_h = img.size
     raw_res = reader.readtext(np.array(img))
@@ -297,28 +355,136 @@ def _resolve_backend(backend: str | None) -> str:
     return chosen
 
 
-def extract_ocr_lines(image_bytes: bytes, backend: str | None = None) -> list[OcrLine]:
-    """Extract OCR lines with optional character bounding boxes from image bytes."""
+def _rotate_rgb_ccw(img: Any, degrees_ccw: int) -> Any:
+    """Losslessly rotate a PIL Image by 0/90/180/270 degrees counter-clockwise."""
+    from PIL import Image
+
+    deg = degrees_ccw % 360
+    if deg == 90:
+        return img.transpose(Image.Transpose.ROTATE_90)
+    if deg == 180:
+        return img.transpose(Image.Transpose.ROTATE_180)
+    if deg == 270:
+        return img.transpose(Image.Transpose.ROTATE_270)
+    return img
+
+
+def rotate_image_bytes_ccw(image_bytes: bytes, degrees_ccw: int) -> bytes:
+    """Losslessly rotate raw image bytes by 0/90/180/270 degrees CCW and encode PNG."""
+    deg = degrees_ccw % 360
+    if deg == 0:
+        return image_bytes
+    img = decode_image_rgb(image_bytes)
+    rotated = _rotate_rgb_ccw(img, deg)
+    buf = io.BytesIO()
+    rotated.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _orientation_metrics(lines: list[OcrLine]) -> tuple[float, bool, float, float]:
+    """Return ``(score, is_upright_fast, mean_conf, horiz_fraction)`` for OCR lines."""
+    if not lines:
+        return 0.0, False, 0.0, 0.0
+    score = 0.0
+    confs: list[float] = []
+    multi_count = 0
+    horiz_count = 0
+    for ln in lines:
+        txt = ln.text.strip()
+        if not txt:
+            continue
+        confs.append(ln.confidence)
+        w = ln.bbox[2] - ln.bbox[0]
+        h = ln.bbox[3] - ln.bbox[1]
+        is_horiz = w >= h
+        if len(txt) >= 2:
+            multi_count += 1
+            if is_horiz:
+                horiz_count += 1
+        weight = 1.0 if is_horiz else 0.05
+        score += len(txt) * ln.confidence * weight
+    mean_conf = (sum(confs) / len(confs)) if confs else 0.0
+    horiz_frac = (horiz_count / multi_count) if multi_count else 0.0
+    is_upright_fast = (
+        multi_count >= 1 and horiz_frac >= 0.70 and mean_conf >= 0.80
+    )
+    return score, is_upright_fast, mean_conf, horiz_frac
+
+
+def _image_is_blank(img: Any) -> bool:
+    try:
+        import numpy as np
+
+        gray = np.array(img.convert("L"), dtype=np.float32)
+        return float(gray.std()) < 4.0
+    except Exception:
+        return False
+
+
+def _run_ocr_on_pil(img: Any, resolved: str, langs: str | None) -> list[OcrLine]:
+    if resolved == "rapidocr":
+        return _extract_rapidocr(img)
+    if resolved == "tesseract":
+        return _extract_tesseract(img, langs=langs)
+    if resolved == "easyocr":
+        return _extract_easyocr(img, langs=langs)
+    raise VisionOcrError(f"Unsupported OCR backend: '{resolved}'.")
+
+
+def extract_ocr_lines_with_orientation(
+    image_bytes: bytes,
+    backend: str | None = None,
+    *,
+    langs: str | None = None,
+) -> tuple[list[OcrLine], int, bool]:
+    """Extract OCR lines trying 90/180/270-degree CCW rotations when 0 deg is poor.
+
+    Returns ``(lines_in_upright_space, rotation_ccw_applied, is_reliable)``.
+    """
     img = decode_image_rgb(image_bytes)
     resolved = _resolve_backend(backend)
     try:
-        if resolved == "rapidocr":
-            return _extract_rapidocr(img)
-        if resolved == "tesseract":
-            return _extract_tesseract(img)
-        if resolved == "easyocr":
-            return _extract_easyocr(img)
+        lines_0 = _run_ocr_on_pil(img, resolved, langs)
+        best_deg = 0
+        best_lines = lines_0
+        best_score, is_fast, best_conf, best_horiz = _orientation_metrics(lines_0)
+
+        if not is_fast and not _image_is_blank(img):
+            for deg in (90, 180, 270):
+                rot_img = _rotate_rgb_ccw(img, deg)
+                cand_lines = _run_ocr_on_pil(rot_img, resolved, langs)
+                cand_score, _, cand_conf, cand_horiz = _orientation_metrics(cand_lines)
+                if cand_score > best_score:
+                    best_score = cand_score
+                    best_deg = deg
+                    best_lines = cand_lines
+                    best_conf = cand_conf
+                    best_horiz = cand_horiz
+
+        if _image_is_blank(img) and not best_lines:
+            return best_lines, best_deg, True
+        is_reliable = bool(best_lines) and best_conf >= 0.55 and best_horiz >= 0.50
+        return best_lines, best_deg, is_reliable
     except VisionOcrError:
         raise
     except Exception as exc:
-        logger.warning(
-            "OCR backend '%s' raised %s", resolved, type(exc).__name__
-        )
+        logger.warning("OCR backend '%s' raised %s", resolved, type(exc).__name__)
         raise VisionOcrError(
             f"OCR backend '{resolved}' failed: {type(exc).__name__}"
         ) from exc
 
-    raise VisionOcrError(f"Unsupported OCR backend: '{resolved}'.")
+
+def extract_ocr_lines(
+    image_bytes: bytes,
+    backend: str | None = None,
+    *,
+    langs: str | None = None,
+) -> list[OcrLine]:
+    """Extract OCR lines with optional character bounding boxes from image bytes."""
+    lines, _, _ = extract_ocr_lines_with_orientation(
+        image_bytes, backend=backend, langs=langs
+    )
+    return lines
 
 
 def extract_text(image_bytes: bytes, backend: str | None = None) -> list[OcrSegment]:

@@ -70,6 +70,8 @@ def test_injection_scan_flags_in_non_strict_and_fails_closed_in_strict():
 
     # Strict mode: fails closed with HTTP 503, forwards nothing upstream
     with patch.object(settings, "VISION_ENABLED", True), patch.object(
+        settings, "VISION_REDACT_FACES", False
+    ), patch.object(
         settings, "STRICT_MODE", True
     ), patch("httpx.AsyncClient.send", new_callable=AsyncMock) as mock_send:
         resp_strict = client.post("/v1/chat/completions", json=payload)
