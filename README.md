@@ -144,8 +144,8 @@ brew services start vaultproxy
 
 **Option E: Linux Native Packaging (Arch, Debian/Ubuntu, Fedora)**
 - **Arch Linux**: `yay -S vaultproxy` (or build via `cd packaging/arch && makepkg -si`)
-- **Debian / Ubuntu**: `sudo apt install -y ./dist/vaultproxy_0.2.1_all.deb` (build via `python packaging/build_deb.py`)
-- **Fedora / RHEL**: `sudo dnf install -y ./dist/rpmbuild/RPMS/noarch/vaultproxy-0.2.1-1*.rpm` (build via `python packaging/build_rpm.py`)
+- **Debian / Ubuntu**: `sudo apt install -y ./dist/vaultproxy_0.3.4_all.deb` (build via `python packaging/build_deb.py`)
+- **Fedora / RHEL**: `sudo dnf install -y ./dist/rpmbuild/RPMS/noarch/vaultproxy-0.3.4-1*.rpm` (build via `python packaging/build_rpm.py`)
 - See [`docs/PACKAGING.md`](docs/PACKAGING.md) for full instructions, automated builds, and background daemon services.
 
 #### Step 2: Initialize Configuration
@@ -404,6 +404,8 @@ Generated from `vaultproxy.config.Settings`:
 | `VISION_SELF_VERIFY` | `True` | Re-run OCR on masked images to measure residual leak rate |
 | `VISION_QR_SCAN` | `True` | Decode and heuristically flag QR code payloads inside images |
 | `VISION_MAX_IMAGE_BYTES` | `5242880` | Maximum decoded image size in bytes (5MB) |
+| `VAULT_ALLOWLIST_EXACT` | `""` | Comma-separated exact strings excluded from rule masking |
+| `VAULT_DENYLIST_EXACT` | `""` | Comma-separated exact strings always masked as `DENYLIST` |
 
 ---
 
@@ -435,13 +437,18 @@ Generated from `vaultproxy.config.Settings`:
 
 | Entity Type | Exact Matching Rule & Verification Logic |
 | :--- | :--- |
-| `AADHAAR` | 12-digit Indian Aadhaar number with optional spaces or hyphens, verified with the Verhoeff checksum algorithm. |
-| `PAN` | 10-character Permanent Account Number. Fourth character validated for taxpayer entity type (`P`, `C`, `H`, `F`, `A`, `T`, `B`, `L`, `J`, `G`). |
-| `MOBILE` | 10-digit Indian mobile number with optional prefix (`+91` or `0`). |
+| `AADHAAR` | 12-digit Indian Aadhaar number with optional consistent spaces, NBSP, hyphens, or dots, verified with the Verhoeff checksum algorithm. |
+| `PAN` | 10-character Permanent Account Number (compact, spaced, or hyphenated, case-insensitive). Fourth character validated for taxpayer entity type (`P`, `C`, `H`, `F`, `A`, `T`, `B`, `L`, `J`, `G`). |
+| `GSTIN` | 15-character Indian GSTIN with valid state/UT code (`01`–`38`, `97`, `99`), embedded PAN layout, literal `Z` in position 14, and mod-36 check character verification. |
+| `CARD` | Luhn-validated 13–19 digit payment card numbers across major BIN/IIN prefixes (Visa, Mastercard, Amex, RuPay, Discover, Diners Club, JCB). Format detection only — not PCI tokenization or network validation. |
+| `EPIC` | Indian Voter ID (3 uppercase letters + 7 digits) filtered to exclude common operational prefixes (`ORD`, `INV`, `TXN`, etc.) and repeated digits. |
+| `PASSPORT` | Indian Passport (`[A-PR-WY][1-9]\d{5}[1-9]`). Ambiguous prefixes (`V`, `R`, `S`, `T`) require a nearby passport context cue (`passport`, `pp no`, etc.). |
+| `MOBILE` | 10-digit Indian mobile number with optional prefix (`+91` or `0`); rejects hyphenated alphanumeric serial segments (`PROD-9988776655-REV2`). |
 | `EMAIL` | A simple email pattern (`local-part@domain.tld`). |
 | `IFSC` | 11-character Indian Financial System Code. |
-| `UPI_ID` | Virtual Payment Address (`username@handle`) validated against 8 supported handles: `okaxis`, `oksbi`, `okhdfcbank`, `okicici`, `ybl`, `paytm`, `ibl`, `axl`. Other handles are not detected. |
-| `SECRET` | AWS access key IDs (`AKIA...`), GitHub personal access tokens (`ghp_...`), GitHub fine-grained PATs (`github_pat_...`), and JSON Web Tokens (`JWT` / `eyJ...`). |
+| `UPI_ID` | Virtual Payment Address (`username@handle`) validated against common Indian PSP handles (e.g. `okaxis`, `oksbi`, `okhdfcbank`, `okicici`, `ybl`, `paytm`, `ibl`, `axl`, `apl`, `upi`, `sbi`, etc.) with negative lookahead to avoid matching email domains. Arbitrary unlisted handles are not detected. |
+| `SECRET` | AWS access key IDs (`AKIA...`), GitHub personal access tokens (`ghp_...`), GitHub fine-grained PATs (`github_pat_...`), JSON Web Tokens (`JWT` / `eyJ...`), plus `sk-svcacct-`, `whsec_`, `xapp-`, and `dop_v1_` token formats. |
+| `DENYLIST` | Optional exact literal strings configured via `VAULT_DENYLIST_EXACT`. |
 
 ```text
 Detector Pattern Details:
@@ -538,9 +545,10 @@ See [docs/VISION.md](docs/VISION.md) for architecture details, fail-closed handl
 
 ## 10. Known Issues in This Release
 
-The following issues are known in release 0.3.3 and documented honestly:
+The following issues are known in release 0.3.4 and documented honestly:
 - `/readyz` checks SLM reachability when `GEMMA_BACKEND` is `ollama` or `gemini`, though network flaps between cached probes (10s window) may lag briefly.
-- Detector coverage gaps still remain for spaced PAN, arbitrary unlisted custom UPI handles, and non-prefixed secret formats (lowercase PAN, dotted/NBSP Aadhaar, and expanded common Indian UPI handles are now supported).
+- `CARD` detection is Luhn + prefix format matching only; it does not perform PCI tokenization or issuer/network validation.
+- Detector coverage gaps still remain for arbitrary unlisted custom UPI handles, older non-standard EPIC formats, and non-prefixed secret formats.
 - Azure OpenAI and native Anthropic `/v1/messages` APIs are not supported due to different path structures and auth headers.
 - Untested LLM providers and client libraries beyond OpenAI Python and curl.
 

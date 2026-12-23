@@ -2,6 +2,23 @@
 
 All notable changes to VaultProxy will be documented in this file.
 
+## [0.3.4] - 2026-12-23
+
+### Added — Expanded Deterministic Detectors & Packaging Alignment
+- **Packaging Alignment (`packaging/`)**: Bumped Arch (`PKGBUILD`, `.SRCINFO`), Debian (`control`), Fedora (`vaultproxy.spec`), Homebrew, and npm metadata to match the Python package version (`0.3.4`). Updated `packaging/build_deb.py` and `packaging/build_rpm.py` to read `vaultproxy.__version__` dynamically and updated `tests/test_packaging.py` assertions accordingly.
+- **Spaced & Hyphenated PAN (`vaultproxy/detectors/pan.py`)**: Matches `ABC PB 1234 F`, `ABC-PB-1234-F`, `ABCPB 1234 F`, and case-insensitive variants with consistent separators while rejecting invalid entity letters and mixed separators.
+- **GSTIN (`vaultproxy/detectors/gstin.py`)**: Matches 15-character Indian GSTIN identifiers with valid state/UT codes (`01`–`38`, `97`, `99`), embedded PAN layout, literal `Z` in position 14, and mod-36 check character verification.
+- **Payment Cards (`vaultproxy/detectors/card.py`)**: Adds Luhn-validated `CARD` detection for 13–19 digit sequences across Visa, Mastercard, Amex, RuPay, Discover, Diners Club, and JCB prefixes with mixed-separator and serial-code guards. Format detection only — not PCI tokenization or network validation.
+- **Indian Voter ID / EPIC (`vaultproxy/detectors/epic.py`)**: Matches modern 3-letter + 7-digit EPIC identifiers with operational prefix exclusions (`ORD`, `INV`, `TXN`, etc.) and repeated-digit guards to prioritize precision over recall.
+- **Indian Passport (`vaultproxy/detectors/passport.py`)**: Matches standard MEA `[A-PR-WY][1-9]\d{5}[1-9]` format and requires a nearby passport context cue for ambiguous prefixes (`V`, `R`, `S`, `T`) to avoid software version/SKU false positives.
+- **Secret Pattern Gaps (`vaultproxy/detectors/secrets.py`)**: Added high-precision rules for `sk-svcacct-` keys, Stripe webhook secrets (`whsec_`), Slack app-level tokens (`xapp-`), and DigitalOcean tokens (`dop_v1_`).
+- **Exact Allowlist / Denylist (`vaultproxy/config.py`, `vaultproxy/detectors/registry.py`)**: Added optional comma-separated `VAULT_ALLOWLIST_EXACT` and `VAULT_DENYLIST_EXACT` (`DENYLIST` token type) configuration fields.
+
+### Tests & Benchmarks
+- Added `tests/test_detectors_034.py` (true positives + hard negatives for all new/expanded detectors and allow/denylist).
+- Added `bench/heldout_v3.jsonl` (26 synthetic samples covering spaced/hyphenated PAN, GSTIN, CARD, EPIC, Passport, secret gaps, dotted Aadhaar, UPI handles, and explicit negatives) and extended `bench/run.py` + the console Benchmarks tab.
+- Rules-only benchmark results: `dataset.json` 126/0/0, `heldout.jsonl` 9/0/0, `heldout_v2.jsonl` 37/0/0, `heldout_v3.jsonl` 21/0/0 (0.04–0.07 ms mean latency).
+
 ## [0.3.3] - 2026-12-22
 
 ### Fixed & Hardened — Backend Error Handling, Honesty & Security
