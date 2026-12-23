@@ -14,10 +14,16 @@ def test_aadhaar_detector():
     valid_aadhaar = prefix + str(check)
 
     formatted_aadhaar = f"{valid_aadhaar[:4]} {valid_aadhaar[4:8]} {valid_aadhaar[8:]}"
+    single_space_left = f"{valid_aadhaar[:4]} {valid_aadhaar[4:]}"
+    single_space_right = f"{valid_aadhaar[:8]} {valid_aadhaar[8:]}"
+    mixed_sep = f"{valid_aadhaar[:4]}-{valid_aadhaar[4:8]}.{valid_aadhaar[8:]}"
 
-    text = f"My Aadhaar is {valid_aadhaar} and formatted {formatted_aadhaar}"
+    text = (
+        f"My Aadhaar is {valid_aadhaar}, formatted {formatted_aadhaar}, "
+        f"ocr1 {single_space_left}, ocr2 {single_space_right}, bad {mixed_sep}"
+    )
     spans = detect_aadhaar(text)
-    assert len(spans) == 2
+    assert len(spans) == 4
     assert all(s.type == "AADHAAR" for s in spans)
 
 

@@ -171,9 +171,9 @@ def _is_scannable_scope(path: list[Any]) -> bool:
         return False
     if "logit_bias" in path:
         return False
-    if path[0] in ("messages", "metadata"):
+    if path[0] in ("messages", "metadata", "input", "instructions", "system"):
         return True
-    if any(p in ("tool_calls", "arguments") for p in path):
+    if any(p in ("tool_calls", "arguments", "function_call_output", "tool_use") for p in path):
         return True
     return False
 
@@ -217,6 +217,8 @@ class MaskingEngine:
         self,
         body_json: dict[str, Any],
         skip_vision_data_uris: bool = False,
+        *,
+        inject_system_in_messages: bool = True,
     ) -> tuple[dict[str, Any], bool, bool, int]:
         """Deep-walk request payload, scanning every string value, integer leaf, and dictionary key."""
         collected_strings: list[tuple[str, list[Any]]] = []
@@ -271,6 +273,32 @@ class MaskingEngine:
                             parsed_args = json.loads(v)
                             if isinstance(parsed_args, (dict, list)):
                                 _collect(parsed_args, path + [k])
+                                continue
+                        except (json.JSONDecodeError, TypeError):
+                            pass
+                    if (
+                        len(path) == 2
+                        and path[0] == "messages"
+                        and obj.get("role") == "tool"
+                        and k == "content"
+                        and isinstance(v, str)
+                    ):
+                        try:
+                            parsed_tool = json.loads(v)
+                            if isinstance(parsed_tool, (dict, list)):
+                                _collect(parsed_tool, path + [k])
+                                continue
+                        except (json.JSONDecodeError, TypeError):
+                            pass
+                    if (
+                        k == "output"
+                        and obj.get("type") == "function_call_output"
+                        and isinstance(v, str)
+                    ):
+                        try:
+                            parsed_out = json.loads(v)
+                            if isinstance(parsed_out, (dict, list)):
+                                _collect(parsed_out, path + [k])
                                 continue
                         except (json.JSONDecodeError, TypeError):
                             pass
@@ -399,7 +427,7 @@ class MaskingEngine:
                             _reconstruct(m, path + [k, idx])
                             for idx, m in enumerate(v)
                         ]
-                        if self.vault.has_tokens:
+                        if self.vault.has_tokens and inject_system_in_messages:
                             if (
                                 reconstructed_messages
                                 and isinstance(reconstructed_messages[0], dict)
@@ -448,6 +476,50 @@ class MaskingEngine:
                                     parsed_args, path + [k]
                                 )
                                 res[new_k] = json.dumps(reconstructed_args)
+                                continue
+                        except (json.JSONDecodeError, TypeError):
+                            pass
+                        res[new_k] = masked_string_map[str_counter]
+                        str_counter += 1
+                    elif (
+                        len(path) == 2
+                        and path[0] == "messages"
+                        and obj.get("role") == "tool"
+                        and k == "content"
+                        and isinstance(v, str)
+                    ):
+                        try:
+                            parsed_tool = json.loads(v)
+                            if isinstance(parsed_tool, (dict, list)):
+                                reconstructed_tool = _reconstruct(
+                                    parsed_tool, path + [k]
+                                )
+                                res[new_k] = (
+                                    json.dumps(reconstructed_tool)
+                                    if reconstructed_tool != parsed_tool
+                                    else v
+                                )
+                                continue
+                        except (json.JSONDecodeError, TypeError):
+                            pass
+                        res[new_k] = masked_string_map[str_counter]
+                        str_counter += 1
+                    elif (
+                        k == "output"
+                        and obj.get("type") == "function_call_output"
+                        and isinstance(v, str)
+                    ):
+                        try:
+                            parsed_out = json.loads(v)
+                            if isinstance(parsed_out, (dict, list)):
+                                reconstructed_out = _reconstruct(
+                                    parsed_out, path + [k]
+                                )
+                                res[new_k] = (
+                                    json.dumps(reconstructed_out)
+                                    if reconstructed_out != parsed_out
+                                    else v
+                                )
                                 continue
                         except (json.JSONDecodeError, TypeError):
                             pass
