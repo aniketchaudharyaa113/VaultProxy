@@ -145,9 +145,17 @@ def main():
                 if line.strip():
                     heldout_v2_samples.append(json.loads(line))
 
+    heldout_v3_samples = []
+    if os.path.exists("bench/heldout_v3.jsonl"):
+        with open("bench/heldout_v3.jsonl", encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    heldout_v3_samples.append(json.loads(line))
+
     res_gen = evaluate_set(generated_samples, use_gemma=args.gemma) if generated_samples else None
     res_held = evaluate_set(heldout_samples, use_gemma=args.gemma) if heldout_samples else None
     res_held_v2 = evaluate_set(heldout_v2_samples, use_gemma=args.gemma) if heldout_v2_samples else None
+    res_held_v3 = evaluate_set(heldout_v3_samples, use_gemma=args.gemma) if heldout_v3_samples else None
 
     # Write bench/results.json
     results_json = {
@@ -155,6 +163,7 @@ def main():
         "generated": res_gen,
         "heldout": res_held,
         "heldout_v2": res_held_v2,
+        "heldout_v3": res_held_v3,
         "metrics": res_gen["metrics"] if res_gen else {},
         "overall": res_gen["overall"] if res_gen else {},
     }
@@ -204,6 +213,20 @@ def main():
                 f"| {etype} | {m['precision']:.2%} | {m['recall']:.2%} | {m['f1']:.2%} | {m['tp']} | {m['fp']} | {m['fn']} |"
             )
         o = res_held_v2["overall"]
+        lines.append(
+            f"| **OVERALL** | **{o['precision']:.2%}** | **{o['recall']:.2%}** | **{o['f1']:.2%}** | **{o['tp']}** | **{o['fp']}** | **{o['fn']}** |\n"
+        )
+        lines.append(f"**Mean Latency:** {o['mean_latency_ms']} ms\n")
+
+    if res_held_v3:
+        lines.append(f"## Held-Out Extended Entity Set v3 ({len(heldout_v3_samples)} Samples)\n")
+        lines.append("| Entity Type | Precision | Recall | F1 Score | TP | FP | FN |")
+        lines.append("|---|---|---|---|---|---|---|")
+        for etype, m in res_held_v3["metrics"].items():
+            lines.append(
+                f"| {etype} | {m['precision']:.2%} | {m['recall']:.2%} | {m['f1']:.2%} | {m['tp']} | {m['fp']} | {m['fn']} |"
+            )
+        o = res_held_v3["overall"]
         lines.append(
             f"| **OVERALL** | **{o['precision']:.2%}** | **{o['recall']:.2%}** | **{o['f1']:.2%}** | **{o['tp']}** | **{o['fp']}** | **{o['fn']}** |\n"
         )

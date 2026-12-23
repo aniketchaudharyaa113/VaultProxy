@@ -1245,6 +1245,7 @@ async function loadBenchmarks() {
       ["generated", "Generated Synthetic PII"],
       ["heldout", "Held-Out Test Set v1"],
       ["heldout_v2", "Held-Out Challenging v2"],
+      ["heldout_v3", "Held-Out Extended Entities v3"],
     ];
     let hasDatasets = false;
     for (const [key, label] of datasetDefs) {
