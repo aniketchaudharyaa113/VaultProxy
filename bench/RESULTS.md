@@ -15,7 +15,7 @@
 | UPI_ID | 100.00% | 100.00% | 100.00% | 21 | 0 | 0 |
 | **OVERALL** | **100.00%** | **100.00%** | **100.00%** | **126** | **0** | **0** |
 
-**Mean Latency:** 0.07 ms
+**Mean Latency:** 0.23 ms
 
 ## Held-Out Evaluation Dataset v1 (5 Samples)
 
@@ -30,7 +30,7 @@
 | UPI_ID | 100.00% | 100.00% | 100.00% | 1 | 0 | 0 |
 | **OVERALL** | **100.00%** | **100.00%** | **100.00%** | **9** | **0** | **0** |
 
-**Mean Latency:** 0.05 ms
+**Mean Latency:** 0.12 ms
 
 ## Held-Out Challenging Dataset v2 (40 Samples)
 
@@ -45,7 +45,7 @@
 | UPI_ID | 100.00% | 100.00% | 100.00% | 4 | 0 | 0 |
 | **OVERALL** | **100.00%** | **100.00%** | **100.00%** | **37** | **0** | **0** |
 
-**Mean Latency:** 0.04 ms
+**Mean Latency:** 0.1 ms
 
 ## Held-Out Extended Entity Set v3 (26 Samples)
 
@@ -62,4 +62,4 @@
 | UPI_ID | 100.00% | 100.00% | 100.00% | 1 | 0 | 0 |
 | **OVERALL** | **100.00%** | **100.00%** | **100.00%** | **21** | **0** | **0** |
 
-**Mean Latency:** 0.04 ms
+**Mean Latency:** 0.08 ms
