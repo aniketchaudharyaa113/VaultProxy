@@ -282,70 +282,35 @@ GEMMA_BACKEND=ollama GEMMA_MODEL=gemma4:e2b docker compose --profile slm up -d
 
 ## 4. Connecting Your App
 
-Because VaultProxy speaks the standard OpenAI HTTP protocol, it is compatible with any language, framework, or codebase (Node.js, Java / Spring Boot, Ruby, Go, Python, etc.) by setting `base_url` to `http://127.0.0.1:8000/v1` (or `http://127.0.0.1:8000`).
+Because VaultProxy speaks the standard OpenAI HTTP protocol, any client that supports a custom `base_url` can connect in minutes. Start the proxy first, then run one of the ready-to-use examples in [`examples/`](examples/) (all use synthetic / fake data and print `X-Vault-Report`):
 
-### Node.js / TypeScript
-```typescript
-import OpenAI from "openai";
+1. **Start a local mock upstream and VaultProxy**:
+   ```bash
+   # Terminal 1
+   python3 -m uvicorn demo.mock_upstream:app --port 8001
 
-const openai = new OpenAI({
-  baseURL: "http://127.0.0.1:8000/v1",
-  apiKey: process.env.VAULT_AUTH_TOKEN || "local_dev_token",
-});
+   # Terminal 2
+   UPSTREAM_BASE_URL="http://127.0.0.1:8001" vaultproxy run --port 8000
+   ```
+2. **Run a copy-paste client example** (Terminal 3):
+   - **Python (OpenAI SDK, streaming + `X-Vault-Report`)**: [`examples/python_openai_sdk.py`](examples/python_openai_sdk.py)
+     ```bash
+     python examples/python_openai_sdk.py
+     ```
+   - **Node.js 18+ (native `fetch`)**: [`examples/node_fetch.mjs`](examples/node_fetch.mjs)
+     ```bash
+     node examples/node_fetch.mjs
+     ```
+   - **cURL (non-streaming + SSE streaming)**: [`examples/curl.sh`](examples/curl.sh)
+     ```bash
+     bash examples/curl.sh
+     ```
+3. **Or print a minimal snippet directly from the CLI**:
+   ```bash
+   vaultproxy run --print-sdk-snippet python   # or: node | curl
+   ```
 
-const completion = await openai.chat.completions.create({
-  model: "gpt-4o",
-  messages: [{ role: "user", content: "Customer PAN is ABCPB1234F" }],
-});
-```
-
-### Java / Spring Boot (Spring AI)
-In `application.yml`:
-```yaml
-spring:
-  ai:
-    openai:
-      base-url: http://localhost:8000
-      api-key: ${VAULT_AUTH_TOKEN:local_dev_token}
-```
-
-### Ruby (`ruby-openai`)
-```ruby
-require "openai"
-
-client = OpenAI::Client.new(
-  access_token: ENV.fetch("VAULT_AUTH_TOKEN", "local_token"),
-  uri_base: "http://127.0.0.1:8000"
-)
-```
-
-### Python (OpenAI SDK)
-```python
-from openai import OpenAI
-
-client = OpenAI(
-    base_url="http://127.0.0.1:8000/v1",
-    api_key="your_vault_auth_token",
-)
-
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "My PAN is ABCPB1234F"}],
-)
-```
-
-### cURL
-```bash
-curl -X POST http://127.0.0.1:8000/v1/chat/completions \
-  -H "Authorization: Bearer your_vault_auth_token" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "gpt-4o",
-    "messages": [{"role": "user", "content": "My PAN is ABCPB1234F"}]
-  }'
-```
-
-*For comprehensive recipes, streaming examples, and LangChain4j / Go setups, see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).*
+*Set `VAULT_AUTH_TOKEN` when auth is enabled (required in `VAULT_PROFILE=production`). For Java/Spring AI, Ruby, Go, LangChain, and honest notes on Azure OpenAI / native Anthropic gateway patterns, see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).*
 
 ---
 
