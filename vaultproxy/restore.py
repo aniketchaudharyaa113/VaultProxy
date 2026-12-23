@@ -269,6 +269,7 @@ async def process_responses_sse_stream(
     """Restore split ``[TYPE_N]`` placeholders across OpenAI ``/v1/responses`` SSE events."""
     restorers: dict[tuple[str, int, int, str], StreamRestorer] = {}
     line_buffer = ""
+    pending_event_line: str | None = None
 
     def get_r(item_id: str, out_idx: int, c_idx: int, field: str, json_esc: bool = False) -> StreamRestorer:
         key = (item_id, out_idx, c_idx, field)
@@ -297,22 +298,29 @@ async def process_responses_sse_stream(
             out.append(f"event: {ev_type}\ndata: {json.dumps(payload)}\n\n")
         return out
 
+    def _emit(data_str: str, ev_prefix: str | None) -> str:
+        return f"{ev_prefix}\n{data_str}" if ev_prefix else data_str
+
     def _handle_line(line_str: str) -> list[str]:
+        nonlocal pending_event_line
         if not line_str:
             return []
         if line_str.startswith("event:"):
-            return [f"{line_str}\n"]
+            pending_event_line = line_str
+            return []
         if not line_str.startswith("data:"):
             return [f"{line_str}\n\n"]
+        ev_prefix = pending_event_line
+        pending_event_line = None
         payload = line_str[5:].strip()
         if payload == "[DONE]":
             return [*_flush_all_events(), "data: [DONE]\n\n"]
         try:
             obj = json.loads(payload)
         except (json.JSONDecodeError, ValueError):
-            return [f"data: {payload}\n\n"]
+            return [_emit(f"data: {payload}\n\n", ev_prefix)]
         if not isinstance(obj, dict):
-            return [f"data: {json.dumps(obj)}\n\n"]
+            return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
         ev_type = str(obj.get("type", ""))
         item_id = str(obj.get("item_id", ""))
@@ -321,21 +329,21 @@ async def process_responses_sse_stream(
 
         if ev_type == "response.output_text.delta" and isinstance(obj.get("delta"), str):
             obj["delta"] = get_r(item_id, out_idx, c_idx, "text", False).feed(obj["delta"])
-            return [f"data: {json.dumps(obj)}\n\n"]
+            return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "response.function_call_arguments.delta" and isinstance(obj.get("delta"), str):
             obj["delta"] = get_r(item_id, out_idx, c_idx, "arguments", True).feed(obj["delta"])
-            return [f"data: {json.dumps(obj)}\n\n"]
+            return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type in ("response.output_text.done", "response.function_call_arguments.done"):
             flushed = _flush_all_events()
             if isinstance(obj.get("text"), str):
                 obj["text"] = restore_text(obj["text"], vault)
             if isinstance(obj.get("arguments"), str):
                 obj["arguments"] = restore_json_text(obj["arguments"], vault)
-            return [*flushed, f"data: {json.dumps(obj)}\n\n"]
+            return [*flushed, _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "response.completed":
             flushed = _flush_all_events()
-            return [*flushed, f"data: {json.dumps(_restore_nested_strings(obj, vault))}\n\n"]
-        return [f"data: {json.dumps(obj)}\n\n"]
+            return [*flushed, _emit(f"data: {json.dumps(_restore_nested_strings(obj, vault))}\n\n", ev_prefix)]
+        return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
     try:
         async for chunk in upstream_resp.aiter_bytes():
@@ -367,6 +375,7 @@ async def process_anthropic_sse_stream(
     """Restore split ``[TYPE_N]`` placeholders across Anthropic ``/v1/messages`` SSE events."""
     restorers: dict[tuple[int, str], StreamRestorer] = {}
     line_buffer = ""
+    pending_event_line: str | None = None
 
     def get_r(idx: int, field: str, json_esc: bool = False) -> StreamRestorer:
         key = (idx, field)
@@ -391,20 +400,27 @@ async def process_anthropic_sse_stream(
             out.append(f"event: content_block_delta\ndata: {json.dumps(payload)}\n\n")
         return out
 
+    def _emit(data_str: str, ev_prefix: str | None) -> str:
+        return f"{ev_prefix}\n{data_str}" if ev_prefix else data_str
+
     def _handle_line(line_str: str) -> list[str]:
+        nonlocal pending_event_line
         if not line_str:
             return []
         if line_str.startswith("event:"):
-            return [f"{line_str}\n"]
+            pending_event_line = line_str
+            return []
         if not line_str.startswith("data:"):
             return [f"{line_str}\n\n"]
+        ev_prefix = pending_event_line
+        pending_event_line = None
         payload = line_str[5:].strip()
         try:
             obj = json.loads(payload)
         except (json.JSONDecodeError, ValueError):
-            return [f"data: {payload}\n\n"]
+            return [_emit(f"data: {payload}\n\n", ev_prefix)]
         if not isinstance(obj, dict):
-            return [f"data: {json.dumps(obj)}\n\n"]
+            return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
         ev_type = str(obj.get("type", ""))
         idx = int(obj.get("index", 0)) if isinstance(obj.get("index", 0), int) else 0
@@ -415,12 +431,12 @@ async def process_anthropic_sse_stream(
                 delta["text"] = get_r(idx, "text", False).feed(delta["text"])
             elif delta.get("type") == "input_json_delta" and isinstance(delta.get("partial_json"), str):
                 delta["partial_json"] = get_r(idx, "input_json", True).feed(delta["partial_json"])
-            return [f"data: {json.dumps(obj)}\n\n"]
+            return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "content_block_stop":
-            return [*_flush_index(idx), f"data: {json.dumps(obj)}\n\n"]
+            return [*_flush_index(idx), _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "message_stop":
-            return [*_flush_index(None), f"data: {json.dumps(obj)}\n\n"]
-        return [f"data: {json.dumps(obj)}\n\n"]
+            return [*_flush_index(None), _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
+        return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
     try:
         async for chunk in upstream_resp.aiter_bytes():
