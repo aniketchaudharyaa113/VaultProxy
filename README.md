@@ -26,7 +26,7 @@ VAULT_LOCALES=all vaultproxy check "SSN 536-90-4399, PAN ABCPB1234F"
 
 ### What it does not do:
 - Does not scrub background context, semantic clues, or unmasked identifying details in prompt prose (such as job titles, dates, or relationship references).
-- Does not assure 100% detection inside images when **Antardhan vision masking** is enabled: OCR accuracy depends on font clarity/resolution, faces require an available OpenCV Haar cascade XML (`VAULT_FACE_CASCADE_PATH`; when missing, `STRICT_MODE=true` blocks with HTTP 503 and non-strict mode reports `degraded=true` with `vision.face_redaction="unavailable"`), and QR/prompt-injection checks are heuristic pattern-matching rather than ML classifiers or threat-intelligence feeds.
+- Does not assure 100% detection inside images when **Antardhan vision masking** is enabled: OCR errors can cause missed data (font clarity, blur, low contrast, rotation, or joined labels/values), face redaction is opt-in (`VISION_REDACT_FACES=false` by default; when enabled without an available OpenCV Haar cascade XML via `VAULT_FACE_CASCADE_PATH`, `STRICT_MODE=true` blocks with HTTP 503 and non-strict mode reports `degraded=true` with `vision.face_redaction="unavailable"`), and QR/prompt-injection checks are heuristic pattern-matching rather than ML classifiers or threat-intelligence feeds.
 - Does not translate between vendor schemas (the `/v1/responses`, Anthropic `/v1/messages`, and Azure OpenAI deployment pass-through routes are tested with mocked upstreams, not live vendor APIs).
 - Does not provide TLS termination or cryptographic access isolation on its own (runs over plain HTTP on `127.0.0.1`; using it does not make an application legally compliant).
 
@@ -381,7 +381,7 @@ Generated from `vaultproxy.config.Settings`:
 | `VISION_REDACT_QR` | `True` | Black out detected QR code regions on images |
 | `VISION_QR_POLICY` | `redact` | QR restriction policy (`redact`, `block_suspicious`, or `block`; `STRICT_MODE=true` also blocks suspicious QR codes) |
 | `VISION_LABEL_REDACTION` | `True` | Redact labeled Name, Address, and DOB fields in OCR output |
-| `VISION_REDACT_FACES` | `True` | Redact detected faces/ID-photo boxes when Haar cascade XML is available |
+| `VISION_REDACT_FACES` | `False` | Opt-in face/ID-photo redaction via OpenCV Haar cascade XML (`VAULT_FACE_CASCADE_PATH`; fails closed in `STRICT_MODE` when unavailable) |
 | `VISION_REDACT_SIGNATURES` | `True` | Redact signature ink strokes anchored near signature labels |
 | `VISION_CONCURRENCY_LIMIT` | `2` | Maximum concurrent image/PDF inspection tasks offloaded off the event loop |
 | `VISION_MAX_IMAGE_BYTES` | `5242880` | Maximum decoded image size in bytes (5MB) |
@@ -464,17 +464,6 @@ print(restore(masked, vault))  # the original text
 | `SECRET` | AWS access key IDs (`AKIA...`), GitHub personal access tokens (`ghp_...`), GitHub fine-grained PATs (`github_pat_...`), JSON Web Tokens (`JWT` / `eyJ...`), plus `sk-svcacct-`, `whsec_`, `xapp-`, and `dop_v1_` token formats. |
 | `DENYLIST` | Optional exact literal strings configured via `VAULT_DENYLIST_EXACT`. |
 
-```text
-Detector Pattern Details:
-AADHAAR:  \b[2-9]\d{3}[-\s]?\d{4}[-\s]?\d{4}\b (Verhoeff checksum validated)
-PAN:      \b[A-Z]{5}[0-9]{4}[A-Z]{1}\b (4th character: P, C, H, F, A, T, B, L, J, G)
-MOBILE:   \b(?:(?:\+91|0)[-.\s]*)?[6-9]\d{9}\b
-EMAIL:    \b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b
-IFSC:     \b[A-Z]{4}0[A-Z0-9]{6}\b
-UPI_ID:   \b[a-zA-Z0-9._-]+@(okaxis|oksbi|okhdfcbank|okicici|ybl|paytm|ibl|axl)\b
-SECRET:   AKIA access keys, ghp_ tokens, github_pat_ tokens, and JWT strings
-```
-
 ### Known Misses (from `python scripts/vp_review_check.py . --detectors`)
 
 ```text
@@ -511,7 +500,7 @@ Additional known misses and limits:
 - `/v1/responses`, Anthropic `/v1/messages`, and Azure OpenAI deployment routes are tested with mocked upstreams, not live vendor endpoints.
 - Presidio (`PRESIDIO_ENABLED=true`) is tested with a mocked `AnalyzerEngine` and missing-package strict fail-closed path; the live `presidio-analyzer` library is not installed in CI.
 
-See [`docs/LEAK_MATRIX.md`](docs/LEAK_MATRIX.md) for the channel-by-entity leak matrix results (124 PASS, 0 MISS, 2 N/A on synthetic data).
+See [`docs/LEAK_MATRIX.md`](docs/LEAK_MATRIX.md) for both the chat channel-by-entity matrix (124 PASS, 0 MISS, 2 N/A on synthetic data) and the route x content-type x mode matrix (96 PASS, 0 FAIL across `chat`, `responses`, `messages`, and `azure` with `VISION_ENABLED=true`).
 
 ### The SLM Layer
 - **Status & Requirement**: Optional, requires a local Ollama instance with a model pulled (e.g. `gemma4:e2b`) or a Google Gemini API key. Defaults to `off`.

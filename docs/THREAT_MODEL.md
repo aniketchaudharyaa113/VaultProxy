@@ -16,8 +16,11 @@ VaultProxy is a local privacy proxy designed to reduce the risk of accidental PI
 ### What IS NOT Protected
 1. **Context & Semantic Clues ("Context Stays")**:
    - VaultProxy replaces sensitive entities with tokens (e.g. `[PAN_1]`), but surrounding context, domain terminology, and narrative structure remain in the prompt sent upstream.
-2. **Missed Detections**:
+2. **Missed Detections & OCR Errors**:
    - Obfuscated, misspelled, or novel PII formats not matching deterministic rules or SLM patterns will not be masked.
+   - **OCR errors can cause missed data**: blurred, low-contrast, rotated, small-text, or misread characters inside images/scanned PDFs can slip past detectors even with OCR-only label/gap splitting and self-verification.
+   - **Uninspectable content**: handled by the shared allowlist inspector (`vaultproxy/content_inspector.py`); blocked in `STRICT_MODE=true` or `NON_TEXT_POLICY=block` (default in production), and omitted with `degraded=true` + `X-Vault-Warning` in non-strict `allow` mode.
+   - **Face detection**: opt-in (`VISION_REDACT_FACES=false` by default) because headless OpenCV 5 omits Haar cascade XML files; when enabled without `VAULT_FACE_CASCADE_PATH`, it fails closed in `STRICT_MODE=true` (HTTP 503).
 3. **Prompt Injection**:
    - VaultProxy does not filter prompt injection attacks. Malicious user prompts designed to manipulate cloud LLM output logic are passed through (masked).
 4. **Compromised Host**:
