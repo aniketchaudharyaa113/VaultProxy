@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     REQUEST_TIMEOUT_SECONDS: float = 60.0  # Max total request execution timeout in seconds
     MAX_CONCURRENT_REQUESTS: int = 50  # Max concurrent in-flight requests before HTTP 429
 
+    # Optional exact-match allowlist / denylist (comma-separated literal values)
+    VAULT_ALLOWLIST_EXACT: str = ""
+    VAULT_DENYLIST_EXACT: str = ""
+
     # Antardhan Vision Masking (default OFF)
     VISION_ENABLED: bool = False
     VISION_OCR_BACKEND: str = "rapidocr"
