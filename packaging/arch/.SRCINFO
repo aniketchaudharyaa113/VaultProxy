@@ -1,6 +1,6 @@
 pkgbase = vaultproxy
 	pkgdesc = Local-first, OpenAI-compatible privacy proxy for LLM apps focused on Indian data
-	pkgver = 0.2.1
+	pkgver = 0.3.3
 	pkgrel = 1
 	url = https://github.com/aniketchaudharyaa113/VaultProxy
 	install = vaultproxy.install
@@ -18,7 +18,7 @@ pkgbase = vaultproxy
 	depends = python-pydantic-settings>=2.0.0
 	depends = python-yaml>=6.0.1
 	backup = etc/vaultproxy/config.env
-	source = vaultproxy-0.2.1.tar.gz::https://github.com/aniketchaudharyaa113/VaultProxy/archive/refs/tags/v0.2.1.tar.gz
+	source = vaultproxy-0.3.3.tar.gz::https://github.com/aniketchaudharyaa113/VaultProxy/archive/refs/tags/v0.3.3.tar.gz
 	source = vaultproxy.service
 	source = config.env
 	sha256sums = SKIP

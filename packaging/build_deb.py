@@ -13,9 +13,21 @@ import tarfile
 import time
 from pathlib import Path
 
-VERSION = "0.2.1"
-PKG_NAME = "vaultproxy"
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _read_package_version() -> str:
+    import re
+
+    init_text = (REPO_ROOT / "vaultproxy" / "__init__.py").read_text(encoding="utf-8")
+    match = re.search(r'__version__\s*=\s*"([^"]+)"', init_text)
+    if not match:
+        raise RuntimeError("Could not determine version from vaultproxy/__init__.py")
+    return match.group(1)
+
+
+VERSION = _read_package_version()
+PKG_NAME = "vaultproxy"
 DIST_DIR = REPO_ROOT / "dist"
 DEB_FILE = DIST_DIR / f"{PKG_NAME}_{VERSION}_all.deb"
 

@@ -1,5 +1,5 @@
 Name:           vaultproxy
-Version:        0.2.1
+Version:        0.3.3
 Release:        1%{?dist}
 Summary:        Local-first, OpenAI-compatible privacy proxy for LLM applications
 
@@ -58,5 +58,8 @@ install -D -m 0600 packaging/systemd/config.env %{buildroot}%{_sysconfdir}/vault
 %config(noreplace) %{_sysconfdir}/vaultproxy/config.env
 
 %changelog
+* Wed Dec 23 2026 Aniket Chaudhary <aniketchaudharyaa113@users.noreply.github.com> - 0.3.3-1
+- Sync RPM package metadata with Python package version 0.3.3
+
 * Wed Oct 14 2026 Aniket Chaudhary <aniketchaudharyaa113@users.noreply.github.com> - 0.2.1-1
 - Initial RPM release for VaultProxy
