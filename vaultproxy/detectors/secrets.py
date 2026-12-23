@@ -12,13 +12,16 @@ GITLAB_PAT_REGEX = re.compile(r"\bglpat-[0-9a-zA-Z_\-]{20,}\b")
 JWT_REGEX = re.compile(r"\beyJ[a-zA-Z0-9_-]+\.eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\b")
 
 # AI & SaaS Provider Keys
-OPENAI_REGEX = re.compile(r"\bsk-(?:proj-|admin-)?[a-zA-Z0-9_\-]{20,}\b")
+OPENAI_REGEX = re.compile(r"\bsk-(?:proj-|admin-|svcacct-)?[a-zA-Z0-9_\-]{20,}\b")
 ANTHROPIC_REGEX = re.compile(r"\bsk-ant-[a-zA-Z0-9_\-]{20,}\b")
 GOOGLE_API_KEY_REGEX = re.compile(r"\bAIza[0-9A-Za-z\-_]{30,}\b")
 STRIPE_REGEX = re.compile(r"\b(?:sk|rk)_(?:live|test)_[0-9a-zA-Z]{24,}\b")
+STRIPE_WEBHOOK_REGEX = re.compile(r"\bwhsec_[0-9a-zA-Z]{24,}\b")
 SLACK_TOKEN_REGEX = re.compile(
     r"\bxox[baprs]-[0-9a-zA-Z]{10,48}-[0-9a-zA-Z]{10,48}-[0-9a-zA-Z]{24,32}\b"
 )
+SLACK_APP_TOKEN_REGEX = re.compile(r"\bxapp-\d-[A-Z0-9]{8,}-\d{8,}-[a-zA-Z0-9]{32,}\b")
+DIGITALOCEAN_TOKEN_REGEX = re.compile(r"\bdop_v1_[a-f0-9]{64}\b")
 SLACK_WEBHOOK_REGEX = re.compile(
     r"https:\/\/hooks\.slack\.com\/services\/T[0-9A-Z_]+\/B[0-9A-Z_]+\/[0-9a-zA-Z_]+"
 )
@@ -243,8 +246,11 @@ def detect_secrets(text: str) -> list[Span]:
         ANTHROPIC_REGEX,
         GOOGLE_API_KEY_REGEX,
         STRIPE_REGEX,
+        STRIPE_WEBHOOK_REGEX,
         SLACK_TOKEN_REGEX,
+        SLACK_APP_TOKEN_REGEX,
         SLACK_WEBHOOK_REGEX,
+        DIGITALOCEAN_TOKEN_REGEX,
         HUGGINGFACE_REGEX,
         PYPI_TOKEN_REGEX,
         NPM_TOKEN_REGEX,
