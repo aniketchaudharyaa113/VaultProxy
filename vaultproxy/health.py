@@ -1,11 +1,11 @@
 import hmac
-import os
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
 from vaultproxy.config import settings
+from vaultproxy.demo_api import _resolve_repo_path
 
 router = APIRouter()
 
@@ -92,11 +92,19 @@ async def demo_page() -> Response:
         raise HTTPException(status_code=404, detail="Demo mode disabled.")
     headers = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"}
     try:
-        if os.path.exists("demo/console/index.html"):
-            with open("demo/console/index.html", encoding="utf-8") as f:
-                return HTMLResponse(content=f.read(), headers=headers)
-        with open("demo/index.html", encoding="utf-8") as f:
-            return HTMLResponse(content=f.read(), headers=headers)
+        console_html = _resolve_repo_path("demo", "console", "index.html")
+        if console_html.is_file():
+            return HTMLResponse(
+                content=console_html.read_text(encoding="utf-8"), headers=headers
+            )
+        legacy_html = _resolve_repo_path("demo", "index.html")
+        if legacy_html.is_file():
+            return HTMLResponse(
+                content=legacy_html.read_text(encoding="utf-8"), headers=headers
+            )
+        raise HTTPException(
+            status_code=404, detail="demo/console/index.html not found."
+        )
     except FileNotFoundError:
         raise HTTPException(
             status_code=404, detail="demo/console/index.html not found."

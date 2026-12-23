@@ -1,6 +1,6 @@
 import json
 import logging
-import os
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -33,10 +33,15 @@ from vaultproxy.vision.verify import verify_masked_image
 
 
 def _resolve_repo_path(*parts: str) -> Path:
-    pkg_candidate = Path(__file__).resolve().parent.parent.joinpath(*parts)
-    if pkg_candidate.exists():
-        return pkg_candidate
-    return Path.cwd().joinpath(*parts)
+    candidates = (
+        Path(__file__).resolve().parent.parent.joinpath(*parts),
+        Path.cwd().joinpath(*parts),
+        Path(sys.prefix).joinpath("share", "vaultproxy", *parts),
+    )
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0]
 
 
 _CONSOLE_HTML_PATH = _resolve_repo_path("demo", "console", "index.html")
@@ -467,21 +472,21 @@ async def demo_stream_trace(payload: dict[str, Any]) -> StreamingResponse:
 async def demo_benchmark() -> dict[str, Any]:
     _require_demo_mode()
 
-    res_path = "bench/results.json"
-    vision_path = "bench/vision_results.json"
+    res_path = _resolve_repo_path("bench", "results.json")
+    vision_path = _resolve_repo_path("bench", "vision_results.json")
     out: dict[str, Any] = {}
     errors: list[str] = []
-    if os.path.exists(res_path):
+    if res_path.is_file():
         try:
-            with open(res_path, encoding="utf-8") as f:
+            with res_path.open(encoding="utf-8") as f:
                 res_dict: dict[str, Any] = json.load(f)
                 out.update(res_dict)
         except (OSError, json.JSONDecodeError) as exc:
             logger.warning("Failed reading %s (%s)", res_path, type(exc).__name__)
             errors.append(f"Could not read {res_path} ({type(exc).__name__}).")
-    if os.path.exists(vision_path):
+    if vision_path.is_file():
         try:
-            with open(vision_path, encoding="utf-8") as vf:
+            with vision_path.open(encoding="utf-8") as vf:
                 out["vision_benchmark"] = json.load(vf)
         except (OSError, json.JSONDecodeError) as exc:
             logger.warning("Failed reading %s (%s)", vision_path, type(exc).__name__)

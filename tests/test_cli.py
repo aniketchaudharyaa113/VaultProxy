@@ -45,6 +45,25 @@ def test_cli_check_file(tmp_path, capsys):
     assert "[AADHAAR_1]" in captured.out
 
 
+def test_cli_check_multiple_files_fail_on_secrets(tmp_path, capsys):
+    clean = tmp_path / "a.txt"
+    dirty = tmp_path / "b.txt"
+    clean.write_text("hello clean file\n", encoding="utf-8")
+    dirty.write_text("PAN ABCPB1234F\n", encoding="utf-8")
+
+    # Pre-commit passes all staged filenames after --file; every file must be checked.
+    ret = main(["check", "--fail-on-secrets", "--file", str(clean), str(dirty)])
+    assert ret == 1
+    out = capsys.readouterr().out
+    assert "PAN: 1" in out
+    assert "[PAN_1]" in out
+    assert "ABCPB1234F" not in out
+
+    clean2 = tmp_path / "c.txt"
+    clean2.write_text("still harmless\n", encoding="utf-8")
+    assert main(["check", "--fail-on-secrets", "--file", str(clean), str(clean2)]) == 0
+
+
 def test_cli_check_fail_on_secrets(capsys):
     # Has secret -> exits with 1
     ret1 = main(["check", "DATABASE_URL=postgres://root:secret@db:5432/app", "--fail-on-secrets"])

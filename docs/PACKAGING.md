@@ -1,6 +1,6 @@
-# VaultProxy Universal Packaging & Distribution Guide
+# VaultProxy Packaging & Distribution Guide (Experimental)
 
-VaultProxy provides first-class, cross-platform packaging and distribution options for developers and DevOps engineers on **Linux**, **macOS**, and **Windows**, as well as zero-dependency tools for Python and Node.js environments.
+> **Status:** All native OS/registry packaging recipes under `packaging/` (`arch`, `debian`, `fedora`, `homebrew`, `launchd`, `npm`, `systemd`, `windows`) are **experimental and unpublished**. They are retained because `tests/test_packaging.py` and the Node.js launcher CI check exercise them; only `pip install git+https://github.com/aniketchaudharyaa113/VaultProxy` and Docker are verified end-to-end.
 
 ---
 

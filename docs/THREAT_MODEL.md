@@ -5,10 +5,13 @@ VaultProxy is a local privacy proxy designed to reduce the risk of accidental PI
 
 ## 2. Protected Assets & Security Controls
 ### What IS Protected
-- **Structured Indian PII**: Aadhaar numbers (with Verhoeff checksum verification), PANs, Indian mobile numbers, email addresses, IFSC codes, UPI handles.
-- **Secrets & Credentials**: API keys, access tokens, high-entropy secret patterns.
-- **Unstructured Names & Addresses**: Extracted by local SLM (Gemma) model layer.
-- **Restoration**: SSE stream and JSON response token restoration back to client.
+- **Structured PII & Worldwide Locale Packs**: Active packs selected by `VAULT_LOCALES` (default `in,global`; `all` enables `in`, `global`, `us`, `uk`, `ca`, `au`, `sg`, `br`, `es`, `cn`, `eu`), including Aadhaar (Verhoeff), PAN, GSTIN, cards (Luhn), IBAN (mod-97), emails, E.164 phones, IPs, MAC, passport/MRZ, and supported secrets (`AKIA`, `ghp_`, `github_pat_`, JWT, etc.).
+- **All LLM Routes & Tool Traffic**: Prompts, retrieved documents, JSON `tool_calls[].function.arguments`, JSON `role: "tool"` content, `function_call_output.output`, nested `tool_result` blocks, multi-turn history, inline text/PDF files, and inline images across `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, and Azure OpenAI deployment routes.
+- **Uninspectable Content Allowlist**: One shared inspector (`vaultproxy/content_inspector.py`) blocks audio, binary files, non-inline references, and unknown content part `type` values under `STRICT_MODE=true` or `NON_TEXT_POLICY=block` (default in production), or omits them with `degraded=true` and `X-Vault-Warning` in non-strict `allow` mode.
+- **Unicode Obfuscation**: Normalization for detection only (with offset map back to original characters) covers zero-width/invisible `Cf` chars, full-width ASCII, NBSP/Unicode spaces, Unicode `Nd` digits, and guarded Cyrillic/Greek homoglyphs.
+- **QR Code Inspection & Restriction**: Heuristic URL/redirect/nested/prompt-injection/sensitive-data flagging and `VISION_QR_POLICY` (`redact`, `block_suspicious`, or `block`), keeping raw QR payloads out of logs and `X-Vault-Report`.
+- **Unstructured Names & Addresses**: Optional local SLM (Gemma via Ollama or Gemini API) layer; defaults to `off`.
+- **Log Hygiene & Restoration**: Raw sensitive values are omitted from application logs and `X-Vault-Report`; SSE stream and JSON responses restore `[TYPE_N]` tokens back to the client.
 
 ---
 
@@ -17,12 +20,12 @@ VaultProxy is a local privacy proxy designed to reduce the risk of accidental PI
 1. **Context & Semantic Clues ("Context Stays")**:
    - VaultProxy replaces sensitive entities with tokens (e.g. `[PAN_1]`), but surrounding context, domain terminology, and narrative structure remain in the prompt sent upstream.
 2. **Missed Detections & OCR Errors**:
-   - Obfuscated, misspelled, or novel PII formats not matching deterministic rules or SLM patterns will not be masked.
-   - **OCR errors can cause missed data**: blurred, low-contrast, rotated, small-text, or misread characters inside images/scanned PDFs can slip past detectors even with OCR-only label/gap splitting and self-verification.
-   - **Uninspectable content**: handled by the shared allowlist inspector (`vaultproxy/content_inspector.py`); blocked in `STRICT_MODE=true` or `NON_TEXT_POLICY=block` (default in production), and omitted with `degraded=true` + `X-Vault-Warning` in non-strict `allow` mode.
-   - **Face detection**: opt-in (`VISION_REDACT_FACES=false` by default) because headless OpenCV 5 omits Haar cascade XML files; when enabled without `VAULT_FACE_CASCADE_PATH`, it fails closed in `STRICT_MODE=true` (HTTP 503).
+   - Obfuscated, misspelled, or novel PII formats not matching deterministic rules or SLM patterns will not be masked (including custom internal IDs, unlisted UPI handles, and non-prefixed API keys outside sensitive `.env`/config assignments).
+   - **OCR errors can cause missed data**: blurred, low-contrast, rotated, small-text, or misread characters (e.g. `1`/`l`, `0`/`O`, dropped separators) inside images/scanned PDFs can slip past detectors (see [bench/VISION_DEGRADED_RESULTS.md](../bench/VISION_DEGRADED_RESULTS.md)). OCR-only label/gap splitting mitigates common joined labels (such as `PANABCPB1234F`) without widening plain-text regexes, but does not catch every OCR misread.
+   - **Images off by default**: when `VISION_ENABLED=false` (default), legacy `image_url` parts in non-strict development `allow` mode pass through with an `X-Vault-Warning` header (`NON_TEXT_POLICY=block` / production blocks them).
+   - **Face detection is opt-in**: minimal OpenCV 5 headless wheels omit `haarcascade_frontalface_default.xml`, so `VISION_REDACT_FACES` defaults to `false`. Enabling `VISION_REDACT_FACES=true` without `VAULT_FACE_CASCADE_PATH` fails closed with HTTP 503 in `STRICT_MODE=true` and reports `degraded=true` with `vision.face_redaction="unavailable"` in non-strict mode.
 3. **Prompt Injection**:
-   - VaultProxy does not filter prompt injection attacks. Malicious user prompts designed to manipulate cloud LLM output logic are passed through (masked).
+   - VaultProxy does not block prompt injection in text prompts. Adversarial prompt text can also suppress SLM entity extraction; deterministic rules run independently. Vision prompt-injection checks are heuristic regex patterns, not ML classifiers.
 4. **Compromised Host**:
    - VaultProxy relies on the local system's security boundaries. If the host machine running VaultProxy is compromised, the in-memory token vault can be inspected.
 5. **Provider-Side Logging of Masked Text**:

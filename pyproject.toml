@@ -63,6 +63,23 @@ dev = [
 where = ["."]
 include = ["vaultproxy*"]
 
+[tool.setuptools.data-files]
+"share/vaultproxy/demo" = ["demo/index.html"]
+"share/vaultproxy/demo/console" = [
+    "demo/console/index.html",
+    "demo/console/app.js",
+    "demo/console/style.css",
+]
+"share/vaultproxy/demo/vision_samples" = [
+    "demo/vision_samples/01_sample_bank_statement.png",
+    "demo/vision_samples/02_sample_aadhaar_card.png",
+    "demo/vision_samples/03_sample_qr_injection.png",
+]
+"share/vaultproxy/bench" = [
+    "bench/results.json",
+    "bench/vision_results.json",
+]
+
 [tool.ruff]
 line-length = 88
 target-version = "py310"
