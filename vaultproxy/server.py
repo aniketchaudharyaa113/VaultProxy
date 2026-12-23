@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import os
 import sys
 import time
 import uuid
@@ -19,6 +18,7 @@ from vaultproxy.content_inspector import (
     UninspectableContentError,
     inspect_request_content,
 )
+from vaultproxy.demo_api import _resolve_repo_path
 from vaultproxy.demo_api import router as demo_router
 from vaultproxy.gemma_layer import GemmaLayerError, circuit_breaker
 from vaultproxy.health import is_authenticated_request
@@ -124,10 +124,11 @@ class _NoCacheStaticFiles(StaticFiles):
         return response
 
 
-if os.path.exists("demo/console"):
+_DEMO_CONSOLE_DIR = _resolve_repo_path("demo", "console")
+if _DEMO_CONSOLE_DIR.is_dir():
     app.mount(
         "/demo/console",
-        _NoCacheStaticFiles(directory="demo/console", html=True),
+        _NoCacheStaticFiles(directory=str(_DEMO_CONSOLE_DIR), html=True),
         name="console_static",
     )
 

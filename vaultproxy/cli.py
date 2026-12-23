@@ -87,7 +87,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Dry-run sensitive data detection on text, a file, or an image without an upstream call",
     )
     check_parser.add_argument("text", nargs="?", default=None, help="Text to scan and mask")
-    check_parser.add_argument("--file", "-f", default=None, help="File path containing text to scan and mask")
+    check_parser.add_argument(
+        "--file",
+        "-f",
+        nargs="+",
+        action="extend",
+        default=None,
+        help="One or more file paths containing text to scan and mask",
+    )
     check_parser.add_argument("--image", "-i", default=None, help="Image path to inspect with Antardhan vision masking")
     check_parser.add_argument(
         "--fail-on-secrets",
@@ -275,29 +282,42 @@ def cmd_check(args: argparse.Namespace) -> int:
     if getattr(args, "image", None):
         return _cmd_check_image(args)
 
-    content: str = ""
+    vault = RequestVault()
+    engine = MaskingEngine(vault)
+    file_results: list[dict[str, str]] = []
+    masked_text = ""
+
     if args.file:
-        file_path = Path(args.file)
-        if not file_path.exists() or not file_path.is_file():
-            print(
-                f"{_tag('FAIL', use_stderr=True)} File not found: {args.file} "
-                "(Fix: verify the path exists and is a regular file.)",
-                file=sys.stderr,
+        for f_str in args.file:
+            file_path = Path(f_str)
+            if not file_path.exists() or not file_path.is_file():
+                print(
+                    f"{_tag('FAIL', use_stderr=True)} File not found: {f_str} "
+                    "(Fix: verify the path exists and is a regular file.)",
+                    file=sys.stderr,
+                )
+                return 1
+            try:
+                raw_content = file_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                print(
+                    f"{_tag('FAIL', use_stderr=True)} Could not read {f_str} ({type(exc).__name__}). "
+                    "(Fix: ensure the file is readable UTF-8 text.)",
+                    file=sys.stderr,
+                )
+                return 1
+            file_results.append({"file": f_str, "masked_output": engine.mask_text(raw_content)})
+        masked_text = (
+            file_results[0]["masked_output"]
+            if len(file_results) == 1
+            else "\n".join(
+                f"--- {item['file']} ---\n{item['masked_output']}" for item in file_results
             )
-            return 1
-        try:
-            content = file_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            print(
-                f"{_tag('FAIL', use_stderr=True)} Could not read {args.file} ({type(exc).__name__}). "
-                "(Fix: ensure the file is readable UTF-8 text.)",
-                file=sys.stderr,
-            )
-            return 1
+        )
     elif args.text:
-        content = args.text
+        masked_text = engine.mask_text(args.text)
     elif not sys.stdin.isatty():
-        content = sys.stdin.read()
+        masked_text = engine.mask_text(sys.stdin.read())
     else:
         print(
             f"{_tag('FAIL', use_stderr=True)} No input provided. "
@@ -306,9 +326,6 @@ def cmd_check(args: argparse.Namespace) -> int:
         )
         return 1
 
-    vault = RequestVault()
-    engine = MaskingEngine(vault)
-    masked_text = engine.mask_text(content)
     counts = vault.type_counts
 
     if getattr(args, "json", False):

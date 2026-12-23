@@ -198,3 +198,47 @@ def test_demo_console_dom_ids_integrity():
     html_ids = set(re.findall(r'id="([^"]+)"', html))
     js_ids = set(re.findall(r'getElementById\("([^"]+)"\)', js))
     assert not (js_ids - html_ids)
+
+
+def test_demo_assets_included_in_wheel_build(tmp_path):
+    """Wheel builds must ship demo UI and sample assets so /demo works outside the repo."""
+    import importlib.util
+    import shutil
+    import subprocess
+    import sys
+    import zipfile
+
+    if importlib.util.find_spec("pip") is not None:
+        cmd = [sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", str(tmp_path), "."]
+    elif shutil.which("uv") is not None:
+        cmd = ["uv", "build", "--wheel", "--out-dir", str(tmp_path)]
+    else:
+        raise AssertionError("Neither pip nor uv available to build wheel")
+
+    subprocess.run(cmd, check=True, capture_output=True, text=True)
+    wheels = list(tmp_path.glob("vaultproxy-*.whl"))
+    assert len(wheels) == 1
+    with zipfile.ZipFile(wheels[0]) as zf:
+        names = set(zf.namelist())
+    assert any(n.endswith("demo/console/index.html") for n in names), "demo/console/index.html missing from wheel"
+    assert any(n.endswith("demo/console/app.js") for n in names), "demo/console/app.js missing from wheel"
+    assert any(n.endswith("demo/console/style.css") for n in names), "demo/console/style.css missing from wheel"
+    assert any(n.endswith("demo/vision_samples/01_sample_bank_statement.png") for n in names), "vision samples missing from wheel"
+
+
+def test_demo_resolve_repo_path_falls_back_to_sys_prefix_share(tmp_path, monkeypatch):
+    """Installed wheels resolve demo assets from <sys.prefix>/share/vaultproxy/."""
+    import vaultproxy.demo_api as demo_api
+
+    share_file = tmp_path / "share" / "vaultproxy" / "demo" / "console" / "index.html"
+    share_file.parent.mkdir(parents=True)
+    share_file.write_text("<html>ok</html>", encoding="utf-8")
+
+    empty_cwd = tmp_path / "elsewhere"
+    empty_cwd.mkdir()
+    monkeypatch.chdir(empty_cwd)
+    monkeypatch.setattr(demo_api.sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(demo_api, "__file__", str(tmp_path / "site-packages" / "vaultproxy" / "demo_api.py"))
+
+    resolved = demo_api._resolve_repo_path("demo", "console", "index.html")
+    assert resolved == share_file
