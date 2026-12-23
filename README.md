@@ -1,8 +1,16 @@
 # VaultProxy
 
-Local-first, OpenAI-compatible privacy proxy for LLM applications.
-Intercepts prompt payloads to mask sensitive Indian personal data and API keys before forwarding upstream.
-Restores sensitive entities in real time on streaming and non-streaming model responses.
+Local-first, OpenAI-compatible privacy proxy for LLM applications. Masks API keys and structured personal data before a request reaches the LLM provider, then restores the values in streaming and non-streaming responses.
+
+- **Country locale packs:** India, US, UK, Canada, Australia, Singapore, Brazil, Spain, China and EU VAT, plus global formats (cards, email, IBAN, phones, IP addresses, passports, secrets).
+- **Images and PDFs:** optional local OCR masking.
+- **APIs:** OpenAI Chat Completions, plus Responses, Anthropic Messages and Azure OpenAI routes (tested with mocks).
+- **Developers:** [Python library, detector plugins and guides](docs/developers/README.md).
+
+```bash
+pip install git+https://github.com/aniketchaudharyaa113/VaultProxy
+VAULT_LOCALES=all vaultproxy check "SSN 536-90-4399, PAN ABCPB1234F"
+```
 
 > **Pre-release (0.3.x). Not independently security-reviewed. Try it with non-sensitive data first. Not legal advice; using it does not make a deployment compliant.**
 
@@ -11,7 +19,7 @@ Restores sensitive entities in real time on streaming and non-streaming model re
 ## 1. What It Does and What It Does Not Do
 
 ### What it does:
-- Intercepts OpenAI-compatible chat completion requests locally and masks Indian personal data (Aadhaar, PAN, mobile numbers, UPI IDs, IFSC codes, email addresses) and generic API secrets using deterministic regex and checksum rules.
+- Intercepts OpenAI-compatible chat completion requests locally and masks personal data for the active locale packs (`VAULT_LOCALES`, default `in,global`) and API secrets using rules, with checksums or context words where a format has them.
 - Restores original sensitive values on response streams (SSE) and JSON responses so the client receives unmasked output while upstream receives typed token placeholders like `[PAN_1]`.
 - Provides an optional secondary SLM layer (Gemma via Ollama or Gemini API) for unstructured personal names and postal addresses with concurrency control and fail-closed strict error handling.
 - Provides optional **Antardhan vision masking** (`VISION_ENABLED=true`, default `False`) to locally OCR inline images, redact detected sensitive entities with typed `[TYPE_N]` boxes, scan QR codes and prompt-injection patterns heuristically, and self-verify residual leaks before forwarding upstream.
@@ -398,6 +406,9 @@ Generated from `vaultproxy.config.Settings`:
 | Route | Method | Production Profile Requirement | Development Profile Requirement |
 | :--- | :--- | :--- | :--- |
 | `/v1/chat/completions` | POST | Bearer token required | Token required if `VAULT_AUTH_TOKEN` set |
+| `/v1/responses` | POST | Bearer token required | Token required if `VAULT_AUTH_TOKEN` set |
+| `/v1/messages` | POST | Bearer token required | Token required if `VAULT_AUTH_TOKEN` set |
+| `/openai/deployments/{deployment}/chat/completions` | POST | Bearer token required | Token required if `VAULT_AUTH_TOKEN` set |
 | `/v1/models` | GET | Bearer token required | Token required if `VAULT_AUTH_TOKEN` set |
 | `/metrics` | GET | Bearer token required | Token required if `VAULT_AUTH_TOKEN` set |
 | `/readyz` | GET | Unauthenticated returns minimal `{"status": "ready"}`; authenticated returns full readiness diagnostics | Returns full readiness diagnostics |
@@ -406,6 +417,34 @@ Generated from `vaultproxy.config.Settings`:
 ---
 
 ## 8. What It Detects
+
+Choose packs with `VAULT_LOCALES` (default `in,global`; `all` enables every pack). US, UK and other country IDs are not detected by default.
+
+| Pack | Entities |
+| :--- | :--- |
+| `global` | Payment cards, email, secrets, IBAN, E.164 phones, IPv4, IPv6, MAC, passport MRZ, passport numbers with context |
+| `in` | Aadhaar, PAN, GSTIN, Voter ID, passport, mobile, UPI ID, IFSC |
+| `us` | SSN, ITIN, EIN |
+| `uk` | National Insurance number, NHS number |
+| `ca` | SIN |
+| `au` | TFN |
+| `sg` | NRIC / FIN |
+| `br` | CPF, CNPJ |
+| `es` | DNI, NIE |
+| `cn` | Resident ID |
+| `eu` | VAT numbers |
+
+To add your own, see [Write your own detector](docs/developers/write-your-own-detector.md).
+
+### Python Library
+
+```python
+from vaultproxy import mask, restore
+
+masked, vault = mask("My PAN is ABCPB1234F and email is alice@example.com")
+print(masked)                  # My PAN is [PAN_1] and email is [EMAIL_1]
+print(restore(masked, vault))  # the original text
+```
 
 ### Deterministic Rule Detectors
 
@@ -510,10 +549,10 @@ See [`docs/LEAK_MATRIX.md`](docs/LEAK_MATRIX.md) for the channel-by-entity leak 
 
 ### What is Not Protected
 - Context remains in text: If prompt wording gives away identity or role without matching an entity detector (e.g. "the CEO of Acme Corp founded in 2020"), that context reaches the upstream model.
-- Missed detections: Unrecognized formats, lower-case PANs, dotted digits, or unlisted UPI handles pass through unmasked.
+- Missed detections: Unrecognized formats, unlisted UPI handles, IDs from inactive locale packs, and the cases under Known Misses pass through unmasked.
 - SLM can be fooled: Adversarial prompt text can suppress entity extraction in the SLM layer.
 - Type conversion of numbers: Masked integer leaves become typed token strings (e.g. `"[MOBILE_1]"`). If an upstream function calling tool expects a numeric type, it receives a string.
-- Non-text content: Multimodal/binary parts (images, audio) are blocked in production profile (`NON_TEXT_POLICY=block`) by default; enable `VISION_ENABLED=true` (with `vaultproxy[vision]`) to inspect and mask inline base64 images via Antardhan vision masking (`input_audio` and `file` parts remain blocked).
+- Non-text content: Multimodal/binary parts (images, audio) are blocked in production profile (`NON_TEXT_POLICY=block`) by default; enable `VISION_ENABLED=true` (with the `vision` extra) to inspect and mask inline base64 images and PDFs. PDFs also need the `pdf` extra or `poppler-utils`. `input_audio` and other uninspectable files remain blocked.
 - Plain HTTP transport: VaultProxy binds to `127.0.0.1:8000` over plain HTTP. Deployments exposing network interfaces require a reverse proxy with TLS (such as Caddy or Nginx).
 - Vector embeddings: Embeddings computed over masked token strings differ from embeddings of original values and are not comparable across sessions.
 - In-memory limits: Resource limits (`MAX_CONCURRENT_REQUESTS`) are enforced per Python process; running multiple worker processes with uvicorn shares no state.
@@ -595,11 +634,10 @@ Evaluated with `bench/run.py`:
 
 ## 12. Roadmap
 
-- **Next Release Fixes**: Health check reflecting actual SLM reachability on `/readyz` (B13).
-- **CLI & Diagnostics**: Standalone `vaultproxy doctor` command to check upstream connectivity and local Ollama setup.
-- **Packaging**: Multi-stage `Dockerfile` and `docker-compose.yml` (`--profile demo`, `--profile slm`) included; PyPI and prebuilt multi-arch registry images planned.
-- **Detector Expansion**: Additional Indian entity detectors (GSTIN, Driving Licence, Voter ID, lower-case PAN, dotted formatting).
-- **Live Gemma Verification**: Automated test against real local Gemma model in CI.
+- **Packaging**: publish to PyPI and npm, and provide prebuilt container images.
+- **Live verification**: test against real vendor APIs, Presidio and a local Gemma model.
+- **Vision**: face detection that works without a separately supplied cascade file.
+- **Evaluation**: larger, independently written test sets for each locale pack.
 
 ---
 
