@@ -144,8 +144,8 @@ brew services start vaultproxy
 
 **Option E: Linux Native Packaging (Arch, Debian/Ubuntu, Fedora)**
 - **Arch Linux**: `yay -S vaultproxy` (or build via `cd packaging/arch && makepkg -si`)
-- **Debian / Ubuntu**: `sudo apt install -y ./dist/vaultproxy_0.3.4_all.deb` (build via `python packaging/build_deb.py`)
-- **Fedora / RHEL**: `sudo dnf install -y ./dist/rpmbuild/RPMS/noarch/vaultproxy-0.3.4-1*.rpm` (build via `python packaging/build_rpm.py`)
+- **Debian / Ubuntu**: `sudo apt install -y ./dist/vaultproxy_0.3.5_all.deb` (build via `python packaging/build_deb.py`)
+- **Fedora / RHEL**: `sudo dnf install -y ./dist/rpmbuild/RPMS/noarch/vaultproxy-0.3.5-1*.rpm` (build via `python packaging/build_rpm.py`)
 - See [`docs/PACKAGING.md`](docs/PACKAGING.md) for full instructions, automated builds, and background daemon services.
 
 #### Step 2: Initialize Configuration
@@ -510,7 +510,7 @@ See [docs/VISION.md](docs/VISION.md) for architecture details, fail-closed handl
 
 ## 10. Known Issues in This Release
 
-The following issues are known in release 0.3.4 and documented honestly:
+The following issues are known in release 0.3.5 and documented honestly:
 - `/readyz` checks SLM reachability when `GEMMA_BACKEND` is `ollama` or `gemini`, though network flaps between cached probes (10s window) may lag briefly.
 - `CARD` detection is Luhn + prefix format matching only; it does not perform PCI tokenization or issuer/network validation.
 - Detector coverage gaps still remain for arbitrary unlisted custom UPI handles, older non-standard EPIC formats, and non-prefixed secret formats.

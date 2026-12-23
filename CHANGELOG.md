@@ -2,6 +2,19 @@
 
 All notable changes to VaultProxy will be documented in this file.
 
+## [0.3.5] - 2026-12-23
+
+### Added — Provider DX, Performance, Vision Notes & Real-Use Gates
+- **Runnable Examples (`examples/`)**: Added copy-paste clients using synthetic data only and showing `X-Vault-Report` inspection:
+  - `examples/python_openai_sdk.py` (OpenAI Python SDK, streaming + `with_raw_response`)
+  - `examples/node_fetch.mjs` (Node.js 18+ native `fetch`)
+  - `examples/curl.sh` (non-streaming + SSE streaming)
+- **CLI First-Run DX (`vaultproxy/cli.py`)**: Added copy-paste next steps to `vaultproxy init` and `vaultproxy doctor`, plus `vaultproxy run --print-sdk-snippet {python,node,curl}`.
+- **Provider Compatibility (`docs/COMPATIBILITY.md`, `README.md`)**: Rewrote README Section 4 around `examples/` and documented why Azure OpenAI and native Anthropic `/v1/messages` differ along with the recommended gateway pattern.
+- **Per-Request Rule Cache (`vaultproxy/masking.py`)**: Added a bounded 256-entry cache cleared before `mask_payload()` returns (zero cross-request retention). On a 10-message synthetic payload with repeated text (`docs/baseline/latency_0_3_5.md`, Ryzen 7 7435HS), median masking latency dropped from `0.987 ms` to `0.196 ms` (`p95`: `1.769 ms` → `0.281 ms`).
+- **Soak Tooling & Gates (`scripts/load_check.py`, `scripts/soak.sh`, `docs/REAL_USE_GATES.md`)**: Added `--duration` soak mode, `--json-out` machine-readable summary (no PII), `scripts/soak.sh` wrapper, and the `docs/REAL_USE_GATES.md` checklist template.
+- **Docs & CI Hygiene**: Documented `/readyz` 10-second cache TTL in `docs/CONFIG.md`, highlighted OCR `0`/`O` and `1`/`l` failure modes next to metrics in `docs/VISION.md`, and added `tests/vision/conftest.py` so vision tests skip cleanly when optional extras are absent.
+
 ## [0.3.4] - 2026-12-23
 
 ### Added — Expanded Deterministic Detectors & Packaging Alignment
