@@ -178,11 +178,17 @@ def _is_scannable_scope(path: list[Any]) -> bool:
     return False
 
 
-def _match_whole_detector(text: str) -> Span | None:
+_MAX_REQUEST_RULE_CACHE = 256
+
+
+def _match_whole_detector(
+    text: str,
+    detector_fn: Any = None,
+) -> Span | None:
     """Return Span if rule detectors match the ENTIRE string from index 0 to len(text)."""
     if not text:
         return None
-    spans = run_rule_detectors(text)
+    spans = run_rule_detectors(text) if detector_fn is None else detector_fn(text)
     whole = [s for s in spans if s.start == 0 and s.end == len(text)]
     if not whole:
         return None
@@ -214,6 +220,16 @@ class MaskingEngine:
     ) -> tuple[dict[str, Any], bool, bool, int]:
         """Deep-walk request payload, scanning every string value, integer leaf, and dictionary key."""
         collected_strings: list[tuple[str, list[Any]]] = []
+        rule_cache: dict[str, list[Span]] = {}
+
+        def _detect_cached(text: str) -> list[Span]:
+            cached = rule_cache.get(text)
+            if cached is not None:
+                return cached
+            spans = run_rule_detectors(text)
+            if len(rule_cache) < _MAX_REQUEST_RULE_CACHE:
+                rule_cache[text] = spans
+            return spans
 
         def _is_vision_data_uri(k: str, v: Any, path: list[Any]) -> bool:
             return (
@@ -240,7 +256,7 @@ class MaskingEngine:
                         and isinstance(k, str)
                         and k not in STRUCTURAL_DICT_KEYS
                     ):
-                        span = _match_whole_detector(k)
+                        span = _match_whole_detector(k, _detect_cached)
                         if span is not None:
                             self.vault.get_or_create_token(k, span.type)
 
@@ -266,7 +282,7 @@ class MaskingEngine:
                 collected_strings.append((obj, path))
             elif isinstance(obj, int) and not isinstance(obj, bool):
                 if _is_scannable_scope(path):
-                    span = _match_whole_detector(str(obj))
+                    span = _match_whole_detector(str(obj), _detect_cached)
                     if span is not None:
                         self.vault.get_or_create_token(str(obj), span.type)
 
@@ -347,7 +363,7 @@ class MaskingEngine:
 
         masked_string_map: dict[int, str] = {}
         for idx, (str_val, _) in enumerate(collected_strings):
-            rule_spans = run_rule_detectors(str_val)
+            rule_spans = _detect_cached(str_val)
             gemma_spans = slm_spans_per_string[idx]
             all_spans = merge_spans(rule_spans + gemma_spans)
             masked_string_map[idx] = self.vault.mask_text(str_val, all_spans)
@@ -374,7 +390,7 @@ class MaskingEngine:
                         and isinstance(k, str)
                         and k not in STRUCTURAL_DICT_KEYS
                     ):
-                        span = _match_whole_detector(k)
+                        span = _match_whole_detector(k, _detect_cached)
                         if span is not None:
                             new_k = self.vault.get_or_create_token(k, span.type)
 
@@ -450,12 +466,13 @@ class MaskingEngine:
                 return m_val
             elif isinstance(obj, int) and not isinstance(obj, bool):
                 if _is_scannable_scope(path):
-                    span = _match_whole_detector(str(obj))
+                    span = _match_whole_detector(str(obj), _detect_cached)
                     if span is not None:
                         return self.vault.get_or_create_token(str(obj), span.type)
                 return obj
             return obj
 
         masked_payload = _reconstruct(body_json, [])
+        rule_cache.clear()
         return masked_payload, any_degraded, any_gemma_used, slm_chunks_count
 
