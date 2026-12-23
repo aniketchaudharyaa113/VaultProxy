@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vaultproxy"
-version = "0.3.4"
+version = "0.3.5"
 description = "Local-first, OpenAI-compatible privacy proxy for LLM apps focused on Indian data"
 readme = "README.md"
 requires-python = ">=3.10"
