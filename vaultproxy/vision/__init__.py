@@ -22,8 +22,11 @@ from vaultproxy.vision.pipeline import (
     VisionImageResult,
     VisionReport,
     VisionSecurityError,
+    has_inline_pdf_parts,
+    has_non_inspectable_non_text_parts,
     process_image_bytes,
     process_payload_images,
+    process_payload_images_async,
 )
 from vaultproxy.vision.qr_scan import QrScanFinding, scan_qr_codes
 from vaultproxy.vision.verify import VerificationResult, verify_masked_image
@@ -47,9 +50,12 @@ __all__ = [
     "detect_entities_in_segments",
     "extract_ocr_lines",
     "extract_text",
+    "has_inline_pdf_parts",
+    "has_non_inspectable_non_text_parts",
     "mask_image",
     "process_image_bytes",
     "process_payload_images",
+    "process_payload_images_async",
     "scan_prompt_injection",
     "scan_qr_codes",
     "verify_masked_image",

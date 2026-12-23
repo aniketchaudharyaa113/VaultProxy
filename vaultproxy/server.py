@@ -20,9 +20,9 @@ from vaultproxy.gemma_layer import GemmaLayerError, circuit_breaker
 from vaultproxy.health import is_authenticated_request
 from vaultproxy.health import router as health_router
 from vaultproxy.masking import (
+    PLACEHOLDER_INSTRUCTION,
     MaskingEngine,
     has_image_parts,
-    has_non_image_non_text_parts,
     has_non_text_parts,
 )
 from vaultproxy.metrics import (
@@ -32,6 +32,8 @@ from vaultproxy.metrics import (
 )
 from vaultproxy.report import create_vault_report_header
 from vaultproxy.restore import (
+    process_anthropic_sse_stream,
+    process_responses_sse_stream,
     process_sse_stream,
     restore_json_text,
     restore_text,
@@ -42,7 +44,9 @@ from vaultproxy.vision import (
     VisionError,
     VisionReport,
     VisionSecurityError,
-    process_payload_images,
+    has_inline_pdf_parts,
+    has_non_inspectable_non_text_parts,
+    process_payload_images_async,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -160,6 +164,9 @@ RESPONSE_DROP_HEADERS = HOP_BY_HOP_HEADERS | {
 PRODUCTION_ALLOWED_ROUTES = {
     ("POST", "/v1/chat/completions"),
     ("POST", "/chat/completions"),
+    ("POST", "/v1/responses"),
+    ("POST", "/responses"),
+    ("POST", "/v1/messages"),
     ("POST", "/v1/embeddings"),
     ("POST", "/embeddings"),
     ("GET", "/v1/models"),
@@ -168,6 +175,14 @@ PRODUCTION_ALLOWED_ROUTES = {
     ("GET", "/readyz"),
     ("GET", "/metrics"),
 }
+
+
+def _is_azure_deployment_chat_path(path: str) -> bool:
+    return (
+        path.startswith("/openai/deployments/")
+        and path.endswith("/chat/completions")
+        and len(path.split("/")) == 6
+    )
 
 _concurrency_semaphore: asyncio.Semaphore | None = None
 _concurrency_loop: asyncio.AbstractEventLoop | None = None
@@ -215,7 +230,12 @@ def _auth_error_response() -> JSONResponse:
 @app.middleware("http")
 async def production_route_filter(request: Request, call_next: Any) -> Response:
     if settings.VAULT_PROFILE.lower() == "production":
-        if (request.method.upper(), request.url.path) not in PRODUCTION_ALLOWED_ROUTES:
+        method = request.method.upper()
+        path = request.url.path
+        allowed = (method, path) in PRODUCTION_ALLOWED_ROUTES or (
+            method == "POST" and _is_azure_deployment_chat_path(path)
+        )
+        if not allowed:
             return JSONResponse(
                 status_code=404,
                 headers={"x-content-type-options": "nosniff"},
@@ -568,26 +588,37 @@ async def chat_completions(request: Request) -> Response:
             warning_header = None
             vision_report: VisionReport | None = None
             vision_degraded = False
+            vision_gemma_used = False
             skip_vision_uris = False
 
             if settings.VISION_ENABLED:
-                if has_non_image_non_text_parts(body_json):
+                if has_non_inspectable_non_text_parts(body_json):
                     if settings.effective_non_text_policy == "block":
                         raise HTTPException(
                             status_code=400,
-                            detail="Non-text content (input_audio, file) cannot be inspected for sensitive data in this profile.",
+                            detail="Non-text content (input_audio, non-PDF file) cannot be inspected for sensitive data in this profile.",
                         )
                     else:
                         warning_header = "Uninspected non-text content present"
 
-                if has_image_parts(body_json):
+                if has_image_parts(body_json) or has_inline_pdf_parts(body_json):
                     try:
-                        body_json, vision_report, vision_degraded = process_payload_images(
-                            body_json, vault
-                        )
+                        (
+                            body_json,
+                            vision_report,
+                            vision_degraded,
+                            vision_gemma_used,
+                        ) = await process_payload_images_async(body_json, vault)
                         skip_vision_uris = True
                         if vision_degraded:
-                            vision_warn = "Vision inspection degraded; image omitted"
+                            vision_warn = (
+                                "Face redaction unavailable; no face detector installed"
+                                if (
+                                    vision_report is not None
+                                    and vision_report.face_redaction == "unavailable"
+                                )
+                                else "Vision inspection degraded; image omitted"
+                            )
                             warning_header = (
                                 f"{warning_header}; {vision_warn}"
                                 if warning_header
@@ -630,6 +661,7 @@ async def chat_completions(request: Request) -> Response:
                 body_json, skip_vision_data_uris=skip_vision_uris
             )
             degraded = degraded or vision_degraded
+            gemma_used = gemma_used or vision_gemma_used
             counts = vault.type_counts
 
             if settings.DEMO_MODE:
@@ -789,6 +821,296 @@ async def chat_completions(request: Request) -> Response:
         if slot_held:
             sem.release()
             slot_held = False
+
+
+async def _proxy_generic_llm_post(
+    request: Request,
+    *,
+    upstream_url: str,
+    stream_mode: str,  # "chat" | "responses" | "anthropic"
+    inject_system_in_messages: bool,
+    extra_header_allowlist: tuple[str, ...] = (),
+    auth_style: str = "bearer",  # "bearer" | "anthropic" | "azure"
+    instruction_field: str | None = None,  # None | "instructions" | "system"
+) -> Response:
+    t0 = time.perf_counter()
+    req_id = str(uuid.uuid4())
+
+    if settings.VAULT_AUTH_TOKEN and not is_authenticated_request(request):
+        return _auth_error_response()
+
+    sem = get_concurrency_semaphore()
+    if sem.locked():
+        return JSONResponse(
+            status_code=429,
+            headers={"retry-after": "5"},
+            content={
+                "error": {
+                    "message": "Too many concurrent requests.",
+                    "type": "rate_limit_error",
+                }
+            },
+        )
+
+    await sem.acquire()
+    slot_held = True
+    try:
+        vault = RequestVault()
+        degraded = False
+        gemma_used = False
+        counts: dict[str, int] = {}
+        try:
+            _, body_json = await parse_and_validate_request_body(request)
+            if not isinstance(body_json, dict):
+                raise HTTPException(status_code=400, detail="Request body must be a JSON object.")
+
+            warning_header = None
+            vision_report: VisionReport | None = None
+            vision_degraded = False
+            vision_gemma_used = False
+            skip_vision_uris = False
+
+            if settings.VISION_ENABLED:
+                if has_non_inspectable_non_text_parts(body_json):
+                    if settings.effective_non_text_policy == "block":
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Non-text content (input_audio, non-PDF file) cannot be inspected for sensitive data in this profile.",
+                        )
+                    warning_header = "Uninspected non-text content present"
+                if has_image_parts(body_json) or has_inline_pdf_parts(body_json):
+                    try:
+                        (
+                            body_json,
+                            vision_report,
+                            vision_degraded,
+                            vision_gemma_used,
+                        ) = await process_payload_images_async(body_json, vault)
+                        skip_vision_uris = True
+                        if (
+                            vision_degraded
+                            and vision_report is not None
+                            and vision_report.face_redaction == "unavailable"
+                        ):
+                            face_warn = "Face redaction unavailable; no face detector installed"
+                            warning_header = (
+                                f"{warning_header}; {face_warn}"
+                                if warning_header
+                                else face_warn
+                            )
+                    except VisionClientError as vce:
+                        raise HTTPException(status_code=vce.status_code, detail=str(vce)) from vce
+                    except VisionSecurityError as vse:
+                        raise HTTPException(
+                            status_code=503,
+                            detail=f"VaultProxy fail-closed: {vse}",
+                        ) from vse
+                    except VisionError as ve:
+                        raise HTTPException(
+                            status_code=503,
+                            detail="VaultProxy fail-closed: Vision processing failure.",
+                        ) from ve
+            elif has_non_text_parts(body_json):
+                if settings.effective_non_text_policy == "block":
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Non-text content (image_url, input_audio, file) cannot be inspected for sensitive data in this profile.",
+                    )
+                warning_header = "Uninspected non-text content present"
+
+            engine = MaskingEngine(vault)
+            masked_body_json, deg, g_used, slm_chunks = await engine.mask_payload(
+                body_json,
+                skip_vision_data_uris=skip_vision_uris,
+                inject_system_in_messages=inject_system_in_messages,
+            )
+            degraded = deg or vision_degraded
+            gemma_used = g_used or vision_gemma_used
+
+            if vault.has_tokens and instruction_field:
+                existing = masked_body_json.get(instruction_field)
+                if isinstance(existing, str) and existing.strip():
+                    masked_body_json[instruction_field] = f"{existing}\n\n{PLACEHOLDER_INSTRUCTION}"
+                elif isinstance(existing, list):
+                    masked_body_json[instruction_field] = [
+                        *existing,
+                        {"type": "text", "text": PLACEHOLDER_INSTRUCTION},
+                    ]
+                else:
+                    masked_body_json[instruction_field] = PLACEHOLDER_INSTRUCTION
+
+            counts = vault.type_counts
+            masked_body = json.dumps(masked_body_json).encode("utf-8")
+        except HTTPException:
+            raise
+        except GemmaLayerError as gle:
+            raise HTTPException(
+                status_code=503,
+                detail=f"VaultProxy fail-closed: Gemma layer error in STRICT_MODE. {gle}",
+            ) from gle
+        except Exception as exc:
+            logger.error("Fail-closed masking error (%s)", type(exc).__name__)
+            raise HTTPException(
+                status_code=503,
+                detail="VaultProxy fail-closed: Internal masking failure.",
+            ) from exc
+
+        headers = {
+            k.lower(): v
+            for k, v in request.headers.items()
+            if k.lower() in (CLIENT_HEADER_ALLOWLIST | set(extra_header_allowlist))
+        }
+        headers["content-type"] = "application/json"
+        if settings.UPSTREAM_API_KEY:
+            if auth_style == "anthropic":
+                headers["x-api-key"] = settings.UPSTREAM_API_KEY
+            elif auth_style == "azure":
+                headers["api-key"] = settings.UPSTREAM_API_KEY
+            else:
+                headers["authorization"] = f"Bearer {settings.UPSTREAM_API_KEY}"
+
+        report_header = create_vault_report_header(
+            masked_counts=vault.type_counts,
+            degraded=degraded,
+            gemma_used=gemma_used,
+            slm_chunks=slm_chunks,
+            vision=vision_report.to_dict() if vision_report is not None else None,
+        )
+
+        client = get_httpx_client()
+        try:
+            req = client.build_request("POST", upstream_url, headers=headers, content=masked_body)
+            upstream_resp = await client.send(req, stream=True)
+            status_code = upstream_resp.status_code
+
+            resp_headers = clean_response_headers(upstream_resp.headers)
+            resp_headers["x-vault-report"] = report_header
+            if warning_header:
+                resp_headers["x-vault-warning"] = warning_header
+
+            if (
+                upstream_resp.headers.get("content-type", "")
+                .lower()
+                .startswith("text/event-stream")
+            ):
+                model_name = (
+                    body_json.get("model", "proxy-model")
+                    if isinstance(body_json, dict)
+                    else "proxy-model"
+                )
+
+                async def _stream_wrapper() -> AsyncGenerator[str, None]:
+                    try:
+                        if stream_mode == "responses":
+                            gen = process_responses_sse_stream(upstream_resp, vault)
+                        elif stream_mode == "anthropic":
+                            gen = process_anthropic_sse_stream(upstream_resp, vault)
+                        else:
+                            gen = process_sse_stream(upstream_resp, client, vault, model_name)
+                        async for chunk in gen:
+                            yield chunk
+                    finally:
+                        sem.release()
+                        ms = round((time.perf_counter() - t0) * 1000, 2)
+                        logger.info(
+                            json.dumps(
+                                {
+                                    "request_id": req_id,
+                                    "status": status_code,
+                                    "milliseconds": ms,
+                                    "counts": counts,
+                                    "degraded": degraded,
+                                    "strict": settings.STRICT_MODE,
+                                }
+                            )
+                        )
+                        record_request_metrics(
+                            ms / 1000.0,
+                            sum(counts.values()),
+                            degraded,
+                            circuit_breaker.state,
+                        )
+
+                slot_held = False
+                return StreamingResponse(
+                    _stream_wrapper(),
+                    status_code=upstream_resp.status_code,
+                    headers=resp_headers,
+                    media_type="text/event-stream",
+                )
+
+            content = await upstream_resp.aread()
+            await upstream_resp.aclose()
+            try:
+                resp_json = json.loads(content.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                restored_content = content
+            else:
+                restored_content = json.dumps(
+                    restore_json_payload(resp_json, vault)
+                ).encode("utf-8")
+
+            ms = round((time.perf_counter() - t0) * 1000, 2)
+            record_request_metrics(
+                ms / 1000.0, sum(counts.values()), degraded, circuit_breaker.state
+            )
+            return Response(
+                content=restored_content,
+                status_code=upstream_resp.status_code,
+                headers=resp_headers,
+                media_type=upstream_resp.headers.get("content-type"),
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="VaultProxy fail-closed: Upstream connection error.",
+            ) from exc
+    finally:
+        if slot_held:
+            sem.release()
+
+
+@app.post("/v1/responses")
+@app.post("/responses")
+async def openai_responses(request: Request) -> Response:
+    url = build_upstream_url(settings.UPSTREAM_BASE_URL, "responses")
+    return await _proxy_generic_llm_post(
+        request,
+        upstream_url=url,
+        stream_mode="responses",
+        inject_system_in_messages=False,
+        auth_style="bearer",
+        instruction_field="instructions",
+    )
+
+
+@app.post("/v1/messages")
+async def anthropic_messages(request: Request) -> Response:
+    url = build_upstream_url(settings.UPSTREAM_BASE_URL, "messages")
+    return await _proxy_generic_llm_post(
+        request,
+        upstream_url=url,
+        stream_mode="anthropic",
+        inject_system_in_messages=False,
+        extra_header_allowlist=("anthropic-version", "anthropic-beta"),
+        auth_style="anthropic",
+        instruction_field="system",
+    )
+
+
+@app.post("/openai/deployments/{deployment}/chat/completions")
+async def azure_openai_chat_completions(deployment: str, request: Request) -> Response:
+    base = settings.UPSTREAM_BASE_URL.rstrip("/")
+    url = f"{base}/openai/deployments/{deployment}/chat/completions"
+    if request.url.query:
+        url = f"{url}?{request.url.query}"
+    return await _proxy_generic_llm_post(
+        request,
+        upstream_url=url,
+        stream_mode="chat",
+        inject_system_in_messages=True,
+        auth_style="azure",
+    )
 
 
 

@@ -158,7 +158,8 @@ def test_windows_packaging():
     assert cmd.exists(), "Windows vaultproxy.cmd missing"
     assert winsw.exists(), "Windows winsw.xml missing"
 
-    assert "uv tool install vaultproxy" in ps1.read_text(encoding="utf-8")
+    assert "git+https://github.com/aniketchaudharyaa113/VaultProxy" in ps1.read_text(encoding="utf-8")
+    assert "uv tool install $RepoUrl" in ps1.read_text(encoding="utf-8")
     assert "vaultproxy" in cmd.read_text(encoding="utf-8")
     assert "<id>vaultproxy</id>" in winsw.read_text(encoding="utf-8")
 

@@ -32,6 +32,20 @@ SENDGRID_REGEX = re.compile(r"\bSG\.[a-zA-Z0-9_\-\.]{32,80}\b")
 TWILIO_REGEX = re.compile(r"\bSK[0-9a-fA-F]{32}\b")
 SENTRY_DSN_REGEX = re.compile(r"\bhttps:\/\/[a-f0-9]{32}@[a-zA-Z0-9_\.\-]+\/[0-9]+\b")
 
+# Official provider prefix citations:
+# - Cloudflare: cfk_, cfut_, cfat_ (https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
+# - Vercel: vcp_, vca_ (https://vercel.com/docs/rest-api/authentication)
+# - Groq: gsk_ (https://console.groq.com/docs/api-keys)
+# - xAI: xai- (https://docs.x.ai/)
+CLOUDFLARE_TOKEN_REGEX = re.compile(r"\b(?:cfk|cfut|cfat)_[A-Za-z0-9_\-]{30,}\b")
+VERCEL_TOKEN_REGEX = re.compile(r"\b(?:vcp|vca)_[A-Za-z0-9]{24,}\b")
+GROQ_API_KEY_REGEX = re.compile(r"\bgsk_[A-Za-z0-9]{24,}\b")
+XAI_API_KEY_REGEX = re.compile(r"\bxai-[A-Za-z0-9_\-]{24,}\b")
+AZURE_CONN_STRING_REGEX = re.compile(
+    r"DefaultEndpointsProtocol=https?;AccountName=[^;\s]+;AccountKey=[A-Za-z0-9+/=]{32,}(?:;[^\s\"'<>]*)?",
+    re.IGNORECASE,
+)
+
 # Infrastructure & Private Keys
 PRIVATE_KEY_REGEX = re.compile(
     r"-----BEGIN (?:[A-Z0-9_\- ]+ )?PRIVATE KEY(?: BLOCK)?-----"
@@ -257,6 +271,11 @@ def detect_secrets(text: str) -> list[Span]:
         SENDGRID_REGEX,
         TWILIO_REGEX,
         SENTRY_DSN_REGEX,
+        CLOUDFLARE_TOKEN_REGEX,
+        VERCEL_TOKEN_REGEX,
+        GROQ_API_KEY_REGEX,
+        XAI_API_KEY_REGEX,
+        AZURE_CONN_STRING_REGEX,
         PRIVATE_KEY_REGEX,
         OPENSSH_KEY_REGEX,
         PGP_PRIVATE_KEY_REGEX,

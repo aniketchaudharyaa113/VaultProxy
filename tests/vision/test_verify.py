@@ -81,6 +81,8 @@ def test_verify_errors_and_leaks_fail_closed_in_strict_mode():
 
     # 1. Verifier throws error in STRICT_MODE=True -> 503 fail closed
     with patch.object(settings, "VISION_ENABLED", True), patch.object(
+        settings, "VISION_REDACT_FACES", False
+    ), patch.object(
         settings, "VISION_SELF_VERIFY", True
     ), patch.object(settings, "STRICT_MODE", True), patch(
         "vaultproxy.vision.pipeline.verify_masked_image",
@@ -92,6 +94,8 @@ def test_verify_errors_and_leaks_fail_closed_in_strict_mode():
 
     # 2. Verifier reports residual leak > 0 in STRICT_MODE=True -> 503 fail closed
     with patch.object(settings, "VISION_ENABLED", True), patch.object(
+        settings, "VISION_REDACT_FACES", False
+    ), patch.object(
         settings, "VISION_SELF_VERIFY", True
     ), patch.object(settings, "STRICT_MODE", True), patch(
         "vaultproxy.vision.pipeline.mask_image",

@@ -262,3 +262,198 @@ async def process_sse_stream(
             r.flush()
         await upstream_resp.aclose()
 
+
+async def process_responses_sse_stream(
+    upstream_resp: Any, vault: RequestVault
+) -> AsyncGenerator[str, None]:
+    """Restore split ``[TYPE_N]`` placeholders across OpenAI ``/v1/responses`` SSE events."""
+    restorers: dict[tuple[str, int, int, str], StreamRestorer] = {}
+    line_buffer = ""
+
+    def get_r(item_id: str, out_idx: int, c_idx: int, field: str, json_esc: bool = False) -> StreamRestorer:
+        key = (item_id, out_idx, c_idx, field)
+        if key not in restorers:
+            restorers[key] = StreamRestorer(vault, json_escape=json_esc)
+        return restorers[key]
+
+    def _flush_all_events() -> list[str]:
+        out: list[str] = []
+        for (item_id, out_idx, c_idx, field), r in restorers.items():
+            leftover = r.flush()
+            if not leftover:
+                continue
+            ev_type = (
+                "response.function_call_arguments.delta"
+                if field == "arguments"
+                else "response.output_text.delta"
+            )
+            payload = {
+                "type": ev_type,
+                "item_id": item_id,
+                "output_index": out_idx,
+                "content_index": c_idx,
+                "delta": leftover,
+            }
+            out.append(f"event: {ev_type}\ndata: {json.dumps(payload)}\n\n")
+        return out
+
+    def _handle_line(line_str: str) -> list[str]:
+        if not line_str:
+            return []
+        if line_str.startswith("event:"):
+            return [f"{line_str}\n"]
+        if not line_str.startswith("data:"):
+            return [f"{line_str}\n\n"]
+        payload = line_str[5:].strip()
+        if payload == "[DONE]":
+            return [*_flush_all_events(), "data: [DONE]\n\n"]
+        try:
+            obj = json.loads(payload)
+        except (json.JSONDecodeError, ValueError):
+            return [f"data: {payload}\n\n"]
+        if not isinstance(obj, dict):
+            return [f"data: {json.dumps(obj)}\n\n"]
+
+        ev_type = str(obj.get("type", ""))
+        item_id = str(obj.get("item_id", ""))
+        out_idx = int(obj.get("output_index", 0)) if isinstance(obj.get("output_index", 0), int) else 0
+        c_idx = int(obj.get("content_index", 0)) if isinstance(obj.get("content_index", 0), int) else 0
+
+        if ev_type == "response.output_text.delta" and isinstance(obj.get("delta"), str):
+            obj["delta"] = get_r(item_id, out_idx, c_idx, "text", False).feed(obj["delta"])
+            return [f"data: {json.dumps(obj)}\n\n"]
+        if ev_type == "response.function_call_arguments.delta" and isinstance(obj.get("delta"), str):
+            obj["delta"] = get_r(item_id, out_idx, c_idx, "arguments", True).feed(obj["delta"])
+            return [f"data: {json.dumps(obj)}\n\n"]
+        if ev_type in ("response.output_text.done", "response.function_call_arguments.done"):
+            flushed = _flush_all_events()
+            if isinstance(obj.get("text"), str):
+                obj["text"] = restore_text(obj["text"], vault)
+            if isinstance(obj.get("arguments"), str):
+                obj["arguments"] = restore_json_text(obj["arguments"], vault)
+            return [*flushed, f"data: {json.dumps(obj)}\n\n"]
+        if ev_type == "response.completed":
+            flushed = _flush_all_events()
+            return [*flushed, f"data: {json.dumps(_restore_nested_strings(obj, vault))}\n\n"]
+        return [f"data: {json.dumps(obj)}\n\n"]
+
+    try:
+        async for chunk in upstream_resp.aiter_bytes():
+            line_buffer += chunk.decode("utf-8", errors="replace")
+            lines = line_buffer.split("\n")
+            line_buffer = lines.pop()
+            for line in lines:
+                for ev in _handle_line(line.strip()):
+                    yield ev
+        if line_buffer.strip():
+            for ev in _handle_line(line_buffer.strip()):
+                yield ev
+        for ev in _flush_all_events():
+            yield ev
+    except Exception as exc:
+        logger.warning("Responses SSE stream interrupted (%s)", type(exc).__name__)
+        for ev in _flush_all_events():
+            yield ev
+        yield f"data: {json.dumps({'error': {'message': f'Stream error: {type(exc).__name__}', 'type': 'stream_error'}})}\n\n"
+    finally:
+        for r in restorers.values():
+            r.flush()
+        await upstream_resp.aclose()
+
+
+async def process_anthropic_sse_stream(
+    upstream_resp: Any, vault: RequestVault
+) -> AsyncGenerator[str, None]:
+    """Restore split ``[TYPE_N]`` placeholders across Anthropic ``/v1/messages`` SSE events."""
+    restorers: dict[tuple[int, str], StreamRestorer] = {}
+    line_buffer = ""
+
+    def get_r(idx: int, field: str, json_esc: bool = False) -> StreamRestorer:
+        key = (idx, field)
+        if key not in restorers:
+            restorers[key] = StreamRestorer(vault, json_escape=json_esc)
+        return restorers[key]
+
+    def _flush_index(target_idx: int | None = None) -> list[str]:
+        out: list[str] = []
+        for (idx, field), r in list(restorers.items()):
+            if target_idx is not None and idx != target_idx:
+                continue
+            leftover = r.flush()
+            if not leftover:
+                continue
+            delta: dict[str, Any] = (
+                {"type": "input_json_delta", "partial_json": leftover}
+                if field == "input_json"
+                else {"type": "text_delta", "text": leftover}
+            )
+            payload = {"type": "content_block_delta", "index": idx, "delta": delta}
+            out.append(f"event: content_block_delta\ndata: {json.dumps(payload)}\n\n")
+        return out
+
+    def _handle_line(line_str: str) -> list[str]:
+        if not line_str:
+            return []
+        if line_str.startswith("event:"):
+            return [f"{line_str}\n"]
+        if not line_str.startswith("data:"):
+            return [f"{line_str}\n\n"]
+        payload = line_str[5:].strip()
+        try:
+            obj = json.loads(payload)
+        except (json.JSONDecodeError, ValueError):
+            return [f"data: {payload}\n\n"]
+        if not isinstance(obj, dict):
+            return [f"data: {json.dumps(obj)}\n\n"]
+
+        ev_type = str(obj.get("type", ""))
+        idx = int(obj.get("index", 0)) if isinstance(obj.get("index", 0), int) else 0
+
+        if ev_type == "content_block_delta" and isinstance(obj.get("delta"), dict):
+            delta = obj["delta"]
+            if delta.get("type") == "text_delta" and isinstance(delta.get("text"), str):
+                delta["text"] = get_r(idx, "text", False).feed(delta["text"])
+            elif delta.get("type") == "input_json_delta" and isinstance(delta.get("partial_json"), str):
+                delta["partial_json"] = get_r(idx, "input_json", True).feed(delta["partial_json"])
+            return [f"data: {json.dumps(obj)}\n\n"]
+        if ev_type == "content_block_stop":
+            return [*_flush_index(idx), f"data: {json.dumps(obj)}\n\n"]
+        if ev_type == "message_stop":
+            return [*_flush_index(None), f"data: {json.dumps(obj)}\n\n"]
+        return [f"data: {json.dumps(obj)}\n\n"]
+
+    try:
+        async for chunk in upstream_resp.aiter_bytes():
+            line_buffer += chunk.decode("utf-8", errors="replace")
+            lines = line_buffer.split("\n")
+            line_buffer = lines.pop()
+            for line in lines:
+                for ev in _handle_line(line.strip()):
+                    yield ev
+        if line_buffer.strip():
+            for ev in _handle_line(line_buffer.strip()):
+                yield ev
+        for ev in _flush_index(None):
+            yield ev
+    except Exception as exc:
+        logger.warning("Anthropic SSE stream interrupted (%s)", type(exc).__name__)
+        for ev in _flush_index(None):
+            yield ev
+        yield f"data: {json.dumps({'type': 'error', 'error': {'type': 'stream_error', 'message': type(exc).__name__}})}\n\n"
+    finally:
+        for r in restorers.values():
+            r.flush()
+        await upstream_resp.aclose()
+
+
+def _restore_nested_strings(obj: Any, vault: RequestVault, parent_key: str = "") -> Any:
+    if isinstance(obj, dict):
+        return {k: _restore_nested_strings(v, vault, k) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_restore_nested_strings(item, vault, parent_key) for item in obj]
+    if isinstance(obj, str):
+        if parent_key in ("arguments", "partial_json"):
+            return restore_json_text(obj, vault)
+        return restore_text(obj, vault)
+    return obj
+

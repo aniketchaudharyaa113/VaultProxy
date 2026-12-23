@@ -55,15 +55,27 @@ class Settings(BaseSettings):
     REQUEST_TIMEOUT_SECONDS: float = 60.0  # Max total request execution timeout in seconds
     MAX_CONCURRENT_REQUESTS: int = 50  # Max concurrent in-flight requests before HTTP 429
 
+    # Locale packs for rule detectors (comma-separated, e.g. 'in,global' or 'all')
+    VAULT_LOCALES: str = "in,global"
+
     # Optional exact-match allowlist / denylist (comma-separated literal values)
     VAULT_ALLOWLIST_EXACT: str = ""
     VAULT_DENYLIST_EXACT: str = ""
 
+    # Optional Presidio detector backend (default OFF; requires [presidio] extra)
+    PRESIDIO_ENABLED: bool = False
+
     # Antardhan Vision Masking (default OFF)
     VISION_ENABLED: bool = False
     VISION_OCR_BACKEND: str = "rapidocr"
+    VISION_OCR_LANGS: str = ""
     VISION_SELF_VERIFY: bool = True
     VISION_QR_SCAN: bool = True
+    VISION_REDACT_QR: bool = True
+    VISION_LABEL_REDACTION: bool = True
+    VISION_REDACT_FACES: bool = True
+    VISION_REDACT_SIGNATURES: bool = True
+    VISION_CONCURRENCY_LIMIT: int = 2
     VISION_MAX_IMAGE_BYTES: int = 5242880  # 5MB max decoded image size
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -130,7 +142,12 @@ class Settings(BaseSettings):
             raise ValueError("VISION_MAX_IMAGE_BYTES must be positive.")
         return v
 
-    @field_validator("MAX_BODY_BYTES", "MAX_CONCURRENT_REQUESTS", "GEMMA_CONCURRENCY_LIMIT")
+    @field_validator(
+        "MAX_BODY_BYTES",
+        "MAX_CONCURRENT_REQUESTS",
+        "GEMMA_CONCURRENCY_LIMIT",
+        "VISION_CONCURRENCY_LIMIT",
+    )
     @classmethod
     def validate_positive_ints(cls, v: int, info: object) -> int:
         field_name = getattr(info, "field_name", "value")

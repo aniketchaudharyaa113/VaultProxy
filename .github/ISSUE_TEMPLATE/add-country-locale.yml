@@ -1,0 +1,35 @@
+name: Add country locale detector pack
+description: Propose a verified national ID or tax identifier detector pack
+title: "[Locale] Add <COUNTRY> detector: <ENTITY>"
+labels: ["good first issue", "detectors", "enhancement"]
+body:
+  - type: input
+    id: locale
+    attributes:
+      label: Locale code
+      description: ISO 3166-1 alpha-2 lowercase code (e.g. jp, fr, de, mx)
+      placeholder: jp
+    validations:
+      required: true
+  - type: input
+    id: official_source
+    attributes:
+      label: Official specification URL
+      description: Link to government or standards-body documentation for the format and checksum
+      placeholder: https://...
+    validations:
+      required: true
+  - type: textarea
+    id: validation_rule
+    attributes:
+      label: Format, checksum, or context-word rule
+      description: Specify exact regex layout, check-digit algorithm (if one exists), or required context words (if no checksum exists).
+    validations:
+      required: true
+  - type: textarea
+    id: samples
+    attributes:
+      label: Synthetic positive and hard-negative examples (FAKE DATA ONLY)
+      description: Provide at least 3 valid synthetic examples and 3 hard-negative lookalikes. Never submit real personal data.
+    validations:
+      required: true

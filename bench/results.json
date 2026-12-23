@@ -66,7 +66,7 @@
       "tp": 126,
       "fp": 0,
       "fn": 0,
-      "mean_latency_ms": 0.07
+      "mean_latency_ms": 0.23
     },
     "false_positives": [],
     "false_negatives": []
@@ -137,7 +137,7 @@
       "tp": 9,
       "fp": 0,
       "fn": 0,
-      "mean_latency_ms": 0.05
+      "mean_latency_ms": 0.12
     },
     "false_positives": [],
     "false_negatives": []
@@ -208,7 +208,7 @@
       "tp": 37,
       "fp": 0,
       "fn": 0,
-      "mean_latency_ms": 0.04
+      "mean_latency_ms": 0.1
     },
     "false_positives": [],
     "false_negatives": []
@@ -295,7 +295,7 @@
       "tp": 21,
       "fp": 0,
       "fn": 0,
-      "mean_latency_ms": 0.04
+      "mean_latency_ms": 0.08
     },
     "false_positives": [],
     "false_negatives": []
@@ -365,6 +365,6 @@
     "tp": 126,
     "fp": 0,
     "fn": 0,
-    "mean_latency_ms": 0.07
+    "mean_latency_ms": 0.23
   }
 }
