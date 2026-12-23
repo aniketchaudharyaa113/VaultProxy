@@ -13,6 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY pyproject.toml README.md ./
 COPY vaultproxy/ ./vaultproxy/
+COPY demo/ ./demo/
+COPY bench/ ./bench/
 
 ARG INSTALL_VISION=true
 
