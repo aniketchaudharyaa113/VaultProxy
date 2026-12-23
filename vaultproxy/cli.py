@@ -61,6 +61,12 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--workers", type=int, default=1, help="Number of worker processes (default: 1)"
     )
+    run_parser.add_argument(
+        "--print-sdk-snippet",
+        choices=("python", "node", "curl"),
+        default=None,
+        help="Print a minimal client snippet for python, node, or curl and exit",
+    )
 
     # 2. init
     subparsers.add_parser(
@@ -154,7 +160,12 @@ GEMMA_MODEL=gemma2:2b
 STRICT_MODE=false
 """
     env_path.write_text(template, encoding="utf-8")
-    print(f"[PASS] Generated .env with a secure random token (path: {env_path.resolve()})")
+    print(f"{_tag('PASS')} Generated .env with a secure random token (path: {env_path.resolve()})")
+    print("\nNext steps:")
+    print("  1. Set UPSTREAM_BASE_URL (and UPSTREAM_API_KEY if needed) in .env")
+    print("  2. Check setup:  vaultproxy doctor")
+    print("  3. Start proxy:  vaultproxy run --port 8000")
+    print("  4. SDK snippet:  vaultproxy run --print-sdk-snippet python")
     return 0
 
 
@@ -620,6 +631,9 @@ async def run_doctor(port: int = 8000) -> int:
     print("--------------------------------------")
     if all_ok:
         print("Doctor Result: PASS (System ready for VaultProxy)")
+        print(f"Next: vaultproxy run --port {port}  (or print a client snippet: vaultproxy run --print-sdk-snippet python)")
+        if settings.DEMO_MODE:
+            print(f"Demo Workbench: http://127.0.0.1:{port}/demo/console/")
         return 0
     else:
         print("Doctor Result: ISSUES FOUND (See fix hints above)")
@@ -630,7 +644,42 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return asyncio.run(run_doctor(port=args.port))
 
 
+_SDK_SNIPPETS: dict[str, str] = {
+    "python": """from openai import OpenAI
+
+client = OpenAI(base_url="http://{host}:{port}/v1", api_key="local-dev-token")
+raw = client.chat.completions.with_raw_response.create(
+    model="gpt-4o",
+    messages=[{{"role": "user", "content": "Sample PAN ABCPB1234F"}}],
+)
+print("X-Vault-Report:", raw.headers.get("x-vault-report"))
+print(raw.parse().choices[0].message.content)
+""",
+    "node": """const res = await fetch("http://{host}:{port}/v1/chat/completions", {{
+  method: "POST",
+  headers: {{ "Content-Type": "application/json" }},
+  body: JSON.stringify({{
+    model: "gpt-4o",
+    messages: [{{ role: "user", content: "Sample PAN ABCPB1234F" }}],
+  }}),
+}});
+console.log("X-Vault-Report:", res.headers.get("x-vault-report"));
+console.log(await res.json());
+""",
+    "curl": """curl -i -X POST http://{host}:{port}/v1/chat/completions \\
+  -H "Content-Type: application/json" \\
+  -d '{{"model":"gpt-4o","messages":[{{"role":"user","content":"Sample PAN ABCPB1234F"}}]}}'
+""",
+}
+
+
 def cmd_run(args: argparse.Namespace) -> int:
+    snippet_lang = getattr(args, "print_sdk_snippet", None)
+    if snippet_lang:
+        template = _SDK_SNIPPETS[snippet_lang]
+        print(template.format(host=args.host, port=args.port), end="")
+        return 0
+
     import uvicorn
 
     if args.upstream:

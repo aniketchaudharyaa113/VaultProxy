@@ -128,3 +128,17 @@ def test_python_m_vaultproxy_exec():
     )
     assert proc.returncode == 0
     assert f"vaultproxy {__version__}" in proc.stdout
+
+
+@pytest.mark.parametrize("lang,marker", [
+    ("python", "OpenAI("),
+    ("node", "fetch("),
+    ("curl", "curl -i -X POST"),
+])
+def test_cli_run_print_sdk_snippet(lang, marker, capsys):
+    ret = main(["run", "--host", "127.0.0.1", "--port", "9000", "--print-sdk-snippet", lang])
+    assert ret == 0
+    out = capsys.readouterr().out
+    assert marker in out
+    assert "127.0.0.1:9000" in out
+    assert "ABCPB1234F" in out
