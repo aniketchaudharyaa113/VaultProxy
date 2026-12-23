@@ -128,3 +128,21 @@ def test_secret_types_named_in_readme_have_detector_tests(readme_path: str = "RE
     assert ("github_" in detectors_test_content and "pat_" in detectors_test_content) or "github_pat_" in detectors_test_content
     # JWT check
     assert "JWT" in detectors_test_content
+
+
+def test_readme_no_unpublished_registry_install_commands(readme_path: str = "README.md"):
+    """Ensure README.md does not advertise bare PyPI/npm install commands before publishing."""
+    content = Path(readme_path).read_text(encoding="utf-8")
+    forbidden_commands = [
+        r"(?m)^\s*pip install vaultproxy(?:\[[^\]]+\])?\s*$",
+        r"(?m)^\s*pipx install vaultproxy\s*$",
+        r"(?m)^\s*uv tool install vaultproxy\s*$",
+        r"(?m)^\s*npm install -g vaultproxy\s*$",
+        r"(?m)^\s*npx vaultproxy\b",
+        r"(?m)^\s*brew install aniketchaudharyaa113/tap/vaultproxy\s*$",
+        r"`yay -S vaultproxy`",
+    ]
+    hits = [pat for pat in forbidden_commands if re.search(pat, content)]
+    assert not hits, (
+        f"README.md contains unpublished package-registry install commands matching: {hits}"
+    )

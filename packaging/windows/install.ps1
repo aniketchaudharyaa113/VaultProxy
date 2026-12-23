@@ -10,16 +10,18 @@ $hasPython = Get-Command python -ErrorAction SilentlyContinue
 $hasUv = Get-Command uv -ErrorAction SilentlyContinue
 $hasPipx = Get-Command pipx -ErrorAction SilentlyContinue
 
+$RepoUrl = "git+https://github.com/aniketchaudharyaa113/VaultProxy"
+
 if ($hasUv) {
-    Write-Host "[INFO] Detected uv. Installing VaultProxy via uv tool..." -ForegroundColor Green
-    uv tool install vaultproxy
+    Write-Host "[INFO] Detected uv. Installing VaultProxy from GitHub via uv tool..." -ForegroundColor Green
+    uv tool install $RepoUrl
 } elseif ($hasPipx) {
-    Write-Host "[INFO] Detected pipx. Installing VaultProxy via pipx..." -ForegroundColor Green
-    pipx install vaultproxy
+    Write-Host "[INFO] Detected pipx. Installing VaultProxy from GitHub via pipx..." -ForegroundColor Green
+    pipx install $RepoUrl
 } elseif ($hasPython) {
-    Write-Host "[INFO] Detected Python. Installing VaultProxy via pip..." -ForegroundColor Green
+    Write-Host "[INFO] Detected Python. Installing VaultProxy from GitHub via pip..." -ForegroundColor Green
     python -m pip install --upgrade pip
-    python -m pip install vaultproxy
+    python -m pip install $RepoUrl
 } else {
     Write-Host "[FAIL] Python 3.10+ or uv is required to install VaultProxy on Windows." -ForegroundColor Red
     Write-Host "Please install Python from https://www.python.org/ or uv from https://astral.sh/uv"

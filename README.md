@@ -18,8 +18,8 @@ Restores sensitive entities in real time on streaming and non-streaming model re
 
 ### What it does not do:
 - Does not scrub background context, semantic clues, or unmasked identifying details in prompt prose (such as job titles, dates, or relationship references).
-- Does not assure 100% detection inside images when **Antardhan vision masking** is enabled: OCR accuracy depends on font clarity/resolution, faces/handwriting/unstructured image text are not redacted, and QR/prompt-injection checks are heuristic pattern-matching rather than ML classifiers or threat-intelligence feeds.
-- Does not translate non-standard vendor APIs (Azure OpenAI deployment-based endpoints and native Anthropic `/v1/messages` APIs are not supported).
+- Does not assure 100% detection inside images when **Antardhan vision masking** is enabled: OCR accuracy depends on font clarity/resolution, faces require an available OpenCV Haar cascade XML (`VAULT_FACE_CASCADE_PATH`; when missing, `STRICT_MODE=true` blocks with HTTP 503 and non-strict mode reports `degraded=true` with `vision.face_redaction="unavailable"`), and QR/prompt-injection checks are heuristic pattern-matching rather than ML classifiers or threat-intelligence feeds.
+- Does not translate between vendor schemas (the `/v1/responses`, Anthropic `/v1/messages`, and Azure OpenAI deployment pass-through routes are tested with mocked upstreams, not live vendor APIs).
 - Does not provide TLS termination or cryptographic access isolation on its own (runs over plain HTTP on `127.0.0.1`; using it does not make an application legally compliant).
 
 ---
@@ -113,39 +113,39 @@ VaultProxy can be installed across **Linux**, **macOS**, and **Windows** via you
 
 #### Step 1: Install
 
-**Option A: Universal CLI Tools (`pipx` / `uv` / `pip`)**
+> **Install note (checked 23 Dec 2026):** `vaultproxy` is not yet published on PyPI, npm, Homebrew tap, or AUR. Install directly from GitHub until published.
+
+**Option A: Universal CLI Tools (`pipx` / `uv` / `pip` from GitHub)**
 ```bash
 # Isolated application install (Recommended)
-pipx install vaultproxy
+pipx install git+https://github.com/aniketchaudharyaa113/VaultProxy
 # Or with uv tool (Fastest)
-uv tool install vaultproxy
+uv tool install git+https://github.com/aniketchaudharyaa113/VaultProxy
 # Or standard pip
-pip install vaultproxy
+pip install git+https://github.com/aniketchaudharyaa113/VaultProxy
+# Optional Antardhan vision masking extras:
+pip install "vaultproxy[vision] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
 ```
 
-**Option B: Node.js / Web Developers (`npx` / `npm`)**
+**Option B: Node.js / Web Developers (local wrapper from clone)**
+The npm package is not yet published on npm (checked 23 Dec 2026). After installing the Python package above, run the bundled launcher from a clone:
 ```bash
-# Zero-install direct execution:
-npx vaultproxy run
-# Or global npm install:
-npm install -g vaultproxy
+git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
+node VaultProxy/packaging/npm/bin/vaultproxy.js run
 ```
 
 **Option C: macOS (Homebrew)**
-```bash
-brew install aniketchaudharyaa113/tap/vaultproxy
-brew services start vaultproxy
-```
+No published Homebrew tap exists yet; a local formula template is maintained at [`packaging/homebrew/vaultproxy.rb`](packaging/homebrew/vaultproxy.rb). On macOS, install with Option A (`pipx`, `uv`, or `pip` from GitHub).
 
 **Option D: Windows (PowerShell)**
 ```powershell
 .\packaging\windows\install.ps1
 ```
 
-**Option E: Linux Native Packaging (Arch, Debian/Ubuntu, Fedora)**
-- **Arch Linux**: `yay -S vaultproxy` (or build via `cd packaging/arch && makepkg -si`)
-- **Debian / Ubuntu**: `sudo apt install -y ./dist/vaultproxy_0.3.5_all.deb` (build via `python packaging/build_deb.py`)
-- **Fedora / RHEL**: `sudo dnf install -y ./dist/rpmbuild/RPMS/noarch/vaultproxy-0.3.5-1*.rpm` (build via `python packaging/build_rpm.py`)
+**Option E: Linux Native Packaging (Arch, Debian/Ubuntu, Fedora — built locally)**
+- **Arch Linux** *(not yet on AUR)*: build locally via `cd packaging/arch && makepkg -si`
+- **Debian / Ubuntu**: build locally via `python packaging/build_deb.py`, then `sudo apt install -y ./dist/vaultproxy_0.3.5_all.deb`
+- **Fedora / RHEL**: build locally via `python packaging/build_rpm.py`, then `sudo dnf install -y ./dist/rpmbuild/RPMS/noarch/vaultproxy-0.3.5-1*.rpm`
 - See [`docs/PACKAGING.md`](docs/PACKAGING.md) for full instructions, automated builds, and background daemon services.
 
 #### Step 2: Initialize Configuration
@@ -323,8 +323,9 @@ VaultProxy standardizes routing across common base URL shapes verified in check 
 | Bare host | `http://127.0.0.1:8001` | `http://127.0.0.1:8001/v1/chat/completions` | Supported |
 | With `/v1` suffix | `http://127.0.0.1:8001/v1` | `http://127.0.0.1:8001/v1/chat/completions` | Supported |
 | Custom prefix | `http://127.0.0.1:8001/rootapi` | `http://127.0.0.1:8001/rootapi/chat/completions` | Supported |
-| Azure OpenAI | `https://{resource}.openai.azure.com` | Deployment-based paths and `api-key` header | Unsupported |
-| Anthropic native | `https://api.anthropic.com` | Requires `/v1/messages` and `x-api-key` header | Unsupported |
+| Azure OpenAI | `https://{resource}.openai.azure.com` | `/openai/deployments/{deployment}/chat/completions` (`api-key` header, query preserved) | Supported *(tested with mocks)* |
+| Anthropic native | `https://api.anthropic.com` | `/v1/messages` (`x-api-key`, `anthropic-version` headers, `system` injection) | Supported *(tested with mocks)* |
+| OpenAI Responses | `https://api.openai.com/v1` | `/v1/responses` (SSE + JSON restore, `instructions` injection) | Supported *(tested with mocks)* |
 
 ---
 
@@ -366,9 +367,17 @@ Generated from `vaultproxy.config.Settings`:
 | `MAX_CONCURRENT_REQUESTS` | `50` | Maximum concurrent in-flight requests before HTTP 429 |
 | `VISION_ENABLED` | `False` | Enable Antardhan vision masking on image inputs |
 | `VISION_OCR_BACKEND` | `rapidocr` | Local OCR backend (`rapidocr`, `tesseract`, `easyocr`, or `auto`) |
+| `VISION_OCR_LANGS` | `""` | Optional OCR language override (empty auto-selects from `VAULT_LOCALES`) |
 | `VISION_SELF_VERIFY` | `True` | Re-run OCR on masked images to measure residual leak rate |
 | `VISION_QR_SCAN` | `True` | Decode and heuristically flag QR code payloads inside images |
+| `VISION_REDACT_QR` | `True` | Black out detected QR code regions on images |
+| `VISION_LABEL_REDACTION` | `True` | Redact labeled Name, Address, and DOB fields in OCR output |
+| `VISION_REDACT_FACES` | `True` | Redact detected faces/ID-photo boxes when Haar cascade XML is available |
+| `VISION_REDACT_SIGNATURES` | `True` | Redact signature ink strokes anchored near signature labels |
+| `VISION_CONCURRENCY_LIMIT` | `2` | Maximum concurrent image/PDF inspection tasks offloaded off the event loop |
 | `VISION_MAX_IMAGE_BYTES` | `5242880` | Maximum decoded image size in bytes (5MB) |
+| `VAULT_LOCALES` | `in,global` | Comma-separated detector locale packs (e.g. `in,global`, `us,eu`, or `all`) |
+| `PRESIDIO_ENABLED` | `False` | Enable optional Microsoft Presidio detector backend (requires `[presidio]` extra) |
 | `VAULT_ALLOWLIST_EXACT` | `""` | Comma-separated exact strings excluded from rule masking |
 | `VAULT_DENYLIST_EXACT` | `""` | Comma-separated exact strings always masked as `DENYLIST` |
 
@@ -430,26 +439,39 @@ SECRET:   AKIA access keys, ghp_ tokens, github_pat_ tokens, and JWT strings
 
 ```text
 Detector probes (informational):
-MISSED PAN lower              []
-MISSED PAN spaced             []
+CAUGHT PAN lower              ['PAN']
+CAUGHT PAN spaced             ['PAN']
 CAUGHT Aadhaar spaced         ['AADHAAR']
-MISSED Aadhaar dotted         []
-MISSED Aadhaar newline        []
-MISSED Aadhaar Arabic-Indic   []
-MISSED Aadhaar full-width     []
-MISSED Mobile 91              []
-MISSED Mobile dots            []
-MISSED UPI @apl               []
-MISSED UPI @ptsbi             []
-MISSED sk- key                []
-MISSED Google key             []
-MISSED Slack                  []
-MISSED Stripe                 []
+CAUGHT Aadhaar dotted         ['AADHAAR', 'MAC']
+CAUGHT Aadhaar newline        ['AADHAAR']
+CAUGHT Aadhaar Arabic-Indic   ['AADHAAR']
+CAUGHT Aadhaar full-width     ['AADHAAR']
+CAUGHT Mobile 91              ['MOBILE']
+CAUGHT Mobile dots            ['MOBILE']
+CAUGHT UPI @apl               ['UPI_ID']
+CAUGHT UPI @ptsbi             ['UPI_ID']
+CAUGHT sk- key                ['SECRET']
+CAUGHT Google key             ['SECRET']
+CAUGHT Slack                  ['SECRET']
+CAUGHT Stripe                 ['SECRET']
 MISSED Private key            []
-CAUGHT DB URL                 ['EMAIL']
-MISSED Card                   []
-MISSED GSTIN                  []
+CAUGHT DB URL                 ['EMAIL', 'SECRET']
+CAUGHT Card                   ['CARD']
+CAUGHT GSTIN                  ['GSTIN']
 ```
+
+Additional known misses and limits:
+- `Aadhaar dotted` also produces a lower-priority `MAC` candidate (`0.95`); `merge_spans` keeps `AADHAAR` (`1.0`).
+- Unicode combining marks (e.g., `A\u0301BCPB1234F`) and confusable scripts outside the explicit Cyrillic/Greek visual lookalike table (e.g., Armenian or Cherokee homoglyphs).
+- A zero-width character placed strictly *between* a word and an identifier (`my\u200bABCPB1234F`) removes the word boundary after stripping format characters.
+- Raw `\uXXXX` escape sequences inside non-JSON plain-text prose (only `tool_calls[].function.arguments`, JSON `role: "tool"` `content`, and `function_call_output.output` are JSON-decoded before scanning).
+- The `Private key` probe sends only the `-----BEGIN RSA PRIVATE KEY-----` header without a closing `-----END ...-----` line.
+- Non-prefixed API keys (e.g., Mistral, Cohere, bare Azure OpenAI keys) are only caught inside sensitive `.env`/config assignments.
+- The worldwide detector evaluation (`bench/WORLDWIDE_RESULTS.md`, 52 positives + 44 hard negatives) and degraded-image vision benchmark (`bench/VISION_DEGRADED_RESULTS.md`, 30 synthetic `SAMPLE` images) are small synthetic sets, not real-world traffic distributions.
+- `/v1/responses`, Anthropic `/v1/messages`, and Azure OpenAI deployment routes are tested with mocked upstreams, not live vendor endpoints.
+- Presidio (`PRESIDIO_ENABLED=true`) is tested with a mocked `AnalyzerEngine` and missing-package strict fail-closed path; the live `presidio-analyzer` library is not installed in CI.
+
+See [`docs/LEAK_MATRIX.md`](docs/LEAK_MATRIX.md) for the channel-by-entity leak matrix results (124 PASS, 0 MISS, 2 N/A on synthetic data).
 
 ### The SLM Layer
 - **Status & Requirement**: Optional, requires a local Ollama instance with a model pulled (e.g. `gemma4:e2b`) or a Google Gemini API key. Defaults to `off`.
@@ -498,7 +520,7 @@ MISSED GSTIN                  []
 
 ### Antardhan Vision Masking (optional)
 
-When `VISION_ENABLED=true` (default `False`; requires `pip install vaultproxy[vision]`), VaultProxy intercepts inline `data:image/...;base64,...` `image_url` parts before forwarding upstream:
+When `VISION_ENABLED=true` (default `False`; requires `pip install "vaultproxy[vision] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"`), VaultProxy intercepts inline `data:image/...;base64,...` `image_url` parts before forwarding upstream:
 1. Extracts text and bounding boxes locally with RapidOCR (`VISION_OCR_BACKEND=rapidocr`, or optional `tesseract`/`easyocr`/`auto`).
 2. Reuses VaultProxy's rule detectors (`run_rule_detectors`) to locate Aadhaar, PAN, mobile, email, IFSC, UPI ID, and secret spans, draws opaque boxes with `[TYPE_N]` labels over those regions, and merges tokens into the shared `RequestVault` so text response restoration works unchanged.
 3. Decodes QR codes (`qr_scan.py`) to report payload types and heuristic suspicious-URL flags, and checks OCR text against editable regex patterns in `vaultproxy/vision/constants.py` (`injection_scan.py`) — this is heuristic pattern-matching, not a classifier.
@@ -510,12 +532,12 @@ See [docs/VISION.md](docs/VISION.md) for architecture details, fail-closed handl
 
 ## 10. Known Issues in This Release
 
-The following issues are known in release 0.3.5 and documented honestly:
-- `/readyz` checks SLM reachability when `GEMMA_BACKEND` is `ollama` or `gemini`, though network flaps between cached probes (10s window) may lag briefly.
-- `CARD` detection is Luhn + prefix format matching only; it does not perform PCI tokenization or issuer/network validation.
-- Detector coverage gaps still remain for arbitrary unlisted custom UPI handles, older non-standard EPIC formats, and non-prefixed secret formats.
-- Azure OpenAI and native Anthropic `/v1/messages` APIs are not supported due to different path structures and auth headers.
-- Untested LLM providers and client libraries beyond OpenAI Python and curl.
+- The following limits remain in release 0.3.5 and are documented honestly:
+  - `/readyz` checks SLM reachability when `GEMMA_BACKEND` is `ollama` or `gemini`, though network flaps between cached probes (10s window) may lag briefly.
+  - `CARD` detection is Luhn + prefix format matching only; it does not perform PCI tokenization or issuer/network validation.
+  - Detector coverage gaps remain for arbitrary unlisted custom UPI handles, older non-standard EPIC formats, and non-prefixed secret formats.
+  - `/v1/responses`, Anthropic `/v1/messages`, and Azure OpenAI deployment routes are tested with mocked upstreams rather than live vendor APIs.
+  - Untested live LLM providers and client libraries beyond OpenAI-compatible mock upstreams and curl.
 
 ---
 
@@ -583,7 +605,11 @@ Evaluated with `bench/run.py`:
 
 ## 13. Documentation Links
 
+- [Developer Documentation](docs/developers/README.md)
 - [Configuration Guide](docs/CONFIG.md)
+- [Leak Matrix Results](docs/LEAK_MATRIX.md)
+- [Worldwide Detector Evaluation](bench/WORLDWIDE_RESULTS.md)
+- [Degraded-Image Vision Benchmark](bench/VISION_DEGRADED_RESULTS.md)
 - [Antardhan Vision Masking Guide](docs/VISION.md)
 - [Multi-Language Compatibility Guide (Node, Spring Boot, Ruby, Go, Python)](docs/COMPATIBILITY.md)
 - [Linux Packaging Guide (Arch, Debian, Fedora)](docs/PACKAGING.md)

@@ -210,7 +210,7 @@ def _cmd_check_image(args: argparse.Namespace) -> int:
     except VisionError as exc:
         print(
             f"{_tag('FAIL', use_stderr=True)} Vision inspection error: {exc} "
-            "(Fix: install extras via 'pip install vaultproxy[vision]' or verify the image is valid.)",
+            "(Fix: install extras via 'pip install \"vaultproxy[vision] @ git+https://github.com/aniketchaudharyaa113/VaultProxy\"' or verify the image is valid.)",
             file=sys.stderr,
         )
         return 1
@@ -607,7 +607,7 @@ async def run_doctor(port: int = 8000) -> int:
         else:
             print(
                 f"{_tag('WARN')} VISION_ENABLED=true but optional vision dependencies are missing "
-                "(Fix hint: pip install 'vaultproxy[vision]')"
+                "(Fix hint: pip install \"vaultproxy[vision] @ git+https://github.com/aniketchaudharyaa113/VaultProxy\")"
             )
     else:
         print(f"{_tag('INFO')} VISION_ENABLED=false (images governed by NON_TEXT_POLICY={settings.effective_non_text_policy})")

@@ -1,38 +1,26 @@
-# vaultproxy (npm / npx)
+# vaultproxy (npm / Node.js launcher)
+
+> **Not yet published on npm or PyPI (checked 23 Dec 2026).** Install the Python package from GitHub and run `node packaging/npm/bin/vaultproxy.js` from a clone until published.
 
 Zero-dependency Node.js CLI launcher for **VaultProxy** — the local-first, OpenAI-compatible privacy proxy for LLM applications with developer & devops secret leak prevention.
 
-## Quick Start via `npx`
+## Quick Start from a Clone
 
-No installation required:
+1. Install the Python package:
 ```bash
-# Start VaultProxy server
-npx vaultproxy run
-
-# Initialize configuration (.env with secure random token)
-npx vaultproxy init
-
-# Run system health diagnostics
-npx vaultproxy doctor
-
-# Scan text or .env files for secrets before sending to AI
-npx vaultproxy check --file .env
-
-# Scan directory for leaked credentials (ideal for CI/CD)
-npx vaultproxy scan --fail-on-secrets
+pip install git+https://github.com/aniketchaudharyaa113/VaultProxy
 ```
 
-## Global Installation
-
+2. Run commands via the bundled Node launcher:
 ```bash
-npm install -g vaultproxy
-```
-
-After installation, run anywhere:
-```bash
-vaultproxy run
+git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
+node VaultProxy/packaging/npm/bin/vaultproxy.js run
+node VaultProxy/packaging/npm/bin/vaultproxy.js init
+node VaultProxy/packaging/npm/bin/vaultproxy.js doctor
+node VaultProxy/packaging/npm/bin/vaultproxy.js check --file .env
+node VaultProxy/packaging/npm/bin/vaultproxy.js scan --fail-on-secrets
 ```
 
 ## How It Works
 
-This lightweight Node package locates `vaultproxy` on your system. If not already present in PATH, it seamlessly invokes the tool via `uv tool`, `pipx`, or your local Python environment without manual setup.
+This lightweight Node wrapper locates `vaultproxy` on your system (or in your local Python environment) and forwards arguments to it.

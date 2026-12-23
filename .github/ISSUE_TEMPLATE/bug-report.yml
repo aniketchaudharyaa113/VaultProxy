@@ -1,0 +1,24 @@
+name: Bug report
+description: Report a missed detection, false positive, proxy issue, or crash
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue using synthetic / fake data only. Never paste real PII or secrets.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: VaultProxy version and Python version
+      placeholder: "vaultproxy 0.3.5 / Python 3.12"
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      placeholder: "vaultproxy check \"...\""
+    validations:
+      required: true

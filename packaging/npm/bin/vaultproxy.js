@@ -91,11 +91,11 @@ function main() {
   console.log("\nVaultProxy requires the 'vaultproxy' package to be installed.");
   console.log("\nChoose one of the following quick installation methods:\n");
   console.log("  • Using uv (Fastest):");
-  console.log("      uv tool install vaultproxy");
+  console.log("      uv tool install git+https://github.com/aniketchaudharyaa113/VaultProxy");
   console.log("\n  • Using pipx (Recommended for standalone CLI):");
-  console.log("      pipx install vaultproxy");
+  console.log("      pipx install git+https://github.com/aniketchaudharyaa113/VaultProxy");
   console.log("\n  • Using pip:");
-  console.log("      pip install vaultproxy");
+  console.log("      pip install git+https://github.com/aniketchaudharyaa113/VaultProxy");
   console.log("\nOnce installed, you can run directly:\n");
   console.log("      vaultproxy run");
   console.log("      vaultproxy check --file .env\n");
