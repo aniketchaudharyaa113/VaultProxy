@@ -233,15 +233,29 @@ class MaskingEngine:
                 rule_cache[text] = spans
             return spans
 
-        def _is_vision_data_uri(k: str, v: Any, path: list[Any]) -> bool:
-            return (
-                skip_vision_data_uris
-                and k == "url"
+        def _is_vision_data_uri(
+            k: str, v: Any, path: list[Any], parent: dict[str, Any]
+        ) -> bool:
+            if not skip_vision_data_uris or not isinstance(v, str):
+                return False
+            if (
+                k == "url"
                 and bool(path)
                 and path[-1] == "image_url"
-                and isinstance(v, str)
                 and v.startswith("data:image/")
-            )
+            ):
+                return True
+            if k == "image_url" and v.startswith("data:image/"):
+                return True
+            if (
+                k == "data"
+                and bool(path)
+                and path[-1] == "source"
+                and parent.get("type") == "base64"
+                and str(parent.get("media_type", "")).lower().startswith("image/")
+            ):
+                return True
+            return False
 
         def _collect(obj: Any, path: list[Any]) -> None:
             if isinstance(obj, dict):
@@ -266,7 +280,7 @@ class MaskingEngine:
                         v, str
                     ):
                         continue
-                    if _is_vision_data_uri(k, v, path):
+                    if _is_vision_data_uri(k, v, path, obj):
                         continue
                     if k == "arguments" and isinstance(v, str):
                         try:
@@ -466,7 +480,7 @@ class MaskingEngine:
                         v, str
                     ):
                         res[new_k] = v
-                    elif _is_vision_data_uri(k, v, path):
+                    elif _is_vision_data_uri(k, v, path, obj):
                         res[new_k] = v
                     elif k == "arguments" and isinstance(v, str):
                         try:

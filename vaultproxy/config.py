@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     VISION_REDACT_QR: bool = True
     VISION_QR_POLICY: str = "redact"
     VISION_LABEL_REDACTION: bool = True
-    VISION_REDACT_FACES: bool = True
+    VISION_REDACT_FACES: bool = False
     VISION_REDACT_SIGNATURES: bool = True
     VISION_CONCURRENCY_LIMIT: int = 2
     VISION_MAX_IMAGE_BYTES: int = 5242880  # 5MB max decoded image size

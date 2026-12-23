@@ -15,6 +15,10 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from vaultproxy.config import build_upstream_url, settings
+from vaultproxy.content_inspector import (
+    UninspectableContentError,
+    inspect_request_content,
+)
 from vaultproxy.demo_api import router as demo_router
 from vaultproxy.gemma_layer import GemmaLayerError, circuit_breaker
 from vaultproxy.health import is_authenticated_request
@@ -22,8 +26,6 @@ from vaultproxy.health import router as health_router
 from vaultproxy.masking import (
     PLACEHOLDER_INSTRUCTION,
     MaskingEngine,
-    has_image_parts,
-    has_non_text_parts,
 )
 from vaultproxy.metrics import (
     METRICS_AVAILABLE,
@@ -44,9 +46,6 @@ from vaultproxy.vision import (
     VisionError,
     VisionReport,
     VisionSecurityError,
-    has_inline_pdf_parts,
-    has_non_inspectable_non_text_parts,
-    process_payload_images_async,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -591,65 +590,38 @@ async def chat_completions(request: Request) -> Response:
             vision_gemma_used = False
             skip_vision_uris = False
 
-            if settings.VISION_ENABLED:
-                if has_non_inspectable_non_text_parts(body_json):
-                    if settings.effective_non_text_policy == "block":
-                        raise HTTPException(
-                            status_code=400,
-                            detail="Non-text content (input_audio, non-PDF file) cannot be inspected for sensitive data in this profile.",
-                        )
-                    else:
-                        warning_header = "Uninspected non-text content present"
-
-                if has_image_parts(body_json) or has_inline_pdf_parts(body_json):
-                    try:
-                        (
-                            body_json,
-                            vision_report,
-                            vision_degraded,
-                            vision_gemma_used,
-                        ) = await process_payload_images_async(body_json, vault)
-                        skip_vision_uris = True
-                        if vision_degraded:
-                            vision_warn = (
-                                "Face redaction unavailable; no face detector installed"
-                                if (
-                                    vision_report is not None
-                                    and vision_report.face_redaction == "unavailable"
-                                )
-                                else "Vision inspection degraded; image omitted"
-                            )
-                            warning_header = (
-                                f"{warning_header}; {vision_warn}"
-                                if warning_header
-                                else vision_warn
-                            )
-                    except VisionClientError as vce:
-                        raise HTTPException(
-                            status_code=vce.status_code,
-                            detail=str(vce),
-                        ) from vce
-                    except VisionSecurityError as vse:
-                        logger.error(f"Fail-closed: Vision security check triggered: {type(vse).__name__}")
-                        raise HTTPException(
-                            status_code=503,
-                            detail=f"VaultProxy fail-closed: {vse}",
-                        ) from vse
-                    except VisionError as ve:
-                        logger.error(f"Fail-closed: Vision processing error: {type(ve).__name__}")
-                        raise HTTPException(
-                            status_code=503,
-                            detail="VaultProxy fail-closed: Vision processing failure.",
-                        ) from ve
-            else:
-                if has_non_text_parts(body_json):
-                    if settings.effective_non_text_policy == "block":
-                        raise HTTPException(
-                            status_code=400,
-                            detail="Non-text content (image_url, input_audio, file) cannot be inspected for sensitive data in this profile.",
-                        )
-                    else:
-                        warning_header = "Uninspected non-text content present"
+            try:
+                insp = await inspect_request_content(
+                    body_json, vault, route_style="chat"
+                )
+                body_json = insp.body_json
+                vision_report = insp.vision_report
+                vision_degraded = insp.degraded
+                vision_gemma_used = insp.gemma_used
+                skip_vision_uris = insp.skip_vision_uris
+                warning_header = insp.warning_header
+            except UninspectableContentError as uce:
+                raise HTTPException(
+                    status_code=uce.status_code,
+                    detail=str(uce),
+                ) from uce
+            except VisionClientError as vce:
+                raise HTTPException(
+                    status_code=vce.status_code,
+                    detail=str(vce),
+                ) from vce
+            except VisionSecurityError as vse:
+                logger.error(f"Fail-closed: Vision security check triggered: {type(vse).__name__}")
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"VaultProxy fail-closed: {vse}",
+                ) from vse
+            except VisionError as ve:
+                logger.error(f"Fail-closed: Vision processing error: {type(ve).__name__}")
+                raise HTTPException(
+                    status_code=503,
+                    detail="VaultProxy fail-closed: Vision processing failure.",
+                ) from ve
 
             engine = MaskingEngine(vault)
             (
@@ -870,53 +842,33 @@ async def _proxy_generic_llm_post(
             vision_gemma_used = False
             skip_vision_uris = False
 
-            if settings.VISION_ENABLED:
-                if has_non_inspectable_non_text_parts(body_json):
-                    if settings.effective_non_text_policy == "block":
-                        raise HTTPException(
-                            status_code=400,
-                            detail="Non-text content (input_audio, non-PDF file) cannot be inspected for sensitive data in this profile.",
-                        )
-                    warning_header = "Uninspected non-text content present"
-                if has_image_parts(body_json) or has_inline_pdf_parts(body_json):
-                    try:
-                        (
-                            body_json,
-                            vision_report,
-                            vision_degraded,
-                            vision_gemma_used,
-                        ) = await process_payload_images_async(body_json, vault)
-                        skip_vision_uris = True
-                        if (
-                            vision_degraded
-                            and vision_report is not None
-                            and vision_report.face_redaction == "unavailable"
-                        ):
-                            face_warn = "Face redaction unavailable; no face detector installed"
-                            warning_header = (
-                                f"{warning_header}; {face_warn}"
-                                if warning_header
-                                else face_warn
-                            )
-                    except VisionClientError as vce:
-                        raise HTTPException(status_code=vce.status_code, detail=str(vce)) from vce
-                    except VisionSecurityError as vse:
-                        raise HTTPException(
-                            status_code=503,
-                            detail=f"VaultProxy fail-closed: {vse}",
-                        ) from vse
-                    except VisionError as ve:
-                        raise HTTPException(
-                            status_code=503,
-                            detail="VaultProxy fail-closed: Vision processing failure.",
-                        ) from ve
-            elif has_non_text_parts(body_json):
-                if settings.effective_non_text_policy == "block":
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Non-text content (image_url, input_audio, file) cannot be inspected for sensitive data in this profile.",
-                    )
-                warning_header = "Uninspected non-text content present"
+            try:
+                insp = await inspect_request_content(
+                    body_json, vault, route_style=stream_mode
+                )
+                body_json = insp.body_json
+                vision_report = insp.vision_report
+                vision_degraded = insp.degraded
+                vision_gemma_used = insp.gemma_used
+                skip_vision_uris = insp.skip_vision_uris
+                warning_header = insp.warning_header
+            except UninspectableContentError as uce:
+                raise HTTPException(
+                    status_code=uce.status_code,
+                    detail=str(uce),
+                ) from uce
+            except VisionClientError as vce:
+                raise HTTPException(status_code=vce.status_code, detail=str(vce)) from vce
+            except VisionSecurityError as vse:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"VaultProxy fail-closed: {vse}",
+                ) from vse
+            except VisionError as ve:
+                raise HTTPException(
+                    status_code=503,
+                    detail="VaultProxy fail-closed: Vision processing failure.",
+                ) from ve
 
             engine = MaskingEngine(vault)
             masked_body_json, deg, g_used, slm_chunks = await engine.mask_payload(

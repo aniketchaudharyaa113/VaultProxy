@@ -194,13 +194,145 @@ def map_text_spans_to_lines(
     return entities
 
 
+_OCR_GLUED_LABELS: tuple[str, ...] = (
+    "AADHAARNO", "AADHARNO", "AADHAAR", "AADHAR", "UIDAI", "UID",
+    "PANNO", "PAN", "GSTIN", "GSTNO", "GST",
+    "VOTERID", "EPICNO", "EPIC", "PASSPORTNO", "PASSPORT", "PPNO",
+    "MOBILENO", "MOBILE", "MOB", "PHONENO", "PHONE", "TEL", "CELL", "CONTACT",
+    "EMAILID", "EMAIL", "MAIL", "IFSC", "UPIID", "UPI", "VPA",
+    "CREDITCARD", "DEBITCARD", "CARDNO", "CARD", "CC",
+    "ACCOUNTNO", "ACCTNO", "IBAN", "SSN", "ITIN", "EIN", "NINO", "NHS",
+    "SIN", "TFN", "NRIC", "FIN", "CPF", "CNPJ", "DNI", "NIE", "VAT",
+    "IDNO", "ID", "NUMBER", "NUM", "NO",
+)
+_OCR_GLUED_LABEL_RE = re.compile(
+    r"(?i)(?:^|[\s,;:|/(\[])(?P<lbl>"
+    + "|".join(re.escape(lbl) for lbl in _OCR_GLUED_LABELS)
+    + r")(?P<sep>[:\-=.\s#]*)(?=[A-Za-z0-9+])"
+)
+
+
+def _detect_glued_ocr_label_entities(line: OcrLine) -> list[VisionEntity]:
+    """OCR-only fallback when OCR drops whitespace between a field label and its value.
+
+    Strictly anchored at span start == 0 after a known label so plain-text detector
+    rules stay untouched and ordinary words (e.g. ``PANDA``, ``CARDINAL``) cannot match.
+    """
+    text = line.text
+    if not text:
+        return []
+    entities: list[VisionEntity] = []
+    for match in _OCR_GLUED_LABEL_RE.finditer(text):
+        sep = match.group("sep")
+        if sep and any(ch.isspace() for ch in sep):
+            # Whitespace already present; standard detector pass handles it.
+            continue
+        val_start = match.end()
+        if val_start >= len(text):
+            continue
+        suffix = text[val_start:]
+        for sp in merge_spans(run_rule_detectors(suffix)):
+            if sp.start != 0:
+                continue
+            orig_span = Span(
+                start=val_start + sp.start,
+                end=val_start + sp.end,
+                type=sp.type,
+                source="ocr_label_split",
+                score=sp.score,
+            )
+            val = text[orig_span.start : orig_span.end]
+            bbox = _span_to_bbox(orig_span, text, line.bbox, line.char_boxes)
+            entities.append(
+                VisionEntity(
+                    text=val,
+                    entity_type=orig_span.type,
+                    bbox=bbox,
+                    confidence=line.confidence,
+                )
+            )
+    return entities
+
+
+def _detect_gap_restored_ocr_entities(line: OcrLine) -> list[VisionEntity]:
+    """OCR-only fallback that inserts spaces at unusually wide ``char_boxes`` gaps."""
+    text = line.text
+    cboxes = line.char_boxes
+    if not text or not cboxes or len(cboxes) != len(text) or len(text) < 5:
+        return []
+
+    gaps: list[float] = []
+    widths: list[float] = []
+    for i, box in enumerate(cboxes):
+        if not text[i].isspace() and box[2] > box[0]:
+            widths.append(float(box[2] - box[0]))
+        if i + 1 < len(cboxes) and not text[i].isspace() and not text[i + 1].isspace():
+            gap = float(cboxes[i + 1][0] - box[2])
+            if gap > 0:
+                gaps.append(gap)
+    if not gaps or not widths:
+        return []
+
+    sorted_gaps = sorted(gaps)
+    sorted_widths = sorted(widths)
+    med_gap = sorted_gaps[len(sorted_gaps) // 2]
+    med_w = sorted_widths[len(sorted_widths) // 2]
+    threshold = max(6.0, med_gap * 2.2, med_w * 0.30)
+
+    shadow_chars: list[str] = []
+    orig_idx_map: list[int | None] = []
+    inserted_any = False
+    for i, ch in enumerate(text):
+        shadow_chars.append(ch)
+        orig_idx_map.append(i)
+        if (
+            i + 1 < len(text)
+            and not ch.isspace()
+            and not text[i + 1].isspace()
+            and float(cboxes[i + 1][0] - cboxes[i][2]) >= threshold
+        ):
+            shadow_chars.append(" ")
+            orig_idx_map.append(None)
+            inserted_any = True
+
+    if not inserted_any:
+        return []
+
+    shadow_text = "".join(shadow_chars)
+    entities: list[VisionEntity] = []
+    for sp in merge_spans(run_rule_detectors(shadow_text)):
+        mapped = [idx for idx in orig_idx_map[sp.start : sp.end] if idx is not None]
+        if not mapped:
+            continue
+        orig_start = mapped[0]
+        orig_end = mapped[-1] + 1
+        val = text[orig_start:orig_end]
+        orig_span = Span(
+            start=orig_start,
+            end=orig_end,
+            type=sp.type,
+            source="ocr_gap_split",
+            score=sp.score,
+        )
+        bbox = _span_to_bbox(orig_span, text, line.bbox, line.char_boxes)
+        entities.append(
+            VisionEntity(
+                text=val,
+                entity_type=orig_span.type,
+                bbox=bbox,
+                confidence=line.confidence,
+            )
+        )
+    return entities
+
+
 def detect_entities_in_lines(
     lines: list[OcrLine],
     *,
     include_labels: bool = False,
     slm_spans: list[Span] | None = None,
 ) -> list[VisionEntity]:
-    """Run rule detectors (plus optional label & SLM detectors) over OcrLine items."""
+    """Run rule detectors (plus OCR-only label/gap split, label & SLM detectors) over OcrLine items."""
     entities: list[VisionEntity] = []
     for line in lines:
         if not line.text:
@@ -217,6 +349,8 @@ def detect_entities_in_lines(
                     confidence=line.confidence,
                 )
             )
+        entities.extend(_detect_glued_ocr_label_entities(line))
+        entities.extend(_detect_gap_restored_ocr_entities(line))
 
     if include_labels:
         entities.extend(detect_labeled_entities_in_lines(lines))
