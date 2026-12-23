@@ -3,7 +3,7 @@ class Vaultproxy < Formula
 
   desc "Local-first, OpenAI-compatible privacy proxy for LLM apps with leak prevention"
   homepage "https://github.com/aniketchaudharyaa113/vaultproxy"
-  url "https://github.com/aniketchaudharyaa113/vaultproxy/archive/refs/tags/v0.3.3.tar.gz"
+  url "https://github.com/aniketchaudharyaa113/vaultproxy/archive/refs/tags/v0.3.4.tar.gz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   license "MIT"
   head "https://github.com/aniketchaudharyaa113/vaultproxy.git", branch: "main"

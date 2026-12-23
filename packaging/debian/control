@@ -1,5 +1,5 @@
 Package: vaultproxy
-Version: 0.3.3
+Version: 0.3.4
 Section: net
 Priority: optional
 Architecture: all
