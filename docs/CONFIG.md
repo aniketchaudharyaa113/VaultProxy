@@ -27,6 +27,13 @@ When a request payload contains text exceeding the maximum input size (24,000 ch
 2. **In `STRICT_MODE=false`**:
    The proxy falls back to degraded mode (`degraded=true` in `X-Vault-Report`). Rule-based regex detectors continue scanning the full text, but SLM inspection is truncated after the 4th chunk.
 
+## `/readyz` SLM Probe Cache TTL
+When `GEMMA_BACKEND` is `ollama` or `gemini`, `/readyz` calls `check_slm_readiness()`, which caches the reachability probe result for at most **10 seconds** to avoid spamming local Ollama or upstream APIs. If the circuit breaker transitions to `OPEN`, `/readyz` immediately reports `not_ready` (in `STRICT_MODE=true`) or `degraded` (in `STRICT_MODE=false`) without waiting for the cache TTL.
+
+## Exact Allowlist & Denylist
+- `VAULT_ALLOWLIST_EXACT` (default `""`): Comma-separated exact literal strings skipped from deterministic rule masking (useful for known public placeholders).
+- `VAULT_DENYLIST_EXACT` (default `""`): Comma-separated exact literal strings always masked as `DENYLIST` tokens.
+
 ## Integer Leaves & Dictionary Key Masking
 
 Inside messages, tool-call arguments, and metadata, integer leaves and dictionary keys are inspected for sensitive identifiers (e.g. 10-digit mobile numbers or 12-digit Aadhaar numbers):
