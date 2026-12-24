@@ -325,6 +325,35 @@ def restore_json_payload(obj: Any, vault: RequestVault, parent_key: str = "") ->
     return obj
 
 
+async def _read_bounded_response(upstream_resp: httpx.Response, max_bytes: int) -> bytes:
+    """Read a non-streaming upstream response while enforcing ``max_bytes``."""
+    try:
+        cl_header = upstream_resp.headers.get("content-length")
+        if cl_header is not None:
+            try:
+                if int(cl_header) > max_bytes:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Upstream response exceeds MAX_RESPONSE_BYTES ({max_bytes} bytes).",
+                    )
+            except ValueError:
+                logger.debug("Ignoring malformed upstream Content-Length header.")
+
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in upstream_resp.aiter_bytes():
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Upstream response exceeds MAX_RESPONSE_BYTES ({max_bytes} bytes).",
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        await upstream_resp.aclose()
+
+
 async def parse_and_validate_request_body(request: Request) -> tuple[bytes, dict[str, Any]]:
     content_length = request.headers.get("content-length")
     if content_length is not None:
@@ -400,14 +429,18 @@ async def get_models(request: Request) -> Response:
     client = get_httpx_client()
 
     try:
-        resp = await client.get(url, headers=headers)
-        status_code = resp.status_code
+        req = client.build_request("GET", url, headers=headers)
+        upstream_resp = await client.send(req, stream=True)
+        status_code = upstream_resp.status_code
+        content = await _read_bounded_response(upstream_resp, settings.MAX_RESPONSE_BYTES)
         res = Response(
-            content=resp.content,
-            status_code=resp.status_code,
-            headers=clean_response_headers(resp.headers),
-            media_type=resp.headers.get("content-type"),
+            content=content,
+            status_code=status_code,
+            headers=clean_response_headers(upstream_resp.headers),
+            media_type=upstream_resp.headers.get("content-type"),
         )
+    except HTTPException:
+        raise
     except httpx.HTTPError as e:
         logger.error("Upstream models error: %s", type(e).__name__)
         status_code = 503
@@ -527,9 +560,13 @@ async def embeddings(request: Request) -> Response:
 
         client = get_httpx_client()
         try:
-            resp = await client.post(url, headers=headers, content=masked_bytes)
-            status_code = resp.status_code
-            resp_headers = clean_response_headers(resp.headers)
+            req = client.build_request("POST", url, headers=headers, content=masked_bytes)
+            upstream_resp = await client.send(req, stream=True)
+            status_code = upstream_resp.status_code
+            content = await _read_bounded_response(
+                upstream_resp, settings.MAX_RESPONSE_BYTES
+            )
+            resp_headers = clean_response_headers(upstream_resp.headers)
             resp_headers["x-vault-report"] = report_header
             resp_headers["x-vault-warning"] = (
                 f"{token_id_warning}; Embeddings of masked text are not comparable across requests"
@@ -537,11 +574,13 @@ async def embeddings(request: Request) -> Response:
                 else "Embeddings of masked text are not comparable across requests"
             )
             res = Response(
-                content=resp.content,
-                status_code=resp.status_code,
+                content=content,
+                status_code=status_code,
                 headers=resp_headers,
-                media_type=resp.headers.get("content-type"),
+                media_type=upstream_resp.headers.get("content-type"),
             )
+        except HTTPException:
+            raise
         except httpx.HTTPError as e:
             logger.error("Upstream embeddings error: %s", type(e).__name__)
             status_code = 503
@@ -773,8 +812,9 @@ async def chat_completions(request: Request) -> Response:
                 return res
 
             else:
-                content = await upstream_resp.aread()
-                await upstream_resp.aclose()
+                content = await _read_bounded_response(
+                    upstream_resp, settings.MAX_RESPONSE_BYTES
+                )
 
                 try:
                     resp_json = json.loads(content.decode("utf-8"))
@@ -794,6 +834,8 @@ async def chat_completions(request: Request) -> Response:
                     headers=resp_headers,
                     media_type=upstream_resp.headers.get("content-type"),
                 )
+        except HTTPException:
+            raise
         except httpx.HTTPError as e:
             logger.error("Upstream chat completions error: %s", type(e).__name__)
             status_code = 503
@@ -1033,8 +1075,9 @@ async def _proxy_generic_llm_post(
                     media_type="text/event-stream",
                 )
 
-            content = await upstream_resp.aread()
-            await upstream_resp.aclose()
+            content = await _read_bounded_response(
+                upstream_resp, settings.MAX_RESPONSE_BYTES
+            )
             try:
                 resp_json = json.loads(content.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -1054,6 +1097,8 @@ async def _proxy_generic_llm_post(
                 headers=resp_headers,
                 media_type=upstream_resp.headers.get("content-type"),
             )
+        except HTTPException:
+            raise
         except httpx.HTTPError as exc:
             raise HTTPException(
                 status_code=503,

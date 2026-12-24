@@ -215,6 +215,7 @@ PYTHONPATH=. python tests/test_leak_matrix.py
 | `GEMMA_MAX_TOKENS` | `512` | Max token budget for SLM JSON response |
 | `NON_TEXT_POLICY` | `""` | Non-text policy (`allow` or `block`; empty defaults by profile) |
 | `MAX_BODY_BYTES` | `10485760` | Maximum incoming request body size in bytes (10MB) |
+| `MAX_RESPONSE_BYTES` | `10485760` | Maximum non-streaming upstream response size in bytes (10MB; returns HTTP 502 if exceeded) |
 | `REQUEST_TIMEOUT_SECONDS` | `60.0` | Total upstream request timeout in seconds |
 | `MAX_CONCURRENT_REQUESTS` | `50` | Maximum concurrent in-flight requests before HTTP 429 |
 | `VISION_ENABLED` | `False` | Enable Antardhan vision/PDF inspection |
