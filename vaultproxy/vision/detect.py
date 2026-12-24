@@ -31,7 +31,8 @@ _LABEL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "ADDRESS",
         re.compile(
-            r"(?i)\b(?:permanent\s+address|residential\s+address|address|addr)"
+            r"(?i)\b(?:(?:permanent|perm|residential|res|present|pres|correspondence|corr)"
+            r"\.?\s+(?:address|addr\.?|add\.?)|address|addr\.?|add\.)"
             r"\s*[:\-]\s*(?P<val>.+)$"
         ),
     ),
@@ -39,7 +40,9 @@ _LABEL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 _STOP_LABEL_RE = re.compile(
     r"(?i)^\s*(?:pan|aadhaar|uid|gstin|epic|voter|passport|mobile|phone|tel|"
-    r"email|ifsc|upi|dob|d\.?o\.?b|date\s*of\s*birth|name|father|mother|spouse|"
+    r"email|ifsc|upi|dob|d\.?o\.?b|date\s*of\s*(?:birth|issue)|issue\s*date|"
+    r"valid\s*(?:upto|thru|until)|expiry|expires|perm\.?\s*add|pres\.?\s*add|"
+    r"res\.?\s*add|corr\.?\s*add|name|father|mother|spouse|"
     r"gender|sex|signature|sign|issued|valid|account|card|ssn|nino|nhs|iban|vat|"
     r"sample|document|not\s+a\s+real)\b"
 )
@@ -101,7 +104,8 @@ _BARE_LABEL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "ADDRESS",
         re.compile(
-            r"(?i)^(?:(?:permanent|residential|postal|present)\s+)?(?:address|addr)\s*[:\-–—]?$"
+            r"(?i)^(?:(?:permanent|perm|residential|res|present|pres|correspondence|corr)"
+            r"\.?\s+(?:address|addr\.?|add\.?)|address|addr\.?|add\.)\s*[:\-–—]?$"
         ),
     ),
 )
@@ -109,17 +113,19 @@ _BARE_SEP_RE = re.compile(r"^[:\-–—|.]+$")
 _LEADING_SEP_RE = re.compile(r"^[:\-–—|\s]+")
 
 
-def _find_same_row_value_entity(
+def _find_same_row_value_entities(
     label_idx: int,
     lines: list[OcrLine],
     entity_type: str,
-) -> tuple[int, VisionEntity] | None:
+) -> list[tuple[int, VisionEntity]]:
     label = lines[label_idx]
     lx1, ly1, lx2, ly2 = label.bbox
     line_h = max(ly2 - ly1, 12)
     line_cy = (ly1 + ly2) / 2.0
 
-    right_candidates: list[tuple[int, OcrLine]] = []
+    # Allow slight tilt on handheld photos where the right-column value sits slightly higher/lower.
+    v_tol = max(line_h * 0.90, 12.0)
+    right_candidates: list[tuple[int, OcrLine, float]] = []
     for j, other in enumerate(lines):
         if j == label_idx or not other.text.strip():
             continue
@@ -127,11 +133,12 @@ def _find_same_row_value_entity(
         if ox1 < lx2 - 8:
             continue
         other_cy = (oy1 + oy2) / 2.0
-        if abs(other_cy - line_cy) <= max(line_h * 0.65, 8.0):
-            right_candidates.append((j, other))
+        dy = abs(other_cy - line_cy)
+        if dy <= v_tol:
+            right_candidates.append((j, other, dy))
 
-    right_candidates.sort(key=lambda item: item[1].bbox[0])
-    for j, other in right_candidates:
+    right_candidates.sort(key=lambda item: (item[1].bbox[0] // 40, item[2], item[1].bbox[0]))
+    for j, other, _ in right_candidates:
         raw = other.text
         stripped = raw.strip()
         if not stripped or _BARE_SEP_RE.match(stripped):
@@ -146,18 +153,63 @@ def _find_same_row_value_entity(
             continue
         if entity_type == "DOB" and not re.search(r"\d", val):
             continue
+        if _STOP_LABEL_RE.match(val):
+            continue
         span = Span(start=val_start, end=val_end, type=entity_type, source="label", score=0.9)
         bbox = _span_to_bbox(span, raw, other.bbox, other.char_boxes)
-        return (
-            j,
-            VisionEntity(
-                text=val,
-                entity_type=entity_type,
-                bbox=bbox,
-                confidence=other.confidence,
-            ),
-        )
-    return None
+        results: list[tuple[int, VisionEntity]] = [
+            (
+                j,
+                VisionEntity(
+                    text=val,
+                    entity_type=entity_type,
+                    bbox=bbox,
+                    confidence=other.confidence,
+                ),
+            )
+        ]
+        # Capture up to 2 right-column continuation lines beneath a two-column Address value.
+        if entity_type == "ADDRESS":
+            col_x = other.bbox[0]
+            col_w = max(other.bbox[2] - other.bbox[0], 40)
+            prev_bbox = other.bbox
+            used: set[int] = {label_idx, j}
+            for _ in range(2):
+                best_nxt: tuple[int, OcrLine] | None = None
+                best_gap = float("inf")
+                for k, nxt in enumerate(lines):
+                    if k in used or not nxt.text.strip():
+                        continue
+                    if _STOP_LABEL_RE.match(nxt.text):
+                        continue
+                    if any(pat.search(nxt.text) for _, pat in _LABEL_PATTERNS):
+                        continue
+                    if any(bp.match(nxt.text.strip()) for _, bp in _BARE_LABEL_PATTERNS):
+                        continue
+                    if abs(nxt.bbox[0] - col_x) > max(80, int(col_w * 0.5)):
+                        continue
+                    v_gap = nxt.bbox[1] - prev_bbox[3]
+                    if -4 <= v_gap <= line_h * 1.8 and v_gap < best_gap:
+                        best_gap = v_gap
+                        best_nxt = (k, nxt)
+                if best_nxt is None:
+                    break
+                k_idx, nxt_line = best_nxt
+                used.add(k_idx)
+                results.append(
+                    (
+                        k_idx,
+                        VisionEntity(
+                            text=nxt_line.text.strip(),
+                            entity_type="ADDRESS",
+                            bbox=nxt_line.bbox,
+                            confidence=nxt_line.confidence,
+                        ),
+                    )
+                )
+                prev_bbox = nxt_line.bbox
+        return results
+    return []
 
 
 def detect_labeled_entities_in_lines(lines: list[OcrLine]) -> list[VisionEntity]:
@@ -230,9 +282,8 @@ def detect_labeled_entities_in_lines(lines: list[OcrLine]) -> list[VisionEntity]
         for entity_type, bare_pat in _BARE_LABEL_PATTERNS:
             if not bare_pat.match(stripped_line):
                 continue
-            paired = _find_same_row_value_entity(idx, lines, entity_type)
-            if paired is not None:
-                val_idx, val_ent = paired
+            paired_list = _find_same_row_value_entities(idx, lines, entity_type)
+            for val_idx, val_ent in paired_list:
                 skip_indices.add(val_idx)
                 entities.append(val_ent)
             break

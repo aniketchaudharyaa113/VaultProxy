@@ -314,3 +314,38 @@ def test_async_vision_runs_slm_over_ocr_text() -> None:
     assert gemma_used is True
     assert not degraded
     assert report is not None
+
+
+def test_detect_abbreviated_two_column_multiline_addresses() -> None:
+    lines = [
+        OcrLine(text="Perm. Add.:", bbox=(40, 108, 175, 130), confidence=0.95),
+        # Slightly higher vertically than label (slight photo tilt!)
+        OcrLine(text="House No. 12, Example Para,", bbox=(240, 96, 560, 118), confidence=0.95),
+        OcrLine(text="Example Town, Example State - 100001", bbox=(240, 124, 590, 146), confidence=0.95),
+        OcrLine(text="Pres. Add.:", bbox=(40, 180, 175, 202), confidence=0.95),
+        OcrLine(text="Example Campus Block B", bbox=(240, 178, 520, 200), confidence=0.95),
+        OcrLine(text="Example City - 200002", bbox=(240, 206, 480, 228), confidence=0.95),
+        OcrLine(text="Date of Issue : July 1, 2026", bbox=(240, 260, 560, 282), confidence=0.95),
+        OcrLine(text="Valid Upto : May 31, 2029", bbox=(240, 290, 540, 312), confidence=0.95),
+    ]
+    ents = detect_entities_in_lines(lines, include_labels=True)
+    addr_texts = {e.text for e in ents if e.entity_type == "ADDRESS"}
+    assert "House No. 12, Example Para," in addr_texts
+    assert "Example Town, Example State - 100001" in addr_texts
+    assert "Example Campus Block B" in addr_texts
+    assert "Example City - 200002" in addr_texts
+    assert not any("July 1, 2026" in e.text for e in ents)
+    assert not any("May 31, 2029" in e.text for e in ents)
+
+
+def test_detect_inline_abbreviated_address_label() -> None:
+    lines = [
+        OcrLine(text="Perm. Add.: House No. 42, Example Road", bbox=(40, 100, 540, 122), confidence=0.95),
+        OcrLine(text="Example District - 300003", bbox=(40, 128, 360, 150), confidence=0.95),
+        OcrLine(text="Date of Issue : July 1, 2026", bbox=(40, 158, 360, 180), confidence=0.95),
+    ]
+    ents = detect_entities_in_lines(lines, include_labels=True)
+    addr_texts = {e.text for e in ents if e.entity_type == "ADDRESS"}
+    assert "House No. 42, Example Road" in addr_texts
+    assert "Example District - 300003" in addr_texts
+    assert not any("July 1, 2026" in e.text for e in ents)

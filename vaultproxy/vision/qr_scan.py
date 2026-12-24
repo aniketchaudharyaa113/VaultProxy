@@ -147,13 +147,52 @@ def analyze_qr_payload(
     )
 
 
+def _symbol_bbox(sym: object, scale: float) -> BoundingBox | None:
+    rect = getattr(sym, "rect", None)
+    if rect is not None and int(rect.width) >= 12 and int(rect.height) >= 10:
+        return (
+            int(round(int(rect.left) / scale)),
+            int(round(int(rect.top) / scale)),
+            int(round(int(rect.left + rect.width) / scale)),
+            int(round(int(rect.top + rect.height) / scale)),
+        )
+    poly = getattr(sym, "polygon", None)
+    if poly:
+        xs = [float(p.x) / scale for p in poly]
+        ys = [float(p.y) / scale for p in poly]
+        x1, x2 = int(round(min(xs))), int(round(max(xs)))
+        y1, y2 = int(round(min(ys))), int(round(max(ys)))
+        if x2 - x1 >= 12 and y2 - y1 >= 10:
+            return (x1, y1, x2, y2)
+    return None
+
+
 def _pyzbar_decode_one(
     img: object, scale: float = 1.0
-) -> list[tuple[str, BoundingBox | None]]:
+) -> tuple[list[tuple[str, BoundingBox | None, str]], bool]:
+    """Decode QR codes and 1D/PDF417 barcodes via pyzbar.
+
+    Returns ``(decoded, had_degenerate_bbox)`` so callers retry at 2x when ZBar
+    returns a zero-width/zero-height scanline rect for a thin 1D barcode.
+    """
     from pyzbar.pyzbar import ZBarSymbol, decode  # type: ignore[import-untyped]
 
-    results = decode(img, symbols=[ZBarSymbol.QRCODE])
-    decoded: list[tuple[str, BoundingBox | None]] = []
+    symbol_names = (
+        "QRCODE",
+        "CODE128",
+        "CODE39",
+        "EAN13",
+        "EAN8",
+        "UPCA",
+        "UPCE",
+        "I25",
+        "CODABAR",
+        "PDF417",
+    )
+    symbols = [getattr(ZBarSymbol, n) for n in symbol_names if hasattr(ZBarSymbol, n)]
+    results = decode(img, symbols=symbols)
+    decoded: list[tuple[str, BoundingBox | None, str]] = []
+    had_degenerate = False
     for sym in results:
         raw_bytes = getattr(sym, "data", b"")
         text = (
@@ -161,17 +200,13 @@ def _pyzbar_decode_one(
             if isinstance(raw_bytes, bytes)
             else str(raw_bytes)
         )
-        rect = getattr(sym, "rect", None)
-        bbox: BoundingBox | None = None
-        if rect is not None:
-            bbox = (
-                int(round(int(rect.left) / scale)),
-                int(round(int(rect.top) / scale)),
-                int(round(int(rect.left + rect.width) / scale)),
-                int(round(int(rect.top + rect.height) / scale)),
-            )
-        decoded.append((text, bbox))
-    return decoded
+        sym_type = str(getattr(sym, "type", "QRCODE")).upper()
+        kind = "qr" if sym_type == "QRCODE" else "barcode"
+        bbox = _symbol_bbox(sym, scale)
+        if bbox is None:
+            had_degenerate = True
+        decoded.append((text, bbox, kind))
+    return decoded, had_degenerate
 
 
 def _build_enhanced_qr_variants(
@@ -216,20 +251,23 @@ def _build_enhanced_qr_variants(
     return variants
 
 
-def _decode_with_pyzbar(img: object) -> list[tuple[str, BoundingBox | None]]:
-    found = _pyzbar_decode_one(img, scale=1.0)
-    if found:
+def _decode_with_pyzbar(img: object) -> list[tuple[str, BoundingBox | None, str]]:
+    found, degenerate = _pyzbar_decode_one(img, scale=1.0)
+    if found and not degenerate:
         return found
 
+    best = found
     try:
         variants = _build_enhanced_qr_variants(img, include_3x=False)
     except (ImportError, OSError):
-        return []
+        return best
     for var, scale in variants:
-        found = _pyzbar_decode_one(var, scale=scale)
-        if found:
-            return found
-    return []
+        cand, cand_deg = _pyzbar_decode_one(var, scale=scale)
+        if cand and not cand_deg:
+            return cand
+        if cand and not best:
+            best = cand
+    return best
 
 
 def _has_three_finder_patterns(gray_orig: object, orig_pts: object) -> bool:
@@ -511,11 +549,30 @@ def _decode_with_cv2(img: object) -> tuple[list[tuple[str, BoundingBox | None]],
     return [], located
 
 
+def _analyze_decoded_code(
+    text: str, bbox: BoundingBox | None, kind: str = "qr"
+) -> QrScanFinding:
+    if kind == "barcode":
+        stripped = text.strip()
+        reasons: list[str] = []
+        if scan_prompt_injection(stripped):
+            reasons.append("prompt_injection")
+        if merge_spans(run_rule_detectors(stripped)):
+            reasons.append("sensitive_data")
+        return QrScanFinding(
+            payload_type="barcode",
+            suspicious=bool(reasons),
+            reasons=reasons,
+            bbox=bbox,
+        )
+    return analyze_qr_payload(text, bbox=bbox)
+
+
 def scan_qr_codes(image_bytes: bytes) -> list[QrScanFinding]:
-    """Decode QR codes (and locate undecodable QR regions) with heuristic security flags."""
+    """Decode QR codes & 1D barcodes (and locate undecodable QR regions) with heuristic flags."""
     img = decode_image_rgb(image_bytes)
 
-    raw_decoded: list[tuple[str, BoundingBox | None]] = []
+    raw_decoded: list[tuple[str, BoundingBox | None, str]] = []
     located_boxes: list[BoundingBox] = []
     pyzbar_available = True
     try:
@@ -529,7 +586,8 @@ def scan_qr_codes(image_bytes: bytes) -> list[QrScanFinding]:
 
     if not raw_decoded:
         try:
-            raw_decoded, located_boxes = _decode_with_cv2(img)
+            cv_decoded, located_boxes = _decode_with_cv2(img)
+            raw_decoded = [(text, bbox, "qr") for text, bbox in cv_decoded]
         except (ImportError, OSError) as cv_exc:
             if not pyzbar_available:
                 logger.warning("Neither pyzbar nor OpenCV QR scanner is available (%s)", type(cv_exc).__name__)
@@ -541,7 +599,10 @@ def scan_qr_codes(image_bytes: bytes) -> list[QrScanFinding]:
                 raise VisionError(f"QR scanner failed: {type(cv_exc).__name__}") from cv_exc
             logger.debug("Secondary OpenCV QR pass failed (%s)", type(cv_exc).__name__)
 
-    findings = [analyze_qr_payload(text, bbox=bbox) for text, bbox in raw_decoded]
+    findings = [
+        _analyze_decoded_code(text, bbox=bbox, kind=kind)
+        for text, bbox, kind in raw_decoded
+    ]
     if not findings and located_boxes:
         findings.extend(
             QrScanFinding(

@@ -500,3 +500,92 @@ def test_qr_scan_rejects_non_qr_id_card_and_hallucinated_full_frame_quad():
         patch("vaultproxy.vision.qr_scan._build_cv2_detectors", return_value=[fake_det]),
     ):
         assert scan_qr_codes(card_bytes) == []
+
+
+def _make_code39_barcode_image(text: str = "FAKE1234") -> bytes:
+    """Render a crisp synthetic CODE39 1D barcode on a fake ID card back."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    # ISO/IEC 16388 Code 39 patterns (9 elements: alternating bar/space; 'w'=wide, 'n'=narrow)
+    patterns = {
+        "*": "nwnnwnwnn",
+        "0": "nnnwwnwnn",
+        "1": "wnnwnnnnw",
+        "2": "nnwwnnnnw",
+        "3": "wnwwnnnnn",
+        "4": "nnnwwnnnw",
+        "5": "wnnwwnnnn",
+        "6": "nnwwwnnnn",
+        "7": "nnnwnnwnw",
+        "8": "wnnwnnwnn",
+        "9": "nnwwnnwnn",
+        "A": "wnnnnwnnw",
+        "E": "wnnnwwnnn",
+        "F": "nnwnwwnnn",
+        "K": "wnnnnnnww",
+    }
+    encoded = f"*{text}*"
+    narrow, wide = 3, 8
+    x = 80
+    img = Image.new("RGB", (680, 260), "white")
+    draw = ImageDraw.Draw(img)
+    for ch in encoded:
+        pat = patterns[ch]
+        for idx, sym in enumerate(pat):
+            w = wide if sym == "w" else narrow
+            if idx % 2 == 0:
+                draw.rectangle((x, 80, x + w - 1, 175), fill="black")
+            x += w
+        x += narrow  # inter-character gap
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_qr_scan_detects_and_redacts_1d_barcode():
+    import base64
+
+    import httpx
+
+    from demo.mock_upstream import app as mock_upstream_app
+
+    raw = _make_code39_barcode_image("FAKE1234")
+    findings = scan_qr_codes(raw)
+    assert len(findings) >= 1
+    assert findings[0].payload_type == "barcode"
+    assert findings[0].bbox is not None
+    x1, y1, x2, y2 = findings[0].bbox
+    assert x2 - x1 >= 40
+    assert y2 - y1 >= 12
+
+    data_uri = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+    transport = httpx.ASGITransport(app=mock_upstream_app)
+
+    async def _route_to_mock(self, req: httpx.Request, **kwargs):
+        resp = await transport.handle_async_request(req)
+        await resp.aread()
+        return resp
+
+    client = TestClient(app)
+    with patch.object(settings, "DEMO_MODE", True), patch(
+        "httpx.AsyncClient.send", _route_to_mock
+    ):
+        res = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": data_uri,
+                "proxy": True,
+                "vision_enabled": True,
+                "qr_scan": True,
+                "redact_qr": True,
+                "qr_policy": "redact",
+                "strict": False,
+            },
+        )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["receipt"]["vision"]["masked_entities"].get("QR", 0) >= 1
+    masked_png = base64.b64decode(body["masked_image_data_uri"].split(",", 1)[1])
+    assert scan_qr_codes(masked_png) == []
