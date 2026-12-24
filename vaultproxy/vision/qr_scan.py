@@ -147,28 +147,201 @@ def analyze_qr_payload(
     )
 
 
-def _decode_with_pyzbar(img: object) -> list[tuple[str, BoundingBox | None]]:
+def _pyzbar_decode_one(
+    img: object, scale: float = 1.0
+) -> list[tuple[str, BoundingBox | None]]:
     from pyzbar.pyzbar import ZBarSymbol, decode  # type: ignore[import-untyped]
 
     results = decode(img, symbols=[ZBarSymbol.QRCODE])
     decoded: list[tuple[str, BoundingBox | None]] = []
     for sym in results:
         raw_bytes = getattr(sym, "data", b"")
-        text = raw_bytes.decode("utf-8", errors="replace") if isinstance(raw_bytes, bytes) else str(raw_bytes)
+        text = (
+            raw_bytes.decode("utf-8", errors="replace")
+            if isinstance(raw_bytes, bytes)
+            else str(raw_bytes)
+        )
         rect = getattr(sym, "rect", None)
         bbox: BoundingBox | None = None
         if rect is not None:
             bbox = (
-                int(rect.left),
-                int(rect.top),
-                int(rect.left + rect.width),
-                int(rect.top + rect.height),
+                int(round(int(rect.left) / scale)),
+                int(round(int(rect.top) / scale)),
+                int(round(int(rect.left + rect.width) / scale)),
+                int(round(int(rect.top + rect.height) / scale)),
             )
         decoded.append((text, bbox))
     return decoded
 
 
-def _decode_with_cv2_arr(detector: object, arr: object, scale: float = 1.0) -> list[tuple[str, BoundingBox | None]]:
+def _build_enhanced_qr_variants(
+    img: object, *, include_3x: bool = False
+) -> list[tuple[object, float]]:
+    """Build lightweight enhanced grayscale/binarized variants for faint or dense QR codes."""
+    import cv2
+    import numpy as np
+
+    arr = np.asarray(img)
+    gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY) if arr.ndim == 3 else arr
+    max_side = max(int(gray.shape[0]), int(gray.shape[1]))
+    clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+
+    variants: list[tuple[object, float]] = []
+    scales: list[tuple[float, int]] = [(1.0, 21)]
+    if max_side * 2 <= 4800:
+        scales.append((2.0, 31))
+    if include_3x and max_side * 3 <= 3600:
+        scales.append((3.0, 31))
+
+    for scale, block_size in scales:
+        u = (
+            gray
+            if scale == 1.0
+            else cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        )
+        if scale > 1.0:
+            variants.append((u, scale))
+        _, otsu = cv2.threshold(u, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        variants.append((otsu, scale))
+        variants.append((clahe.apply(u), scale))
+        adapt = cv2.adaptiveThreshold(
+            u,
+            255,
+            cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY,
+            block_size,
+            5,
+        )
+        variants.append((adapt, scale))
+    return variants
+
+
+def _decode_with_pyzbar(img: object) -> list[tuple[str, BoundingBox | None]]:
+    found = _pyzbar_decode_one(img, scale=1.0)
+    if found:
+        return found
+
+    try:
+        variants = _build_enhanced_qr_variants(img, include_3x=False)
+    except (ImportError, OSError):
+        return []
+    for var, scale in variants:
+        found = _pyzbar_decode_one(var, scale=scale)
+        if found:
+            return found
+    return []
+
+
+def _points_to_valid_bbox(
+    pts: object,
+    scale: float,
+    img_w: int,
+    img_h: int,
+    gray_orig: object,
+) -> BoundingBox | None:
+    import cv2
+    import numpy as np
+
+    arr_pts = np.asarray(pts, dtype=np.float32)
+    if arr_pts.shape != (4, 2):
+        return None
+    orig_pts = arr_pts / scale
+    xs = [float(p[0]) for p in orig_pts]
+    ys = [float(p[1]) for p in orig_pts]
+    x1 = max(0, int(round(min(xs))))
+    y1 = max(0, int(round(min(ys))))
+    x2 = min(img_w, int(round(max(xs))))
+    y2 = min(img_h, int(round(max(ys))))
+    w = x2 - x1
+    h = y2 - y1
+    if w < 24 or h < 24:
+        return None
+    aspect = w / max(float(h), 1.0)
+    if not (0.55 <= aspect <= 1.80):
+        return None
+    if not cv2.isContourConvex(orig_pts.astype(np.int32)):
+        return None
+    area = abs(float(cv2.contourArea(orig_pts)))
+    if area < 24 * 24 or area > img_w * img_h * 0.90:
+        return None
+
+    # Require bimodal high-contrast module texture inside ROI to reject plain borders.
+    gray_arr = np.asarray(gray_orig)
+    roi = gray_arr[y1:y2, x1:x2]
+    if roi.size == 0 or float(roi.std()) < 18.0:
+        return None
+    _, roi_bin = cv2.threshold(roi, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    dark_ratio = float((roi_bin == 0).mean())
+    if not (0.15 <= dark_ratio <= 0.85):
+        return None
+    return (x1, y1, x2, y2)
+
+
+def _dedupe_bboxes(boxes: list[BoundingBox]) -> list[BoundingBox]:
+    kept: list[BoundingBox] = []
+    for box in sorted(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), reverse=True):
+        ax1, ay1, ax2, ay2 = box
+        a_area = max((ax2 - ax1) * (ay2 - ay1), 1)
+        duplicate = False
+        for bx1, by1, bx2, by2 in kept:
+            ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+            ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+            if ix2 <= ix1 or iy2 <= iy1:
+                continue
+            inter = (ix2 - ix1) * (iy2 - iy1)
+            b_area = max((bx2 - bx1) * (by2 - by1), 1)
+            union = max(a_area + b_area - inter, 1)
+            if inter / union > 0.35 or inter / min(a_area, b_area) > 0.70:
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(box)
+    return kept
+
+
+def _locate_qr_boxes_cv2(
+    detectors: list[object],
+    arr: object,
+    img_w: int,
+    img_h: int,
+    variants: list[tuple[object, float]],
+) -> list[BoundingBox]:
+    import cv2
+    import numpy as np
+
+    np_arr = np.asarray(arr)
+    gray_orig = cv2.cvtColor(np_arr, cv2.COLOR_RGB2GRAY) if np_arr.ndim == 3 else np_arr
+    candidates: list[tuple[object, float]] = [(gray_orig, 1.0), *variants]
+    found_boxes: list[BoundingBox] = []
+
+    for var, scale in candidates:
+        for det in detectors:
+            pts_list: list[object] = []
+            try:
+                ok_m, pts_m = det.detectMulti(var)  # type: ignore[attr-defined]
+                if ok_m and pts_m is not None:
+                    pts_list.extend(list(pts_m))
+            except cv2.error:
+                pass
+            if not pts_list:
+                try:
+                    ok_s, pts_s = det.detect(var)  # type: ignore[attr-defined]
+                    if ok_s and pts_s is not None and len(pts_s) > 0:
+                        pts_list.extend(list(pts_s))
+                except cv2.error:
+                    pass
+            for pts in pts_list:
+                bbox = _points_to_valid_bbox(pts, scale, img_w, img_h, gray_orig)
+                if bbox is not None:
+                    found_boxes.append(bbox)
+        if found_boxes:
+            return _dedupe_bboxes(found_boxes)
+    return []
+
+
+def _decode_with_cv2_arr(
+    detector: object, arr: object, scale: float = 1.0
+) -> list[tuple[str, BoundingBox | None]]:
     decoded: list[tuple[str, BoundingBox | None]] = []
     ok, infos, points, _ = detector.detectAndDecodeMulti(arr)  # type: ignore[attr-defined]
     if ok and infos:
@@ -196,27 +369,51 @@ def _decode_with_cv2_arr(detector: object, arr: object, scale: float = 1.0) -> l
     return decoded
 
 
-def _decode_with_cv2(img: object) -> list[tuple[str, BoundingBox | None]]:
+def _build_cv2_detectors() -> list[object]:
     import cv2
+
+    detectors: list[object] = [cv2.QRCodeDetector()]
+    aruco_cls = getattr(cv2, "QRCodeDetectorAruco", None)
+    if aruco_cls is not None:
+        try:
+            detectors.append(aruco_cls())
+        except cv2.error:
+            pass
+    return detectors
+
+
+def _decode_with_cv2(img: object) -> tuple[list[tuple[str, BoundingBox | None]], list[BoundingBox]]:
     import numpy as np
 
-    detector = cv2.QRCodeDetector()
-    arr = np.array(img)
-    found = _decode_with_cv2_arr(detector, arr, scale=1.0)
-    if found:
-        return found
+    detectors = _build_cv2_detectors()
+    arr = np.asarray(img)
+    img_h, img_w = int(arr.shape[0]), int(arr.shape[1])
 
-    # Lightweight second pass for small/faint/low-contrast QR codes: grayscale + 2x upscale.
-    gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY) if arr.ndim == 3 else arr
-    upscaled = cv2.resize(gray, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
-    return _decode_with_cv2_arr(detector, upscaled, scale=2.0)
+    for det in detectors:
+        found = _decode_with_cv2_arr(det, arr, scale=1.0)
+        if found:
+            return found, []
+
+    variants = _build_enhanced_qr_variants(img, include_3x=True)
+    for var, scale in variants:
+        if scale > 2.0:
+            continue
+        for det in detectors:
+            found = _decode_with_cv2_arr(det, var, scale=scale)
+            if found:
+                return found, []
+
+    # Payload could not be decoded; localize QR structures so callers can black out or block.
+    located = _locate_qr_boxes_cv2(detectors, arr, img_w, img_h, variants)
+    return [], located
 
 
 def scan_qr_codes(image_bytes: bytes) -> list[QrScanFinding]:
-    """Decode QR codes and flag heuristically suspicious URL, injection, or sensitive payloads."""
+    """Decode QR codes (and locate undecodable QR regions) with heuristic security flags."""
     img = decode_image_rgb(image_bytes)
 
     raw_decoded: list[tuple[str, BoundingBox | None]] = []
+    located_boxes: list[BoundingBox] = []
     pyzbar_available = True
     try:
         raw_decoded = _decode_with_pyzbar(img)
@@ -229,7 +426,7 @@ def scan_qr_codes(image_bytes: bytes) -> list[QrScanFinding]:
 
     if not raw_decoded:
         try:
-            raw_decoded = _decode_with_cv2(img)
+            raw_decoded, located_boxes = _decode_with_cv2(img)
         except (ImportError, OSError) as cv_exc:
             if not pyzbar_available:
                 logger.warning("Neither pyzbar nor OpenCV QR scanner is available (%s)", type(cv_exc).__name__)
@@ -241,4 +438,15 @@ def scan_qr_codes(image_bytes: bytes) -> list[QrScanFinding]:
                 raise VisionError(f"QR scanner failed: {type(cv_exc).__name__}") from cv_exc
             logger.debug("Secondary OpenCV QR pass failed (%s)", type(cv_exc).__name__)
 
-    return [analyze_qr_payload(text, bbox=bbox) for text, bbox in raw_decoded]
+    findings = [analyze_qr_payload(text, bbox=bbox) for text, bbox in raw_decoded]
+    if not findings and located_boxes:
+        findings.extend(
+            QrScanFinding(
+                payload_type="unknown",
+                suspicious=True,
+                reasons=["undecoded_qr"],
+                bbox=bbox,
+            )
+            for bbox in located_boxes
+        )
+    return findings

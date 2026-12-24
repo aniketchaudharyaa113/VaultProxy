@@ -60,7 +60,7 @@ def qr_findings_to_entities(
         if finding.bbox is None:
             continue
         x1, y1, x2, y2 = finding.bbox
-        pad = max(6, int(round(max(x2 - x1, y2 - y1) * 0.08)))
+        pad = max(8, int(round(max(x2 - x1, y2 - y1) * 0.10)))
         box = _clamp_bbox(x1 - pad, y1 - pad, x2 + pad, y2 + pad, img_w, img_h)
         # Do not place raw QR contents into the entity text / vault.
         entities.append(

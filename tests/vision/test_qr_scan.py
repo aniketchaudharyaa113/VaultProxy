@@ -271,3 +271,187 @@ def test_demo_vision_run_redacts_and_restricts_qr():
             },
         )
         assert blk_all.status_code == 503
+
+
+def _make_dense_dark_card_qr(
+    qr_px: int,
+    *,
+    angle: float = 0.0,
+    blur: float = 0.0,
+    brightness: float = 0.55,
+    offset: float = 30.0,
+    quality: int = 65,
+) -> tuple[bytes, tuple[int, int, int, int]]:
+    """Build a synthetic dark, low-contrast JPEG ID card with a dense V23 fake QR."""
+    import io
+
+    import cv2
+    import numpy as np
+    import qrcode
+    from PIL import Image
+
+    fake_payload = "SAMPLE_ID_SECURE_QR:" + ("1234567890ABCDEF" * 95)
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_L, box_size=4, border=4)
+    qr.add_data(fake_payload)
+    qr.make(fit=True)
+    qi = qr.make_image(fill_color="black", back_color="white").convert("RGB")
+    small = qi.resize((qr_px, qr_px), Image.Resampling.BILINEAR)
+    dark_qr = np.clip(np.array(small, dtype=np.float32) * brightness + offset, 0, 255).astype(np.uint8)
+
+    canvas = (1200, 1600)
+    bg = Image.new("RGB", canvas, (55, 48, 42))
+    card = Image.new("RGB", (900, 560), (205, 198, 190))
+    dark_card = np.clip(np.array(card, dtype=np.float32) * 0.72 + 10, 0, 255).astype(np.uint8)
+    card = Image.fromarray(dark_card)
+    qr_x, qr_y = card.width - qr_px - 20, 180
+    card.paste(Image.fromarray(dark_qr), (qr_x, qr_y))
+    ox = (canvas[0] - card.width) // 2
+    oy = (canvas[1] - card.height) // 2
+    expected_box = (ox + qr_x, oy + qr_y, ox + qr_x + qr_px, oy + qr_y + qr_px)
+    if angle:
+        card = card.rotate(angle, expand=True, fillcolor=(55, 48, 42))
+        ox = (canvas[0] - card.width) // 2
+        oy = (canvas[1] - card.height) // 2
+        expected_box = (ox, oy, ox + card.width, oy + card.height)
+    bg.paste(card, (ox, oy))
+
+    buf = io.BytesIO()
+    bg.save(buf, format="JPEG", quality=quality)
+    if blur > 0:
+        arr = np.array(Image.open(io.BytesIO(buf.getvalue())).convert("RGB"))
+        arr = cv2.GaussianBlur(arr, (3, 3), blur)
+        buf = io.BytesIO()
+        Image.fromarray(arr).save(buf, format="JPEG", quality=quality)
+    return buf.getvalue(), expected_box
+
+
+def test_qr_scan_detects_dense_dark_and_tilted_qr_codes():
+    # Previously missed completely by single-pass pyzbar/cv2!
+    raw_180, _ = _make_dense_dark_card_qr(180)
+    findings_180 = scan_qr_codes(raw_180)
+    assert len(findings_180) >= 1
+    assert findings_180[0].bbox is not None
+
+    raw_300, _ = _make_dense_dark_card_qr(300)
+    findings_300 = scan_qr_codes(raw_300)
+    assert len(findings_300) >= 1
+    assert findings_300[0].bbox is not None
+
+    raw_tilted, _ = _make_dense_dark_card_qr(200, angle=8.0, blur=0.6)
+    findings_tilted = scan_qr_codes(raw_tilted)
+    assert len(findings_tilted) >= 1
+    assert findings_tilted[0].bbox is not None
+
+
+def test_demo_vision_run_blocks_or_blackouts_undecodable_qr():
+    import base64
+    import io
+
+    import httpx
+    import numpy as np
+    from PIL import Image
+
+    from demo.mock_upstream import app as mock_upstream_app
+
+    # Dense tilted/blurred QR that locates structurally even when payload bytes cannot decode
+    raw_bytes, _ = _make_dense_dark_card_qr(200, angle=8.0, blur=0.6)
+    data_uri = "data:image/jpeg;base64," + base64.b64encode(raw_bytes).decode("ascii")
+    client = TestClient(app)
+
+    transport = httpx.ASGITransport(app=mock_upstream_app)
+
+    async def _route_to_mock(self, req: httpx.Request, **kwargs):
+        resp = await transport.handle_async_request(req)
+        await resp.aread()
+        return resp
+
+    with patch.object(settings, "DEMO_MODE", True), patch(
+        "httpx.AsyncClient.send", _route_to_mock
+    ):
+        # 1. block_suspicious must block undecoded QR with HTTP 503
+        blk = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": data_uri,
+                "proxy": True,
+                "vision_enabled": True,
+                "qr_scan": True,
+                "qr_policy": "block_suspicious",
+                "strict": False,
+            },
+        )
+        assert blk.status_code == 503
+        assert "QR" in blk.json()["detail"]
+
+        # 2. strict mode must also block undecoded QR with HTTP 503
+        blk_strict = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": data_uri,
+                "proxy": True,
+                "vision_enabled": True,
+                "qr_scan": True,
+                "qr_policy": "redact",
+                "strict": True,
+            },
+        )
+        assert blk_strict.status_code == 503
+
+        # 3. redact mode blacks out the detected QR box and re-scan finds no QR left
+        red = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": data_uri,
+                "proxy": True,
+                "vision_enabled": True,
+                "qr_scan": True,
+                "qr_policy": "redact",
+                "strict": False,
+            },
+        )
+        assert red.status_code == 200, red.text
+        body = red.json()
+        assert body["receipt"]["vision"]["masked_entities"].get("QR", 0) >= 1
+        qr_flags = body["receipt"]["vision"]["qr_flags"]
+        assert len(qr_flags) >= 1
+        assert qr_flags[0]["suspicious"] is True
+        masked_png = base64.b64decode(body["masked_image_data_uri"].split(",", 1)[1])
+        assert scan_qr_codes(masked_png) == []
+        # Verify the QR box inside the masked PNG is actually dark (opaque black box)
+        bx1, by1, bx2, by2 = qr_flags[0]["bbox"]
+        arr = np.array(Image.open(io.BytesIO(masked_png)).convert("RGB"))
+        patch_mean = float(arr[max(by1, 0):by2, max(bx1, 0):bx2].mean())
+        assert patch_mean < 45.0
+
+
+def test_qr_scan_no_false_positives_on_non_qr_docs():
+    import io
+    from pathlib import Path
+
+    from PIL import Image, ImageDraw
+
+    for sample in (
+        "demo/vision_samples/01_sample_bank_statement.png",
+        "demo/vision_samples/02_sample_aadhaar_card.png",
+    ):
+        assert scan_qr_codes(Path(sample).read_bytes()) == []
+
+    # Table grid and nested checkboxes must not trigger QR fallback
+    table = Image.new("RGB", (800, 500), "white")
+    d = ImageDraw.Draw(table)
+    for y in range(40, 460, 40):
+        d.line((40, y, 760, y), fill="black", width=2)
+    for x in range(40, 780, 120):
+        d.line((x, 40, x, 440), fill="black", width=2)
+    buf = io.BytesIO()
+    table.save(buf, format="PNG")
+    assert scan_qr_codes(buf.getvalue()) == []
+
+    boxes = Image.new("RGB", (800, 500), "white")
+    db = ImageDraw.Draw(boxes)
+    for bx in (80, 260, 440):
+        db.rectangle((bx, 100, bx + 40, 140), outline="black", width=3)
+        db.rectangle((bx + 8, 108, bx + 32, 132), fill="black")
+    buf2 = io.BytesIO()
+    boxes.save(buf2, format="PNG")
+    assert scan_qr_codes(buf2.getvalue()) == []
