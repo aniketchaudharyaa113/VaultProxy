@@ -439,7 +439,7 @@ def _is_dense_qr_quad(
     if patch.size == 0 or patch.shape[0] < 36 or patch.shape[1] < 36:
         return False
     std = float(patch.std())
-    p10, p90 = np.percentile(patch, [10, 90])
+    p10, p90 = np.percentile(np.asarray(patch, dtype=np.float64), [10, 90])
     if std < 30.0 or float(p90 - p10) < 90.0:
         return False
 
