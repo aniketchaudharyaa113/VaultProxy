@@ -570,6 +570,14 @@ async def _inspect_content_part(
             new_item["content"] = await _inspect_content_field(
                 part["content"], route_style, vault, result
             )
+        if "output" in part:
+            new_item["output"] = await _inspect_output_value(
+                part["output"], route_style, vault, result
+            )
+        if ptype == "reasoning" and "summary" in part:
+            new_item["summary"] = await _inspect_reasoning_summary(
+                part["summary"], route_style, vault, result
+            )
         return [new_item]
 
     if ptype in TEXT_PART_TYPES:
@@ -650,6 +658,53 @@ async def _inspect_content_list(
                 out.append(replaced)
         else:
             out.append(item)
+    return out
+
+
+async def _inspect_output_value(
+    value: Any,
+    route_style: str,
+    vault: RequestVault,
+    result: InspectionResult,
+) -> Any:
+    """Inspect Responses wrapper ``output`` values (list, content-part dict, or nested dict)."""
+    if isinstance(value, list):
+        return await _inspect_content_list(value, route_style, vault, result)
+    if isinstance(value, dict):
+        if "type" in value:
+            replaced = await _inspect_content_part(value, route_style, vault, result)
+            if isinstance(replaced, list):
+                return replaced[0] if len(replaced) == 1 else replaced
+            return replaced
+        new_dict: dict[str, Any] = {}
+        for k, v in value.items():
+            new_dict[k] = await _inspect_output_value(v, route_style, vault, result)
+        return new_dict
+    return value
+
+
+async def _inspect_reasoning_summary(
+    value: Any,
+    route_style: str,
+    vault: RequestVault,
+    result: InspectionResult,
+) -> Any:
+    """Inspect ``reasoning.summary`` allowing ``summary_text``/``reasoning_text`` parts only."""
+    if not isinstance(value, list):
+        return await _inspect_output_value(value, route_style, vault, result)
+    out: list[Any] = []
+    for item in value:
+        if isinstance(item, dict) and item.get("type") in (
+            "summary_text",
+            "reasoning_text",
+        ):
+            out.append(item)
+            continue
+        replaced = await _inspect_content_part(item, route_style, vault, result)
+        if isinstance(replaced, list):
+            out.extend(replaced)
+        else:
+            out.append(replaced)
     return out
 
 
