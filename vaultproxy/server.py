@@ -4,7 +4,7 @@ import logging
 import sys
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -113,6 +113,32 @@ async def _http_exception_with_request_id(
         content=body,
         headers={"x-request-id": req_id},
     )
+
+class _SlotReleasingStreamingResponse(StreamingResponse):
+    """StreamingResponse that guarantees semaphore release and upstream close
+    exactly once, even if the client disconnects before body iteration starts."""
+
+    def __init__(
+        self,
+        *args: Any,
+        on_done: Callable[[], Awaitable[None]],
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self._on_done = on_done
+        self._done_called = False
+
+    async def _finish_once(self) -> None:
+        if not self._done_called:
+            self._done_called = True
+            await self._on_done()
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._finish_once()
+
 
 class _NoCacheStaticFiles(StaticFiles):
     """Serve console assets without stale browser disk caching."""
@@ -700,43 +726,46 @@ async def chat_completions(request: Request) -> Response:
                     else "proxy-model"
                 )
 
-                async def sem_holding_stream() -> AsyncGenerator[str, None]:
-                    # Note: slot_held is NOT checked here — we unconditionally
-                    # release because the outer finally already set slot_held=False
-                    # to signal it handed ownership to this generator.
+                async def _finalize_chat_stream() -> None:
+                    # Release synchronously first so cancellation during aclose
+                    # can never leave the concurrency slot held.
+                    sem.release()
+                    ms = round((time.perf_counter() - t0) * 1000, 2)
+                    logger.info(
+                        json.dumps(
+                            {
+                                "request_id": req_id,
+                                "status": status_code,
+                                "milliseconds": ms,
+                                "counts": counts,
+                                "degraded": degraded,
+                                "strict": settings.STRICT_MODE,
+                            }
+                        )
+                    )
+                    record_request_metrics(
+                        ms / 1000.0,
+                        sum(counts.values()),
+                        degraded,
+                        circuit_breaker.state,
+                    )
                     try:
-                        async for chunk in process_sse_stream(
-                            upstream_resp, client, vault, model_name
-                        ):
-                            yield chunk
-                    finally:
-                        # Always release: this generator now owns the slot.
-                        sem.release()
-                        ms = round((time.perf_counter() - t0) * 1000, 2)
-                        logger.info(
-                            json.dumps(
-                                {
-                                    "request_id": req_id,
-                                    "status": status_code,
-                                    "milliseconds": ms,
-                                    "counts": counts,
-                                    "degraded": degraded,
-                                    "strict": settings.STRICT_MODE,
-                                }
-                            )
-                        )
-                        record_request_metrics(
-                            ms / 1000.0,
-                            sum(counts.values()),
-                            degraded,
-                            circuit_breaker.state,
-                        )
+                        await upstream_resp.aclose()
+                    except Exception:
+                        pass
 
-                # Transfer slot ownership to the generator; clear slot_held so
-                # the outer finally does NOT double-release.
+                async def sem_holding_stream() -> AsyncGenerator[str, None]:
+                    async for chunk in process_sse_stream(
+                        upstream_resp, client, vault, model_name
+                    ):
+                        yield chunk
+
+                # Transfer slot ownership to _SlotReleasingStreamingResponse;
+                # clear slot_held so the outer finally does NOT double-release.
                 slot_held = False
-                res = StreamingResponse(
+                res = _SlotReleasingStreamingResponse(
                     sem_holding_stream(),
+                    on_done=_finalize_chat_stream,
                     status_code=upstream_resp.status_code,
                     headers=resp_headers,
                     media_type="text/event-stream",
@@ -959,41 +988,46 @@ async def _proxy_generic_llm_post(
                     else "proxy-model"
                 )
 
-                async def _stream_wrapper() -> AsyncGenerator[str, None]:
+                async def _finalize_generic_stream() -> None:
+                    sem.release()
+                    ms = round((time.perf_counter() - t0) * 1000, 2)
+                    logger.info(
+                        json.dumps(
+                            {
+                                "request_id": req_id,
+                                "status": status_code,
+                                "milliseconds": ms,
+                                "counts": counts,
+                                "degraded": degraded,
+                                "strict": settings.STRICT_MODE,
+                            }
+                        )
+                    )
+                    record_request_metrics(
+                        ms / 1000.0,
+                        sum(counts.values()),
+                        degraded,
+                        circuit_breaker.state,
+                    )
                     try:
-                        if stream_mode == "responses":
-                            gen = process_responses_sse_stream(upstream_resp, vault)
-                        elif stream_mode == "anthropic":
-                            gen = process_anthropic_sse_stream(upstream_resp, vault)
-                        else:
-                            gen = process_sse_stream(upstream_resp, client, vault, model_name)
-                        async for chunk in gen:
-                            yield chunk
-                    finally:
-                        sem.release()
-                        ms = round((time.perf_counter() - t0) * 1000, 2)
-                        logger.info(
-                            json.dumps(
-                                {
-                                    "request_id": req_id,
-                                    "status": status_code,
-                                    "milliseconds": ms,
-                                    "counts": counts,
-                                    "degraded": degraded,
-                                    "strict": settings.STRICT_MODE,
-                                }
-                            )
-                        )
-                        record_request_metrics(
-                            ms / 1000.0,
-                            sum(counts.values()),
-                            degraded,
-                            circuit_breaker.state,
-                        )
+                        await upstream_resp.aclose()
+                    except Exception:
+                        pass
+
+                async def _stream_wrapper() -> AsyncGenerator[str, None]:
+                    if stream_mode == "responses":
+                        gen = process_responses_sse_stream(upstream_resp, vault)
+                    elif stream_mode == "anthropic":
+                        gen = process_anthropic_sse_stream(upstream_resp, vault)
+                    else:
+                        gen = process_sse_stream(upstream_resp, client, vault, model_name)
+                    async for chunk in gen:
+                        yield chunk
 
                 slot_held = False
-                return StreamingResponse(
+                return _SlotReleasingStreamingResponse(
                     _stream_wrapper(),
+                    on_done=_finalize_generic_stream,
                     status_code=upstream_resp.status_code,
                     headers=resp_headers,
                     media_type="text/event-stream",
