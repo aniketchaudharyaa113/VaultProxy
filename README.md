@@ -154,6 +154,19 @@ Before/after outputs produced directly by `process_image_bytes` on bundled synth
 
 > All numbers below come from **small synthetic datasets with mocked providers**, not real-world traffic or live vendor APIs.
 
+### Judge Leak Scenarios (`PYTHONPATH=. python tests/test_leak_scenarios.py`)
+
+| Scenario | Status | Upstream Leak | Log Leak | Client Reply | Details |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `prompt` | **PASS** | NONE | NONE | Restored | `masked={'SECRET': 1, 'EMAIL': 1, 'MOBILE': 1, 'AADHAAR': 1, 'PAN': 1}` |
+| `retrieved_document` | **PASS** | NONE | NONE | Restored | `masked={'PAN': 1, 'EMAIL': 1, 'CARD': 1, 'GSTIN': 1}` |
+| `tool_result` | **PASS** | NONE | NONE | Restored | `masked={'PAN': 1, 'MOBILE': 1, 'EMAIL': 1}` |
+| `pdf` | **PASS** | NONE | NONE | Restored | `masked={'MOBILE': 1, 'EMAIL': 1, 'PAN': 1}` |
+| `history_repeat` | **PASS** | NONE | NONE | Restored | `masked={'AADHAAR': 1, 'PAN': 1, 'MOBILE': 1, 'EMAIL': 1}` |
+| `normal_request` | **PASS** | None (no PII) | None (no PII) | Unchanged | `masked={}` |
+
+Summary: **6/6 PASS** (`STRICT_MODE=true`, `NON_TEXT_POLICY=block`, `GEMMA_BACKEND=off`, fake data only).
+
 - **Route x content-type x mode leak matrix** ([`docs/LEAK_MATRIX.md`](docs/LEAK_MATRIX.md)): **96/96 PASS** across `chat`, `responses`, `messages`, and `azure` x 8 content types (`text`, `image`, `pdf`, `text_file`, `binary_file`, `audio`, `tool_result`, `unknown_type`) x `default`/`strict`/`production` with `VISION_ENABLED=true` (base64 decoded and forwarded images OCR'd).
 - **Chat channel x entity leak matrix** ([`docs/LEAK_MATRIX.md`](docs/LEAK_MATRIX.md)): **124 PASS, 0 MISS, 2 N/A** on synthetic data (covers images on `chat` only).
 - **Text rules benchmarks** (`bench/run.py`, synthetic datasets): Generated (`N=40`) 100.00% F1 (`0.24 ms`); Held-Out v1 (`N=5`, too small to generalize) 100.00% F1 (`0.11 ms`); Challenging v2 (`N=40`) 100.00% F1 (`0.10 ms`); Extended v3 (`N=26`) 100.00% F1 (`0.08 ms`).
