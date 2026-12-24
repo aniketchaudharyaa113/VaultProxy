@@ -11,17 +11,19 @@
 ## Technical Explanation
 
 ```mermaid
-flowchart LR
-    App["Client App / SDK"] -->|"HTTP request + VAULT_AUTH_TOKEN"| VP["VaultProxy (local)"]
-    subgraph VP ["VaultProxy (local)"]
-        CI["Allowlist Content Inspector\n(images, PDFs, text files, tool_result, audio, unknown)"]
-        Det["Detectors\n(Unicode norm + 11 locale packs + optional SLM)"]
-        Vault["Ephemeral RequestVault\n([PAN_1] -> original)"]
-        CI --> Det --> Vault
-    end
-    VP -->|"Masked payload ([TYPE_N] only)"| LLM["Upstream LLM Provider"]
-    LLM -->|"JSON or SSE stream with [TYPE_N]"| Restore["Stream / JSON Restorer"]
-    Restore -->|"Restored response + X-Vault-Report"| App
+sequenceDiagram
+    participant App as Client App / SDK
+    participant VP as VaultProxy (local)
+    participant LLM as Upstream LLM Provider
+
+    App->>VP: Request + VAULT_AUTH_TOKEN
+    Note over VP: 1. Allowlist Content Inspector<br/>text, images, PDFs, tool_result, audio, unknown
+    Note over VP: 2. Detectors & Antardhan Vision<br/>Unicode norm, 11 locale packs, QR/barcode, optional SLM
+    Note over VP: 3. Ephemeral RequestVault<br/>stores [PAN_1] to original mapping
+    VP->>LLM: Masked payload ([TYPE_N] only)
+    LLM-->>VP: JSON or SSE stream with [TYPE_N]
+    Note over VP: 4. Stream / JSON Restorer
+    VP-->>App: Restored response + X-Vault-Report
 ```
 
 - **Shared allowlist content inspector (`vaultproxy/content_inspector.py`):** Runs on `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, and `/openai/deployments/{deployment}/chat/completions`. Recursively inspects `messages`, `input`, `system`, and `tool_result`. Text/plain files are decoded and masked; images and PDFs go through Antardhan Vision when `VISION_ENABLED=true`; audio, binary files, non-inline references, and unknown part `type` values are blocked under `NON_TEXT_POLICY=block` (production default, HTTP `400`) or `STRICT_MODE=true` (HTTP `503`), or omitted with `degraded=true` and `X-Vault-Warning` in non-strict `allow` mode.
