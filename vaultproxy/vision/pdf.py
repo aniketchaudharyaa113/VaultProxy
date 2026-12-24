@@ -91,15 +91,27 @@ def _extract_text_pages_pypdf(pdf_bytes: bytes) -> list[str] | None:
         import io
 
         from pypdf import PdfReader  # type: ignore[import-not-found, unused-ignore]
+        from pypdf.errors import (  # type: ignore[import-not-found, unused-ignore]
+            EmptyFileError,
+            PdfReadError,
+        )
     except ImportError:
         return None
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    if len(reader.pages) > MAX_PDF_PAGES:
+    try:
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        if len(reader.pages) > MAX_PDF_PAGES:
+            raise VisionClientError(
+                f"PDF exceeds maximum supported pages ({MAX_PDF_PAGES}).",
+                status_code=413,
+            )
+        return [(page.extract_text() or "").strip() for page in reader.pages]
+    except VisionClientError:
+        raise
+    except (PdfReadError, EmptyFileError, ValueError, KeyError, OSError, EOFError) as exc:
         raise VisionClientError(
-            f"PDF exceeds maximum supported pages ({MAX_PDF_PAGES}).",
-            status_code=413,
-        )
-    return [(page.extract_text() or "").strip() for page in reader.pages]
+            f"Corrupt or unreadable PDF document ({type(exc).__name__}).",
+            status_code=400,
+        ) from exc
 
 
 def _poppler_page_count(pdf_bytes: bytes) -> int | None:
@@ -244,11 +256,22 @@ async def process_pdf_bytes_async(
     vault: RequestVault,
     *,
     report: VisionReport | None = None,
+    strict_mode: bool | None = None,
+    self_verify: bool | None = None,
+    qr_scan: bool | None = None,
+    redact_qr: bool | None = None,
+    qr_policy: str | None = None,
 ) -> tuple[list[dict[str, Any]], bool, bool]:
     """Inspect a PDF (text layer and scanned page OCR fallback) and return safe content parts.
 
     Returns ``(content_parts, degraded, gemma_used)``.
     """
+    eff_strict = settings.STRICT_MODE if strict_mode is None else strict_mode
+    eff_verify = settings.VISION_SELF_VERIFY if self_verify is None else self_verify
+    eff_qr_scan = settings.VISION_QR_SCAN if qr_scan is None else qr_scan
+    eff_redact_qr = settings.VISION_REDACT_QR if redact_qr is None else redact_qr
+    eff_qr_policy = settings.VISION_QR_POLICY if qr_policy is None else qr_policy
+
     text_pages = extract_pdf_text_pages(pdf_bytes)
     if not text_pages:
         # Render page 0 as a scanned image when pdftotext yields no form-feed pages.
@@ -289,18 +312,21 @@ async def process_pdf_bytes_async(
                 png_bytes,
                 vault,
                 ocr_backend=settings.VISION_OCR_BACKEND,
-                qr_scan=settings.VISION_QR_SCAN,
-                self_verify=settings.VISION_SELF_VERIFY,
-                strict_mode=settings.STRICT_MODE,
+                qr_scan=eff_qr_scan,
+                self_verify=eff_verify,
+                strict_mode=eff_strict,
                 label_redaction=settings.VISION_LABEL_REDACTION,
                 redact_faces=settings.VISION_REDACT_FACES,
                 redact_signatures=settings.VISION_REDACT_SIGNATURES,
-                redact_qr=settings.VISION_REDACT_QR,
-                qr_policy=settings.VISION_QR_POLICY,
+                redact_qr=eff_redact_qr,
+                qr_policy=eff_qr_policy,
                 ocr_langs=settings.VISION_OCR_LANGS or None,
             )
             if report is not None:
                 report.images_processed += 1
+                report.residual_leak_rate = max(
+                    report.residual_leak_rate, res.residual_leak_rate
+                )
                 for etype, cnt in res.masked_entities.items():
                     report.masked_entities[etype] = (
                         report.masked_entities.get(etype, 0) + cnt

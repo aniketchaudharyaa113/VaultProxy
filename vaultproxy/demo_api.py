@@ -1,5 +1,7 @@
+import base64
 import json
 import logging
+import re
 import sys
 import time
 from pathlib import Path
@@ -17,12 +19,20 @@ from vaultproxy.gemma_layer import GemmaLayerError, run_gemma_detection
 from vaultproxy.merge import merge_spans
 from vaultproxy.restore import StreamRestorer, restore_text
 from vaultproxy.vault import RequestVault
+from vaultproxy.vision import pdf as pdf_mod
 from vaultproxy.vision.detect import detect_entities_in_lines
 from vaultproxy.vision.injection_scan import scan_prompt_injection
 from vaultproxy.vision.mask import mask_image
-from vaultproxy.vision.ocr import VisionError, decode_image_rgb, extract_ocr_lines
+from vaultproxy.vision.ocr import (
+    VisionError,
+    VisionOcrError,
+    decode_image_rgb,
+    extract_ocr_lines,
+)
+from vaultproxy.vision.pdf import decode_pdf_data_uri, is_pdf_data_uri
 from vaultproxy.vision.pipeline import (
     VisionClientError,
+    VisionReport,
     VisionSecurityError,
     decode_image_data_uri,
     encode_png_data_uri,
@@ -556,11 +566,67 @@ async def demo_vision_sample_file(filename: str, request: Request) -> FileRespon
     return FileResponse(path, media_type="image/png", filename=filename)
 
 
+_PDF_TEXT_PART_PREFIX_RE = re.compile(r"^\[PDF page \d+ text\]\n", re.DOTALL)
+
+
+def _handle_demo_pdf_bytes_parts(
+    pdf_parts: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str, int]:
+    """Convert ``process_pdf_bytes_async`` output parts into demo UI page entries."""
+    pdf_pages: list[dict[str, Any]] = []
+    preview_parts: list[dict[str, Any]] = []
+    first_masked_uri = ""
+    first_masked_bytes = 0
+
+    for idx, part in enumerate(pdf_parts, start=1):
+        ptype = part.get("type")
+        if ptype == "text":
+            raw_text = str(part.get("text") or "")
+            masked_text = _PDF_TEXT_PART_PREFIX_RE.sub("", raw_text, count=1)
+            pdf_pages.append(
+                {
+                    "page": idx,
+                    "mode": "text",
+                    "masked_text": masked_text,
+                }
+            )
+            preview_parts.append({"type": "text", "text": raw_text})
+        elif ptype == "image_url":
+            img_obj = part.get("image_url") or {}
+            uri = str(img_obj.get("url") or "")
+            nbytes = 0
+            if "," in uri:
+                try:
+                    nbytes = len(base64.b64decode(uri.split(",", 1)[1]))
+                except (ValueError, TypeError):
+                    nbytes = 0
+            if not first_masked_uri and uri:
+                first_masked_uri = uri
+                first_masked_bytes = nbytes
+            pdf_pages.append(
+                {
+                    "page": idx,
+                    "mode": "image",
+                    "image_data_uri": uri,
+                    "bytes": nbytes,
+                }
+            )
+            preview_parts.append(
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"<MASKED PDF page {idx} PNG data:image/png;base64 ({nbytes} bytes)>"
+                    },
+                }
+            )
+    return pdf_pages, preview_parts, first_masked_uri, first_masked_bytes
+
+
 @router.post("/vision-run")
 async def demo_vision_run(payload: dict[str, Any], request: Request) -> dict[str, Any]:
     _require_demo_mode(request)
 
-    image_data_uri = payload.get("image_data_uri", "")
+    image_data_uri = payload.get("image_data_uri") or payload.get("file_data_uri") or ""
     prompt = str(
         payload.get("prompt") or "Summarize the identifiers on this sample document."
     )
@@ -578,15 +644,254 @@ async def demo_vision_run(payload: dict[str, Any], request: Request) -> dict[str
     strict = bool(payload.get("strict", False))
 
     if not isinstance(image_data_uri, str) or not image_data_uri.strip():
-        raise HTTPException(status_code=400, detail="Please upload or select an image first.")
+        raise HTTPException(status_code=400, detail="Please upload or select an image or PDF first.")
 
+    is_pdf = is_pdf_data_uri(image_data_uri)
     try:
-        raw_bytes = decode_image_data_uri(image_data_uri, settings.VISION_MAX_IMAGE_BYTES)
+        raw_bytes = (
+            decode_pdf_data_uri(image_data_uri, settings.VISION_MAX_IMAGE_BYTES)
+            if is_pdf
+            else decode_image_data_uri(image_data_uri, settings.VISION_MAX_IMAGE_BYTES)
+        )
     except VisionClientError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
     url = build_upstream_url(settings.UPSTREAM_BASE_URL, "chat/completions")
     t_total0 = time.perf_counter()
+
+    # PDF path: always reuse process_pdf_bytes_async (no second masking path)
+    if is_pdf:
+        if not proxy:
+            unprotected_part = {
+                "type": "file",
+                "file": {"filename": "upload.pdf", "file_data": image_data_uri},
+            }
+            unprotected_payload = {
+                "model": "gpt-4o",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": prompt}, unprotected_part],
+                    }
+                ],
+                "stream": False,
+            }
+            t_up0 = time.perf_counter()
+            try:
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    resp = await client.post(url, json=unprotected_payload)
+            except httpx.RequestError as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Upstream connection error ({type(exc).__name__}): {settings.UPSTREAM_BASE_URL}",
+                ) from exc
+            upstream_ms = (time.perf_counter() - t_up0) * 1000.0
+            if resp.status_code != 200:
+                raise HTTPException(
+                    status_code=resp.status_code,
+                    detail=f"Upstream returned HTTP {resp.status_code}.",
+                )
+            reply_raw = _extract_reply_text(resp)
+            total_ms = (time.perf_counter() - t_total0) * 1000.0
+            preview_payload = {
+                "model": "gpt-4o",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {
+                                "type": "file",
+                                "file": {
+                                    "filename": "upload.pdf",
+                                    "file_data": f"<UNMASKED PDF data URI, {len(raw_bytes)} raw bytes leaked>",
+                                },
+                            },
+                        ],
+                    }
+                ],
+            }
+            return {
+                "proxy_used": False,
+                "vision_enabled": False,
+                "content_kind": "pdf",
+                "pdf_pages": [],
+                "ocr_lines": [],
+                "entities": [],
+                "masked_image_data_uri": "",
+                "masked_image_bytes": 0,
+                "masked_prompt": prompt,
+                "upstream_raw_reply": reply_raw,
+                "restored_reply": reply_raw,
+                "cloud_saw": json.dumps(preview_payload, indent=2, ensure_ascii=False),
+                "receipt": {
+                    "masked": {},
+                    "degraded": False,
+                    "gemma_used": False,
+                    "vision": {
+                        "images_processed": 0,
+                        "masked_entities": {},
+                        "residual_leak_rate": 1.0,
+                        "recovered": 0,
+                        "total_masked": 0,
+                        "qr_flags": [],
+                        "injection_flags": [],
+                    },
+                },
+                "timings_ms": {
+                    "ocr": 0.0,
+                    "detect_mask": 0.0,
+                    "qr_injection": 0.0,
+                    "verify": 0.0,
+                    "upstream": round(upstream_ms, 2),
+                    "restore": 0.0,
+                    "total": round(total_ms, 2),
+                },
+            }
+
+        if not vision_enabled:
+            if strict or settings.effective_non_text_policy == "block":
+                raise HTTPException(
+                    status_code=400,
+                    detail="PDF rejected: VISION_ENABLED is OFF and policy blocks uninspected PDFs.",
+                )
+            raise HTTPException(
+                status_code=400,
+                detail="Enable Antardhan Vision Masking toggle to inspect and redact PDFs.",
+            )
+
+        vault = RequestVault()
+        prompt_spans = merge_spans(run_rule_detectors(prompt))
+        masked_prompt = vault.mask_text(prompt, prompt_spans)
+        report = VisionReport()
+
+        t_pdf0 = time.perf_counter()
+        try:
+            pdf_parts, pdf_degraded, gemma_used = await pdf_mod.process_pdf_bytes_async(
+                raw_bytes,
+                vault,
+                report=report,
+                strict_mode=strict,
+                self_verify=self_verify,
+                qr_scan=qr_scan,
+                redact_qr=redact_qr,
+                qr_policy=qr_policy,
+            )
+        except VisionClientError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except VisionSecurityError as exc:
+            raise HTTPException(
+                status_code=503, detail=f"VaultProxy fail-closed: {exc}"
+            ) from exc
+        except VisionOcrError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"VaultProxy fail-closed: {exc}",
+            ) from exc
+        except VisionError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"VaultProxy fail-closed: PDF processing failure ({exc}).",
+            ) from exc
+        pdf_ms = (time.perf_counter() - t_pdf0) * 1000.0
+
+        pdf_pages, preview_parts, first_masked_uri, first_masked_bytes = (
+            _handle_demo_pdf_bytes_parts(pdf_parts)
+        )
+        system_msg = {
+            "role": "system",
+            "content": "IMPORTANT: Keep all token placeholders formatted like [TYPE_N] (e.g. [PAN_1], [AADHAAR_1]) EXACTLY as they are in your response. Do not modify, translate, or remove them.",
+        }
+        pdf_messages_to_upstream: list[dict[str, Any]] = []
+        if vault.type_counts:
+            pdf_messages_to_upstream.append(system_msg)
+        pdf_messages_to_upstream.append(
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": masked_prompt}, *pdf_parts],
+            }
+        )
+        upstream_payload = {
+            "model": "gpt-4o",
+            "messages": pdf_messages_to_upstream,
+            "stream": False,
+        }
+
+        t_up0 = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(url, json=upstream_payload)
+        except httpx.RequestError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"VaultProxy fail-closed: Upstream connection error ({type(exc).__name__}) at {settings.UPSTREAM_BASE_URL}",
+            ) from exc
+        upstream_ms = (time.perf_counter() - t_up0) * 1000.0
+
+        if resp.status_code != 200:
+            raise HTTPException(
+                status_code=resp.status_code,
+                detail=f"Upstream returned HTTP {resp.status_code}.",
+            )
+
+        raw_reply = _extract_reply_text(resp)
+        t_res0 = time.perf_counter()
+        restored_reply = restore_text(raw_reply, vault)
+        restore_ms = (time.perf_counter() - t_res0) * 1000.0
+        total_ms = (time.perf_counter() - t_total0) * 1000.0
+
+        preview_payload = {
+            "model": "gpt-4o",
+            "messages": [
+                *([system_msg] if vault.type_counts else []),
+                {
+                    "role": "user",
+                    "content": [{"type": "text", "text": masked_prompt}, *preview_parts],
+                },
+            ],
+        }
+        total_masked = sum(report.masked_entities.values())
+
+        return {
+            "proxy_used": True,
+            "vision_enabled": True,
+            "content_kind": "pdf",
+            "pdf_pages": pdf_pages,
+            "self_verify_enabled": self_verify,
+            "qr_scan_enabled": qr_scan,
+            "qr_policy": qr_policy,
+            "ocr_lines": [],
+            "entities": [],
+            "masked_image_data_uri": first_masked_uri,
+            "masked_image_bytes": first_masked_bytes,
+            "masked_prompt": masked_prompt,
+            "upstream_raw_reply": raw_reply,
+            "restored_reply": restored_reply,
+            "cloud_saw": json.dumps(preview_payload, indent=2, ensure_ascii=False),
+            "receipt": {
+                "masked": dict(vault.type_counts),
+                "degraded": pdf_degraded,
+                "gemma_used": gemma_used,
+                "vision": {
+                    "images_processed": report.images_processed,
+                    "masked_entities": dict(report.masked_entities),
+                    "residual_leak_rate": round(report.residual_leak_rate, 4),
+                    "recovered": 0,
+                    "total_masked": total_masked,
+                    "qr_flags": list(report.qr_flags),
+                    "injection_flags": list(report.injection_flags),
+                },
+            },
+            "timings_ms": {
+                "ocr": 0.0,
+                "detect_mask": round(pdf_ms, 2),
+                "qr_injection": 0.0,
+                "verify": 0.0,
+                "upstream": round(upstream_ms, 2),
+                "restore": round(restore_ms, 2),
+                "total": round(total_ms, 2),
+            },
+        }
 
     # Bypass proxy completely to demonstrate raw unmasked leak vs Antardhan protection
     if not proxy:
