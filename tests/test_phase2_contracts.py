@@ -489,7 +489,7 @@ def test_embeddings_warning_and_token_ids(client):
     )
 
     with patch.object(settings, "GEMMA_BACKEND", "off"):
-        with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+        with patch("httpx.AsyncClient.send", new_callable=AsyncMock) as mock_post:
             mock_post.return_value = mock_resp
 
             resp_str = client.post("/v1/embeddings", json={"model": "text-emb", "input": "Hello"})
@@ -528,7 +528,7 @@ def test_restore_and_server_edge_cases(client):
     assert restore_json_text("", vault) == ""
 
     # Test server model list endpoint failure
-    with patch("httpx.AsyncClient.get", side_effect=Exception("Connection refused")):
+    with patch("httpx.AsyncClient.send", side_effect=Exception("Connection refused")):
         resp = client.get("/v1/models")
         assert resp.status_code == 503
 

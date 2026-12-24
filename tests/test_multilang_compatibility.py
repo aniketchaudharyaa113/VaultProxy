@@ -44,7 +44,7 @@ def test_models_and_embeddings_route_aliases():
         headers={"content-type": "application/json"},
         content=json.dumps({"data": [{"id": "gpt-4"}]}).encode("utf-8"),
     )
-    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+    with patch("httpx.AsyncClient.send", new_callable=AsyncMock) as mock_get:
         mock_get.return_value = mock_models_resp
 
         r_v1 = client.get("/v1/models")
