@@ -455,3 +455,48 @@ def test_qr_scan_no_false_positives_on_non_qr_docs():
     buf2 = io.BytesIO()
     boxes.save(buf2, format="PNG")
     assert scan_qr_codes(buf2.getvalue()) == []
+
+
+def test_qr_scan_rejects_non_qr_id_card_and_hallucinated_full_frame_quad():
+    import io
+    from unittest.mock import MagicMock
+
+    import cv2
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    rng = np.random.default_rng(7)
+    # Synthetic coarse concrete-like texture (high edge transitions, NO QR finder patterns)
+    noise = rng.integers(0, 255, size=(900, 760), dtype=np.uint8)
+    coarse = cv2.GaussianBlur(noise, (11, 11), 2.5)
+    stretched = np.clip((coarse.astype(np.float32) - 128.0) * 3.5 + 128.0, 0, 255).astype(np.uint8)
+    bg_arr = np.stack([stretched, stretched, stretched], axis=-1)
+    bg = Image.fromarray(bg_arr)
+    draw = ImageDraw.Draw(bg)
+    # Green ID-card rectangle with header, portrait box, and printed text lines (NO QR)
+    draw.rounded_rectangle((60, 180, 700, 640), radius=18, fill=(240, 244, 240))
+    draw.rectangle((60, 180, 700, 300), fill=(15, 110, 60))
+    draw.rectangle((90, 340, 220, 520), fill=(180, 175, 170), outline=(40, 40, 40), width=2)
+    for y in (340, 380, 420, 460, 500):
+        draw.text((250, y), "SAMPLE UNIVERSITY ID CARD TEXT 12345", fill=(20, 20, 20))
+    draw.rectangle((60, 570, 700, 640), fill=(15, 110, 60))
+    buf = io.BytesIO()
+    bg.save(buf, format="JPEG", quality=80)
+    card_bytes = buf.getvalue()
+
+    assert scan_qr_codes(card_bytes) == []
+
+    # Even if OpenCV hallucinates a giant quadrilateral spanning the textured ID card,
+    # the 3-corner finder-pattern verifier must reject it (previously accepted -> blacked out whole photo!).
+    fake_det = MagicMock()
+    hallucinated_quad = np.array([[[10.0, 90.0], [745.0, 90.0], [745.0, 820.0], [10.0, 820.0]]], dtype=np.float32)
+    fake_det.detectAndDecodeMulti.return_value = (False, (), None, None)
+    fake_det.detectAndDecode.return_value = ("", None, None)
+    fake_det.detectMulti.return_value = (True, hallucinated_quad)
+    fake_det.detect.return_value = (True, hallucinated_quad)
+
+    with (
+        patch("vaultproxy.vision.qr_scan._decode_with_pyzbar", return_value=[]),
+        patch("vaultproxy.vision.qr_scan._build_cv2_detectors", return_value=[fake_det]),
+    ):
+        assert scan_qr_codes(card_bytes) == []

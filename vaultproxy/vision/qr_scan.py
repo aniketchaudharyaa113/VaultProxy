@@ -232,6 +232,100 @@ def _decode_with_pyzbar(img: object) -> list[tuple[str, BoundingBox | None]]:
     return []
 
 
+def _has_three_finder_patterns(gray_orig: object, orig_pts: object) -> bool:
+    """Verify at least 3 corners of a perspective-warped quad contain QR finder squares.
+
+    Every ISO/IEC 18004 QR code (V1–V40) has three concentric dark→light→dark square
+    finder patterns of matching size in three corners of its bounding quad. This kills
+    false positives from textured backgrounds, printed ID cards, and redaction boxes.
+    """
+    import cv2
+    import numpy as np
+
+    pts = np.asarray(orig_pts, dtype=np.float32)
+    if pts.shape != (4, 2):
+        return False
+
+    sums = [float(p[0]) + float(p[1]) for p in pts]
+    diffs = [float(p[1]) - float(p[0]) for p in pts]
+    tl = pts[sums.index(min(sums))]
+    br = pts[sums.index(max(sums))]
+    tr = pts[diffs.index(min(diffs))]
+    bl = pts[diffs.index(max(diffs))]
+    ordered = np.asarray([tl, tr, br, bl], dtype=np.float32)
+
+    size = 280
+    dst = np.asarray(
+        [[0.0, 0.0], [size - 1.0, 0.0], [size - 1.0, size - 1.0], [0.0, size - 1.0]],
+        dtype=np.float32,
+    )
+    matrix = cv2.getPerspectiveTransform(ordered, dst)
+    warped = cv2.warpPerspective(np.asarray(gray_orig), matrix, (size, size))
+
+    _, otsu_inv = cv2.threshold(
+        warped, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
+    )
+    adapt_inv = cv2.adaptiveThreshold(
+        warped,
+        255,
+        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY_INV,
+        31,
+        5,
+    )
+    pad = 8
+    for bin_inv in (otsu_inv, adapt_inv):
+        padded = cv2.copyMakeBorder(
+            bin_inv, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(0,)
+        )
+        contours, hierarchy = cv2.findContours(
+            padded, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE
+        )
+        if hierarchy is None:
+            continue
+        hier = hierarchy[0]
+        by_corner: dict[int, int] = {}
+        for i, cnt in enumerate(contours):
+            c1 = int(hier[i][2])
+            if c1 < 0:
+                continue
+            c2 = int(hier[c1][2])
+            if c2 < 0:
+                continue
+            a0 = float(cv2.contourArea(cnt))
+            a1 = float(cv2.contourArea(contours[c1]))
+            a2 = float(cv2.contourArea(contours[c2]))
+            if a0 < 100.0 or a0 > size * size * 0.25 or a1 <= 0.0 or a2 <= 0.0:
+                continue
+            x, y, w, h = cv2.boundingRect(cnt)
+            if h <= 0 or not (0.55 <= w / float(h) <= 1.80):
+                continue
+            if a0 / max(float(w * h), 1.0) < 0.55:
+                continue
+            if not (0.20 <= a1 / a0 <= 0.78 and 0.04 <= a2 / a0 <= 0.42):
+                continue
+            x1, y1, w1, h1 = cv2.boundingRect(contours[c1])
+            cx0 = x + w / 2.0 - pad
+            cy0 = y + h / 2.0 - pad
+            cx1 = x1 + w1 / 2.0 - pad
+            cy1 = y1 + h1 / 2.0 - pad
+            if abs(cx0 - cx1) > w * 0.25 or abs(cy0 - cy1) > h * 0.25:
+                continue
+            qx = 0 if cx0 < size * 0.42 else (1 if cx0 > size * 0.58 else -1)
+            qy = 0 if cy0 < size * 0.42 else (2 if cy0 > size * 0.58 else -1)
+            if qx < 0 or qy < 0:
+                continue
+            corner_id = qx + qy
+            sz = max(w, h)
+            if corner_id not in by_corner or sz > by_corner[corner_id]:
+                by_corner[corner_id] = sz
+        if len(by_corner) >= 3:
+            top3 = sorted(by_corner.values(), reverse=True)[:3]
+            if top3[-1] > 0 and top3[0] / float(top3[-1]) <= 1.8:
+                return True
+    return False
+
+
 def _points_to_valid_bbox(
     pts: object,
     scale: float,
@@ -279,6 +373,9 @@ def _points_to_valid_bbox(
     h_trans = np.abs(np.diff(bin01, axis=1)).sum(axis=1)
     v_trans = np.abs(np.diff(bin01, axis=0)).sum(axis=0)
     if float(np.median(h_trans)) < 8.0 or float(np.median(v_trans)) < 8.0:
+        return None
+    # Require actual 3-corner QR finder squares so textured non-QR photos never match.
+    if not _has_three_finder_patterns(gray_arr, orig_pts):
         return None
     return (x1, y1, x2, y2)
 
