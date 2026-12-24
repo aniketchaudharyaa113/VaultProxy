@@ -463,6 +463,8 @@ async def process_anthropic_sse_stream(
 
 def _restore_nested_strings(obj: Any, vault: RequestVault, parent_key: str = "") -> Any:
     if isinstance(obj, dict):
+        if obj.get("type") in ("thinking", "redacted_thinking"):
+            return obj
         return {
             (restore_text(k, vault) if isinstance(k, str) else k): _restore_nested_strings(
                 v, vault, k
