@@ -1067,7 +1067,9 @@ async def demo_vision_run(payload: dict[str, Any], request: Request) -> dict[str
             )
 
         t_dm0 = time.perf_counter()
-        entities = detect_entities_in_lines(ocr_lines)
+        entities = detect_entities_in_lines(
+            ocr_lines, include_labels=settings.VISION_LABEL_REDACTION
+        )
         all_entities = [*entities, *qr_entities]
         masked_bytes, entity_counts, masked_values = mask_image(
             raw_bytes, all_entities, vault

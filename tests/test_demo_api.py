@@ -242,3 +242,83 @@ def test_demo_resolve_repo_path_falls_back_to_sys_prefix_share(tmp_path, monkeyp
 
     resolved = demo_api._resolve_repo_path("demo", "console", "index.html")
     assert resolved == share_file
+
+
+def test_demo_vision_run_redacts_labeled_dob_when_enabled():
+    import io
+
+    import httpx
+    from PIL import Image
+
+    from demo.mock_upstream import app as mock_upstream_app
+    from vaultproxy.vision.ocr import OcrLine
+    from vaultproxy.vision.pipeline import encode_png_data_uri
+
+    buf = io.BytesIO()
+    Image.new("RGB", (400, 140), "white").save(buf, format="PNG")
+    data_uri = encode_png_data_uri(buf.getvalue())
+
+    ocr_lines = [OcrLine(text="DOB:01/01/2000", bbox=(20, 40, 320, 80), confidence=0.95)]
+    transport = httpx.ASGITransport(app=mock_upstream_app)
+
+    async def _route_to_mock(self, req: httpx.Request, **kwargs):
+        resp = await transport.handle_async_request(req)
+        await resp.aread()
+        return resp
+
+    with (
+        patch.object(settings, "DEMO_MODE", True),
+        patch.object(settings, "VISION_LABEL_REDACTION", True),
+        patch("vaultproxy.demo_api.extract_ocr_lines", return_value=ocr_lines),
+        patch("httpx.AsyncClient.send", _route_to_mock),
+    ):
+        res = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": data_uri,
+                "prompt": "Read date of birth",
+                "proxy": True,
+                "vision_enabled": True,
+                "self_verify": False,
+                "qr_scan": False,
+                "redact_qr": False,
+                "strict": False,
+            },
+        )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["receipt"]["vision"]["masked_entities"].get("DOB") == 1
+    assert any(ent["type"] == "DOB" and ent["text"] == "01/01/2000" for ent in body["entities"])
+
+    with (
+        patch.object(settings, "DEMO_MODE", True),
+        patch.object(settings, "VISION_LABEL_REDACTION", False),
+        patch("vaultproxy.demo_api.extract_ocr_lines", return_value=ocr_lines),
+        patch("httpx.AsyncClient.send", _route_to_mock),
+    ):
+        res_off = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": data_uri,
+                "prompt": "Read date of birth",
+                "proxy": True,
+                "vision_enabled": True,
+                "self_verify": False,
+                "qr_scan": False,
+                "redact_qr": False,
+                "strict": False,
+            },
+        )
+    assert res_off.status_code == 200, res_off.text
+    assert res_off.json()["receipt"]["vision"]["masked_entities"].get("DOB", 0) == 0
+
+
+def test_demo_reocr_label_clarifies_detected_items_only():
+    from pathlib import Path
+
+    js = Path("demo/console/app.js").read_text(encoding="utf-8")
+    html = Path("demo/console/index.html").read_text(encoding="utf-8")
+    assert "detected items only" in js
+    assert "detected items only" in html
+    assert "Residual Leak" not in js
+    assert "residual leak" not in html.lower()

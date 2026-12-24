@@ -892,7 +892,7 @@ function initVisionWorkspace() {
       } else {
         verifyCallout.className = `status-callout ${hasLeak ? "callout-warn" : "callout-ok"}`;
         verifyCallout.textContent =
-          `${hasLeak ? "⚠️" : "✓"} Self-Attack Re-OCR Residual Leak: ${leakPct}% ` +
+          `${hasLeak ? "⚠️" : "✓"} Self-Attack Re-OCR Check (detected items only): ${leakPct}% ` +
           `(${v.recovered || 0}/${v.total_masked || 0} recovered)`;
       }
 
@@ -1463,7 +1463,7 @@ async function loadBenchmarks() {
     const ov = vb.overall || {};
     const summaryTiles = [
       ["Unprotected Exposure", `${((ov.unprotected_exposure_rate || 0) * 100).toFixed(2)}%`],
-      ["Residual Leak (Verify)", `${((ov.residual_leak_rate || 0) * 100).toFixed(2)}%`],
+      ["Re-OCR Check (detected items only)", `${((ov.residual_leak_rate || 0) * 100).toFixed(2)}%`],
       ["Exact P / R", `${((ov.precision || 0) * 100).toFixed(1)}% / ${((ov.recall || 0) * 100).toFixed(1)}%`],
       ["Mean Added Latency", `${ov.mean_latency_ms ?? 0} ms`],
     ];
