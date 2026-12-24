@@ -10,37 +10,29 @@ from vaultproxy.vault import RequestVault
 logger = logging.getLogger("vaultproxy.restore")
 
 
-def _make_repl(v: str) -> Callable[[re.Match[str]], str]:
-    return lambda _: v
-
-
 def restore_text(text: str, vault: RequestVault) -> str:
-    """Restore tokens in text using vault (case-insensitive token matching)."""
+    """Restore tokens in text in a single regex pass (case-insensitive)."""
     if not text or not vault.token_to_value:
         return text
 
-    res = text
     sorted_tokens = sorted(vault.token_to_value.keys(), key=len, reverse=True)
-    for token in sorted_tokens:
-        val = vault.token_to_value[token]
-        pattern = re.compile(re.escape(token), re.IGNORECASE)
-        res = pattern.sub(_make_repl(val), res)
-    return res
+    lower_map = {token.lower(): val for token, val in vault.token_to_value.items()}
+    pattern = re.compile("|".join(re.escape(t) for t in sorted_tokens), re.IGNORECASE)
+    return pattern.sub(lambda m: lower_map[m.group(0).lower()], text)
 
 
 def restore_json_text(text: str, vault: RequestVault) -> str:
-    """Restore tokens inside a JSON string value, properly JSON-escaping restored values."""
+    """Restore tokens inside a JSON string value in a single regex pass with JSON escaping."""
     if not text or not vault.token_to_value:
         return text
 
-    res = text
     sorted_tokens = sorted(vault.token_to_value.keys(), key=len, reverse=True)
-    for token in sorted_tokens:
-        val = vault.token_to_value[token]
-        escaped_val = json.dumps(val)[1:-1]
-        pattern = re.compile(re.escape(token), re.IGNORECASE)
-        res = pattern.sub(_make_repl(escaped_val), res)
-    return res
+    lower_map = {
+        token.lower(): json.dumps(val)[1:-1]
+        for token, val in vault.token_to_value.items()
+    }
+    pattern = re.compile("|".join(re.escape(t) for t in sorted_tokens), re.IGNORECASE)
+    return pattern.sub(lambda m: lower_map[m.group(0).lower()], text)
 
 
 
