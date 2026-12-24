@@ -44,10 +44,17 @@ Details: [Developer Docs](docs/developers/README.md) · [Configuration Guide](do
 
 ## Antardhan Vision (Images & PDFs)
 
-Opt-in local inspection layer (`VISION_ENABLED=true`, default `false`). Install extras first:
+Opt-in local inspection layer (`VISION_ENABLED=true`, default `false`). Run these commands in a **terminal shell** (bash/zsh/PowerShell), **not** inside the Python REPL (`>>>`).
+
+> **Python version & Arch Linux note:** `rapidocr-onnxruntime>=1.3.0` (through `1.4.4`) requires **Python 3.10–3.12** (`Requires-Python >=3.6,<3.13`) and has no compatible release for Python 3.13 or 3.14 (installing `[vision]` or `[dev]` on Python 3.14 fails with `No matching distribution found for rapidocr-onnxruntime>=1.3.0`). On Arch Linux (and other PEP 668 distros), system-wide `pip` is blocked (`error: externally-managed-environment`), so install inside a Python 3.12 virtual environment:
 
 ```bash
-pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
+# In your shell (creates an isolated Python 3.12 virtual environment):
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
+# Without uv, use Python 3.12 directly:
+# python3.12 -m venv .venv && source .venv/bin/activate && pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
 ```
 
 System packages needed for optional backends: `libzbar0` (QR decoding via `pyzbar`; OpenCV fallback runs when missing), `tesseract-ocr` (only if `VISION_OCR_BACKEND=tesseract`), and `poppler-utils` (only if `pypdfium2` is absent).
@@ -65,8 +72,12 @@ Verified capabilities (covered by `tests/vision/`):
 
 ### Proxy (OpenAI-compatible)
 
+Run in a terminal shell (not the Python REPL). Core text-only VaultProxy supports Python 3.10+; use a virtual environment (Arch Linux blocks system-wide `pip` with `externally-managed-environment`). For `[vision]` or `[dev]`, pass `--python 3.12` as shown above.
+
 ```bash
-pip install git+https://github.com/aniketchaudharyaa113/VaultProxy
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install git+https://github.com/aniketchaudharyaa113/VaultProxy
 vaultproxy init
 # Edit .env: set UPSTREAM_BASE_URL (e.g. https://api.openai.com/v1) and UPSTREAM_API_KEY
 vaultproxy doctor
@@ -142,7 +153,7 @@ UPSTREAM_BASE_URL="http://127.0.0.1:8001" DEMO_MODE=true VISION_ENABLED=true \
   GEMMA_BACKEND=off vaultproxy run --port 8000
 ```
 
-Open `http://127.0.0.1:8000/demo` (or `/demo/vision`). `DEMO_MODE=true` is refused when `VAULT_PROFILE=production`.
+Open `http://127.0.0.1:8000/demo` (or `/demo/vision`). The Antardhan Vision tab accepts PNG/JPEG/WebP/BMP images and PDFs (up to 5 MB, 20 pages max) — reusing `process_pdf_bytes_async` to show masked text for text-layer pages and redacted PNG previews for scanned pages alongside entity counts (images and QR codes embedded on text pages are dropped and never forwarded unmasked). `DEMO_MODE=true` is refused when `VAULT_PROFILE=production`.
 
 Before/after outputs produced directly by `process_image_bytes` on bundled synthetic `SAMPLE` fixtures (fake data only):
 
@@ -154,19 +165,34 @@ Before/after outputs produced directly by `process_image_bytes` on bundled synth
 
 > All numbers below come from **small synthetic datasets with mocked providers**, not real-world traffic or live vendor APIs.
 
+### Judge Leak Scenarios (`PYTHONPATH=. python tests/test_leak_scenarios.py`)
+
+| Scenario | Status | Upstream Leak | Log Leak | Client Reply | Details |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `prompt` | **PASS** | NONE | NONE | Restored | `masked={'SECRET': 1, 'EMAIL': 1, 'MOBILE': 1, 'AADHAAR': 1, 'PAN': 1}` |
+| `retrieved_document` | **PASS** | NONE | NONE | Restored | `masked={'PAN': 1, 'EMAIL': 1, 'CARD': 1, 'GSTIN': 1}` |
+| `tool_result` | **PASS** | NONE | NONE | Restored | `masked={'PAN': 1, 'MOBILE': 1, 'EMAIL': 1}` |
+| `pdf` | **PASS** | NONE | NONE | Restored | `masked={'MOBILE': 1, 'EMAIL': 1, 'PAN': 1}` |
+| `history_repeat` | **PASS** | NONE | NONE | Restored | `masked={'AADHAAR': 1, 'PAN': 1, 'MOBILE': 1, 'EMAIL': 1}` |
+| `normal_request` | **PASS** | None (no PII) | None (no PII) | Unchanged | `masked={}` |
+
+Summary: **6/6 PASS** (`STRICT_MODE=true`, `NON_TEXT_POLICY=block`, `GEMMA_BACKEND=off`, fake data only).
+
 - **Route x content-type x mode leak matrix** ([`docs/LEAK_MATRIX.md`](docs/LEAK_MATRIX.md)): **96/96 PASS** across `chat`, `responses`, `messages`, and `azure` x 8 content types (`text`, `image`, `pdf`, `text_file`, `binary_file`, `audio`, `tool_result`, `unknown_type`) x `default`/`strict`/`production` with `VISION_ENABLED=true` (base64 decoded and forwarded images OCR'd).
 - **Chat channel x entity leak matrix** ([`docs/LEAK_MATRIX.md`](docs/LEAK_MATRIX.md)): **124 PASS, 0 MISS, 2 N/A** on synthetic data (covers images on `chat` only).
-- **Text rules benchmarks** (`bench/run.py`, synthetic datasets): Generated (`N=40`) 100.00% F1 (`0.24 ms`); Held-Out v1 (`N=5`, too small to generalize) 100.00% F1 (`0.11 ms`); Challenging v2 (`N=40`) 100.00% F1 (`0.10 ms`); Extended v3 (`N=26`) 100.00% F1 (`0.08 ms`).
+- **Text rules benchmarks** (`bench/run.py`, synthetic datasets): Generated (`N=40`) 100.00% F1 (`0.17 ms`); Held-Out v1 (`N=5`, too small to generalize) 100.00% F1 (`0.08 ms`); Challenging v2 (`N=40`) 100.00% F1 (`0.07 ms`); Extended v3 (`N=26`) 100.00% F1 (`0.05 ms`).
 - **Worldwide packs** ([`bench/WORLDWIDE_RESULTS.md`](bench/WORLDWIDE_RESULTS.md)): 52 synthetic positives, 44 hard negatives.
 - **Vision benchmarks**: upright synthetic `SAMPLE` docs ([`bench/VISION_RESULTS.md`](bench/VISION_RESULTS.md), `N=30`) and degraded images ([`bench/VISION_DEGRADED_RESULTS.md`](bench/VISION_DEGRADED_RESULTS.md), `N=30`).
 
 ## Reproduce
 
+Run in a terminal shell (requires Python 3.12 for `[dev]`/`[vision]`; Python 3.13/3.14 are unsupported by `rapidocr-onnxruntime>=1.3.0`):
+
 ```bash
 git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
 cd VaultProxy
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+uv venv --python 3.12 .venv && source .venv/bin/activate
+uv pip install -e ".[dev]"
 ruff check .
 mypy vaultproxy
 pytest
@@ -175,14 +201,17 @@ bash scripts/verify_production.sh
 python bench/run.py
 PYTHONPATH=. python tests/test_content_inspector_matrix.py
 PYTHONPATH=. python tests/test_leak_matrix.py
+PYTHONPATH=. python tests/test_leak_scenarios.py
 ```
 
 ## Known Limitations
 
+- **Protected boundary is the model provider:** VaultProxy masks outbound requests going *to* the upstream LLM provider. Original values are restored into replies and tool-call arguments on the client side, so downstream tools and client applications receive real unmasked data.
+- **Model-generated private data is not checked:** response restoration only substitutes `[TYPE_N]` tokens recorded in the request's `RequestVault`; new sensitive values generated by the model itself pass straight through to the client (verified on `/v1/chat/completions` with a mocked upstream reply containing a fresh fake PAN).
+- **Client `Authorization` header dropped when `UPSTREAM_API_KEY` is empty:** bring-your-own-key pass-through is not enabled; `clean_headers` and the generic LLM route omit the caller's `Authorization` header unless `UPSTREAM_API_KEY` is configured on the proxy.
+- **Regex and OCR detection can miss data:** blur, low contrast, skew, small text, or misreads (`1`/`l`, `0`/`O`), as well as non-prefixed keys outside `.env`/config assignments, unlisted UPI handles, and narrative context clues, can leave sensitive values unmasked.
 - **Images off by default:** `VISION_ENABLED` defaults to `false`; in non-strict development `allow` mode, legacy `image_url` parts pass through with only `X-Vault-Warning` (`NON_TEXT_POLICY=block` / production blocks them).
-- **OCR can miss data:** blur, low contrast, skew, small text, or misreads (`1`/`l`, `0`/`O`) can leave sensitive values unmasked.
 - **Face redaction off by default:** `VISION_REDACT_FACES=false` because headless OpenCV 5 omits Haar cascade XML (`VAULT_FACE_CASCADE_PATH` required to enable).
-- **Unlisted secret formats & context clues:** non-prefixed keys outside `.env`/config assignments, unlisted UPI handles, and narrative context are not masked.
 - **Not published on PyPI or npm:** packaging recipes under `packaging/` are experimental/unpublished templates (see [docs/PACKAGING.md](docs/PACKAGING.md)).
 - **New routes not tested live:** `/v1/responses`, Anthropic `/v1/messages`, and Azure OpenAI routes are tested with mocked upstreams, not live vendor APIs. Presidio and Gemma SLM inference are not exercised in CI.
 - **Plain HTTP transport:** binds `127.0.0.1`; terminate TLS at a reverse proxy before exposing on a network.
@@ -215,6 +244,7 @@ PYTHONPATH=. python tests/test_leak_matrix.py
 | `GEMMA_MAX_TOKENS` | `512` | Max token budget for SLM JSON response |
 | `NON_TEXT_POLICY` | `""` | Non-text policy (`allow` or `block`; empty defaults by profile) |
 | `MAX_BODY_BYTES` | `10485760` | Maximum incoming request body size in bytes (10MB) |
+| `MAX_RESPONSE_BYTES` | `10485760` | Maximum non-streaming upstream response size in bytes (10MB; returns HTTP 502 if exceeded) |
 | `REQUEST_TIMEOUT_SECONDS` | `60.0` | Total upstream request timeout in seconds |
 | `MAX_CONCURRENT_REQUESTS` | `50` | Maximum concurrent in-flight requests before HTTP 429 |
 | `VISION_ENABLED` | `False` | Enable Antardhan vision/PDF inspection |

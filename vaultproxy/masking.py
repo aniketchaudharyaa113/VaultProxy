@@ -221,6 +221,27 @@ class MaskingEngine:
         inject_system_in_messages: bool = True,
     ) -> tuple[dict[str, Any], bool, bool, int]:
         """Deep-walk request payload, scanning every string value, integer leaf, and dictionary key."""
+        self.vault.reserve_from_payload(body_json)
+        raw_messages = body_json.get("messages")
+        assistant_msg_indices = (
+            {
+                idx
+                for idx, m in enumerate(raw_messages)
+                if isinstance(m, dict) and m.get("role") == "assistant"
+            }
+            if isinstance(raw_messages, list)
+            else set()
+        )
+
+        def _is_assistant_thinking_block(obj: dict[str, Any], path: list[Any]) -> bool:
+            return (
+                len(path) == 4
+                and path[0] == "messages"
+                and path[1] in assistant_msg_indices
+                and path[2] == "content"
+                and obj.get("type") in ("thinking", "redacted_thinking")
+            )
+
         collected_strings: list[tuple[str, list[Any]]] = []
         rule_cache: dict[str, list[Span]] = {}
 
@@ -259,6 +280,8 @@ class MaskingEngine:
 
         def _collect(obj: Any, path: list[Any]) -> None:
             if isinstance(obj, dict):
+                if _is_assistant_thinking_block(obj, path):
+                    return
                 for k, v in obj.items():
                     # Top-level excluded parameter check:
                     if len(path) == 0 and k in TOP_LEVEL_EXCLUDED_PARAMS:
@@ -415,6 +438,8 @@ class MaskingEngine:
         def _reconstruct(obj: Any, path: list[Any]) -> Any:
             nonlocal str_counter
             if isinstance(obj, dict):
+                if _is_assistant_thinking_block(obj, path):
+                    return obj
                 res: dict[str, Any] = {}
                 for k, v in obj.items():
                     # Top-level excluded parameter check:

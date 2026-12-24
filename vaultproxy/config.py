@@ -21,8 +21,13 @@ def build_upstream_url(base_url: str, endpoint: str) -> str:
     else:
         path = f"{base_path}/{clean_endpoint}"
 
-    port_str = f":{parsed.port}" if parsed.port else ""
-    return f"{parsed.scheme}://{parsed.hostname}{port_str}{path}"
+    hostname = parsed.hostname or ""
+    if ":" in hostname and not hostname.startswith("["):
+        host_str = f"[{hostname}]"
+    else:
+        host_str = hostname
+    port_str = f":{parsed.port}" if parsed.port is not None else ""
+    return f"{parsed.scheme}://{host_str}{port_str}{path}"
 
 
 class Settings(BaseSettings):
@@ -52,6 +57,7 @@ class Settings(BaseSettings):
     # Phase 5: Production safety settings
     VAULT_AUTH_TOKEN: str = ""  # Client auth token for production access
     MAX_BODY_BYTES: int = 10485760  # 10MB max request body size limit
+    MAX_RESPONSE_BYTES: int = 10485760  # 10MB max non-streaming upstream response size limit
     REQUEST_TIMEOUT_SECONDS: float = 60.0  # Max total request execution timeout in seconds
     MAX_CONCURRENT_REQUESTS: int = 50  # Max concurrent in-flight requests before HTTP 429
 
@@ -157,6 +163,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "MAX_BODY_BYTES",
+        "MAX_RESPONSE_BYTES",
         "MAX_CONCURRENT_REQUESTS",
         "GEMMA_CONCURRENCY_LIMIT",
         "VISION_CONCURRENCY_LIMIT",

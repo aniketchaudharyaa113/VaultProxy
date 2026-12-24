@@ -4,7 +4,7 @@ import logging
 import sys
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -113,6 +113,32 @@ async def _http_exception_with_request_id(
         content=body,
         headers={"x-request-id": req_id},
     )
+
+class _SlotReleasingStreamingResponse(StreamingResponse):
+    """StreamingResponse that guarantees semaphore release and upstream close
+    exactly once, even if the client disconnects before body iteration starts."""
+
+    def __init__(
+        self,
+        *args: Any,
+        on_done: Callable[[], Awaitable[None]],
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self._on_done = on_done
+        self._done_called = False
+
+    async def _finish_once(self) -> None:
+        if not self._done_called:
+            self._done_called = True
+            await self._on_done()
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._finish_once()
+
 
 class _NoCacheStaticFiles(StaticFiles):
     """Serve console assets without stale browser disk caching."""
@@ -272,7 +298,14 @@ def clean_response_headers(upstream_headers: Any) -> dict[str, str]:
 
 def restore_json_payload(obj: Any, vault: RequestVault, parent_key: str = "") -> Any:
     if isinstance(obj, dict):
-        return {k: restore_json_payload(v, vault, k) for k, v in obj.items()}
+        if obj.get("type") in ("thinking", "redacted_thinking"):
+            return obj
+        return {
+            (restore_text(k, vault) if isinstance(k, str) else k): restore_json_payload(
+                v, vault, k
+            )
+            for k, v in obj.items()
+        }
     elif isinstance(obj, list):
         return [restore_json_payload(item, vault, parent_key) for item in obj]
     elif isinstance(obj, str):
@@ -290,6 +323,35 @@ def restore_json_payload(obj: Any, vault: RequestVault, parent_key: str = "") ->
                 pass
         return restore_text(obj, vault)
     return obj
+
+
+async def _read_bounded_response(upstream_resp: httpx.Response, max_bytes: int) -> bytes:
+    """Read a non-streaming upstream response while enforcing ``max_bytes``."""
+    try:
+        cl_header = upstream_resp.headers.get("content-length")
+        if cl_header is not None:
+            try:
+                if int(cl_header) > max_bytes:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Upstream response exceeds MAX_RESPONSE_BYTES ({max_bytes} bytes).",
+                    )
+            except ValueError:
+                logger.debug("Ignoring malformed upstream Content-Length header.")
+
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in upstream_resp.aiter_bytes():
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Upstream response exceeds MAX_RESPONSE_BYTES ({max_bytes} bytes).",
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        await upstream_resp.aclose()
 
 
 async def parse_and_validate_request_body(request: Request) -> tuple[bytes, dict[str, Any]]:
@@ -367,14 +429,18 @@ async def get_models(request: Request) -> Response:
     client = get_httpx_client()
 
     try:
-        resp = await client.get(url, headers=headers)
-        status_code = resp.status_code
+        req = client.build_request("GET", url, headers=headers)
+        upstream_resp = await client.send(req, stream=True)
+        status_code = upstream_resp.status_code
+        content = await _read_bounded_response(upstream_resp, settings.MAX_RESPONSE_BYTES)
         res = Response(
-            content=resp.content,
-            status_code=resp.status_code,
-            headers=clean_response_headers(resp.headers),
-            media_type=resp.headers.get("content-type"),
+            content=content,
+            status_code=status_code,
+            headers=clean_response_headers(upstream_resp.headers),
+            media_type=upstream_resp.headers.get("content-type"),
         )
+    except HTTPException:
+        raise
     except httpx.HTTPError as e:
         logger.error("Upstream models error: %s", type(e).__name__)
         status_code = 503
@@ -494,9 +560,13 @@ async def embeddings(request: Request) -> Response:
 
         client = get_httpx_client()
         try:
-            resp = await client.post(url, headers=headers, content=masked_bytes)
-            status_code = resp.status_code
-            resp_headers = clean_response_headers(resp.headers)
+            req = client.build_request("POST", url, headers=headers, content=masked_bytes)
+            upstream_resp = await client.send(req, stream=True)
+            status_code = upstream_resp.status_code
+            content = await _read_bounded_response(
+                upstream_resp, settings.MAX_RESPONSE_BYTES
+            )
+            resp_headers = clean_response_headers(upstream_resp.headers)
             resp_headers["x-vault-report"] = report_header
             resp_headers["x-vault-warning"] = (
                 f"{token_id_warning}; Embeddings of masked text are not comparable across requests"
@@ -504,11 +574,13 @@ async def embeddings(request: Request) -> Response:
                 else "Embeddings of masked text are not comparable across requests"
             )
             res = Response(
-                content=resp.content,
-                status_code=resp.status_code,
+                content=content,
+                status_code=status_code,
                 headers=resp_headers,
-                media_type=resp.headers.get("content-type"),
+                media_type=upstream_resp.headers.get("content-type"),
             )
+        except HTTPException:
+            raise
         except httpx.HTTPError as e:
             logger.error("Upstream embeddings error: %s", type(e).__name__)
             status_code = 503
@@ -693,43 +765,46 @@ async def chat_completions(request: Request) -> Response:
                     else "proxy-model"
                 )
 
-                async def sem_holding_stream() -> AsyncGenerator[str, None]:
-                    # Note: slot_held is NOT checked here — we unconditionally
-                    # release because the outer finally already set slot_held=False
-                    # to signal it handed ownership to this generator.
+                async def _finalize_chat_stream() -> None:
+                    # Release synchronously first so cancellation during aclose
+                    # can never leave the concurrency slot held.
+                    sem.release()
+                    ms = round((time.perf_counter() - t0) * 1000, 2)
+                    logger.info(
+                        json.dumps(
+                            {
+                                "request_id": req_id,
+                                "status": status_code,
+                                "milliseconds": ms,
+                                "counts": counts,
+                                "degraded": degraded,
+                                "strict": settings.STRICT_MODE,
+                            }
+                        )
+                    )
+                    record_request_metrics(
+                        ms / 1000.0,
+                        sum(counts.values()),
+                        degraded,
+                        circuit_breaker.state,
+                    )
                     try:
-                        async for chunk in process_sse_stream(
-                            upstream_resp, client, vault, model_name
-                        ):
-                            yield chunk
-                    finally:
-                        # Always release: this generator now owns the slot.
-                        sem.release()
-                        ms = round((time.perf_counter() - t0) * 1000, 2)
-                        logger.info(
-                            json.dumps(
-                                {
-                                    "request_id": req_id,
-                                    "status": status_code,
-                                    "milliseconds": ms,
-                                    "counts": counts,
-                                    "degraded": degraded,
-                                    "strict": settings.STRICT_MODE,
-                                }
-                            )
-                        )
-                        record_request_metrics(
-                            ms / 1000.0,
-                            sum(counts.values()),
-                            degraded,
-                            circuit_breaker.state,
-                        )
+                        await upstream_resp.aclose()
+                    except Exception:
+                        pass
 
-                # Transfer slot ownership to the generator; clear slot_held so
-                # the outer finally does NOT double-release.
+                async def sem_holding_stream() -> AsyncGenerator[str, None]:
+                    async for chunk in process_sse_stream(
+                        upstream_resp, client, vault, model_name
+                    ):
+                        yield chunk
+
+                # Transfer slot ownership to _SlotReleasingStreamingResponse;
+                # clear slot_held so the outer finally does NOT double-release.
                 slot_held = False
-                res = StreamingResponse(
+                res = _SlotReleasingStreamingResponse(
                     sem_holding_stream(),
+                    on_done=_finalize_chat_stream,
                     status_code=upstream_resp.status_code,
                     headers=resp_headers,
                     media_type="text/event-stream",
@@ -737,8 +812,9 @@ async def chat_completions(request: Request) -> Response:
                 return res
 
             else:
-                content = await upstream_resp.aread()
-                await upstream_resp.aclose()
+                content = await _read_bounded_response(
+                    upstream_resp, settings.MAX_RESPONSE_BYTES
+                )
 
                 try:
                     resp_json = json.loads(content.decode("utf-8"))
@@ -758,6 +834,8 @@ async def chat_completions(request: Request) -> Response:
                     headers=resp_headers,
                     media_type=upstream_resp.headers.get("content-type"),
                 )
+        except HTTPException:
+            raise
         except httpx.HTTPError as e:
             logger.error("Upstream chat completions error: %s", type(e).__name__)
             status_code = 503
@@ -952,48 +1030,54 @@ async def _proxy_generic_llm_post(
                     else "proxy-model"
                 )
 
-                async def _stream_wrapper() -> AsyncGenerator[str, None]:
+                async def _finalize_generic_stream() -> None:
+                    sem.release()
+                    ms = round((time.perf_counter() - t0) * 1000, 2)
+                    logger.info(
+                        json.dumps(
+                            {
+                                "request_id": req_id,
+                                "status": status_code,
+                                "milliseconds": ms,
+                                "counts": counts,
+                                "degraded": degraded,
+                                "strict": settings.STRICT_MODE,
+                            }
+                        )
+                    )
+                    record_request_metrics(
+                        ms / 1000.0,
+                        sum(counts.values()),
+                        degraded,
+                        circuit_breaker.state,
+                    )
                     try:
-                        if stream_mode == "responses":
-                            gen = process_responses_sse_stream(upstream_resp, vault)
-                        elif stream_mode == "anthropic":
-                            gen = process_anthropic_sse_stream(upstream_resp, vault)
-                        else:
-                            gen = process_sse_stream(upstream_resp, client, vault, model_name)
-                        async for chunk in gen:
-                            yield chunk
-                    finally:
-                        sem.release()
-                        ms = round((time.perf_counter() - t0) * 1000, 2)
-                        logger.info(
-                            json.dumps(
-                                {
-                                    "request_id": req_id,
-                                    "status": status_code,
-                                    "milliseconds": ms,
-                                    "counts": counts,
-                                    "degraded": degraded,
-                                    "strict": settings.STRICT_MODE,
-                                }
-                            )
-                        )
-                        record_request_metrics(
-                            ms / 1000.0,
-                            sum(counts.values()),
-                            degraded,
-                            circuit_breaker.state,
-                        )
+                        await upstream_resp.aclose()
+                    except Exception:
+                        pass
+
+                async def _stream_wrapper() -> AsyncGenerator[str, None]:
+                    if stream_mode == "responses":
+                        gen = process_responses_sse_stream(upstream_resp, vault)
+                    elif stream_mode == "anthropic":
+                        gen = process_anthropic_sse_stream(upstream_resp, vault)
+                    else:
+                        gen = process_sse_stream(upstream_resp, client, vault, model_name)
+                    async for chunk in gen:
+                        yield chunk
 
                 slot_held = False
-                return StreamingResponse(
+                return _SlotReleasingStreamingResponse(
                     _stream_wrapper(),
+                    on_done=_finalize_generic_stream,
                     status_code=upstream_resp.status_code,
                     headers=resp_headers,
                     media_type="text/event-stream",
                 )
 
-            content = await upstream_resp.aread()
-            await upstream_resp.aclose()
+            content = await _read_bounded_response(
+                upstream_resp, settings.MAX_RESPONSE_BYTES
+            )
             try:
                 resp_json = json.loads(content.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -1013,6 +1097,8 @@ async def _proxy_generic_llm_post(
                 headers=resp_headers,
                 media_type=upstream_resp.headers.get("content-type"),
             )
+        except HTTPException:
+            raise
         except httpx.HTTPError as exc:
             raise HTTPException(
                 status_code=503,

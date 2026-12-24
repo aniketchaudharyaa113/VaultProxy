@@ -8,6 +8,14 @@ version = "0.3.5"
 description = "Local-first, OpenAI-compatible privacy proxy for LLM apps focused on Indian data"
 readme = "README.md"
 requires-python = ">=3.10"
+# Core text-only VaultProxy supports Python 3.10+.
+# Optional extras `[vision]` and `[dev]` require Python 3.10-3.12 because
+# `rapidocr-onnxruntime>=1.3.0` declares `Requires-Python >=3.6,<3.13`.
+classifiers = [
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
 license = { text = "MIT" }
 authors = [
     { name = "Aniket Chaudhary" }
@@ -29,9 +37,12 @@ Repository = "https://github.com/aniketchaudharyaa113/vaultproxy"
 vaultproxy = "vaultproxy.cli:main"
 
 [project.optional-dependencies]
+# Requires Python 3.10-3.12: rapidocr-onnxruntime (through 1.4.4) declares
+# Requires-Python >=3.6,<3.13 and fails to resolve on Python 3.13/3.14.
+# Use a Python 3.12 virtual environment (e.g. `uv venv --python 3.12`).
 vision = [
     "pillow>=10.0.0",
-    "rapidocr-onnxruntime>=1.3.0",
+    "rapidocr-onnxruntime>=1.3.0",  # Requires-Python >=3.6,<3.13
     "pyzbar>=0.1.9",
     "pytesseract>=0.3.10",
 ]
@@ -42,6 +53,7 @@ pdf = [
 presidio = [
     "presidio-analyzer>=2.2.0",
 ]
+# Requires Python 3.10-3.12 because it includes rapidocr-onnxruntime>=1.3.0.
 dev = [
     "pypdf>=4.0.0",
     "pypdfium2>=4.25.0",
@@ -53,7 +65,7 @@ dev = [
     "pre-commit>=3.6.0",
     "Faker>=24.0.0",
     "pillow>=10.0.0",
-    "rapidocr-onnxruntime>=1.3.0",
+    "rapidocr-onnxruntime>=1.3.0",  # Requires-Python >=3.6,<3.13
     "pyzbar>=0.1.9",
     "pytesseract>=0.3.10",
     "qrcode>=7.4",

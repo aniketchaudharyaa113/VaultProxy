@@ -480,6 +480,7 @@ async def _inspect_file_part(
         return await _inspect_content_list(nested_content, route_style, vault, result)
 
     if kind == "text" and plain_text is not None:
+        vault.reserve_existing_tokens(plain_text)
         spans = merge_spans(run_rule_detectors(plain_text))
         masked_text = vault.mask_text(plain_text, spans)
         return [_text_part_for_route(route_style, f"[File {filename} text]\n{masked_text}")]
@@ -555,6 +556,7 @@ async def _inspect_content_part(
     result: InspectionResult,
     *,
     allow_responses_item_wrappers: bool = False,
+    msg_role: str | None = None,
 ) -> list[dict[str, Any]] | Any:
     if not isinstance(part, dict):
         return part
@@ -570,12 +572,29 @@ async def _inspect_content_part(
             new_item["content"] = await _inspect_content_field(
                 part["content"], route_style, vault, result
             )
+        if "output" in part:
+            new_item["output"] = await _inspect_output_value(
+                part["output"], route_style, vault, result
+            )
+        if ptype == "reasoning" and "summary" in part:
+            new_item["summary"] = await _inspect_reasoning_summary(
+                part["summary"], route_style, vault, result
+            )
         return [new_item]
 
     if ptype in TEXT_PART_TYPES:
         return [part]
 
     if ptype in PASSTHROUGH_STRUCTURAL_BLOCKS:
+        return [part]
+
+    if ptype in ("thinking", "redacted_thinking") and msg_role == "assistant":
+        raw_field = part.get("thinking") if ptype == "thinking" else part.get("data")
+        if isinstance(raw_field, str) and run_rule_detectors(raw_field):
+            raise UninspectableContentError(
+                "VaultProxy fail-closed: sensitive data detected in client-supplied thinking block.",
+                status_code=503,
+            )
         return [part]
 
     if ptype in CONTAINER_PART_TYPES:
@@ -620,6 +639,7 @@ async def _inspect_content_list(
     result: InspectionResult,
     *,
     allow_responses_item_wrappers: bool = False,
+    msg_role: str | None = None,
 ) -> list[Any]:
     out: list[Any] = []
     for item in items:
@@ -632,8 +652,13 @@ async def _inspect_content_list(
                 and "content" in item
             ):
                 new_msg = dict(item)
+                item_role = item.get("role")
                 new_msg["content"] = await _inspect_content_field(
-                    item["content"], route_style, vault, result
+                    item["content"],
+                    route_style,
+                    vault,
+                    result,
+                    msg_role=item_role if isinstance(item_role, str) else None,
                 )
                 out.append(new_msg)
                 continue
@@ -643,6 +668,7 @@ async def _inspect_content_list(
                 vault,
                 result,
                 allow_responses_item_wrappers=allow_responses_item_wrappers,
+                msg_role=msg_role,
             )
             if isinstance(replaced, list):
                 out.extend(replaced)
@@ -653,16 +679,69 @@ async def _inspect_content_list(
     return out
 
 
-async def _inspect_content_field(
+async def _inspect_output_value(
     value: Any,
     route_style: str,
     vault: RequestVault,
     result: InspectionResult,
 ) -> Any:
+    """Inspect Responses wrapper ``output`` values (list, content-part dict, or nested dict)."""
     if isinstance(value, list):
         return await _inspect_content_list(value, route_style, vault, result)
+    if isinstance(value, dict):
+        if "type" in value:
+            replaced = await _inspect_content_part(value, route_style, vault, result)
+            if isinstance(replaced, list):
+                return replaced[0] if len(replaced) == 1 else replaced
+            return replaced
+        new_dict: dict[str, Any] = {}
+        for k, v in value.items():
+            new_dict[k] = await _inspect_output_value(v, route_style, vault, result)
+        return new_dict
+    return value
+
+
+async def _inspect_reasoning_summary(
+    value: Any,
+    route_style: str,
+    vault: RequestVault,
+    result: InspectionResult,
+) -> Any:
+    """Inspect ``reasoning.summary`` allowing ``summary_text``/``reasoning_text`` parts only."""
+    if not isinstance(value, list):
+        return await _inspect_output_value(value, route_style, vault, result)
+    out: list[Any] = []
+    for item in value:
+        if isinstance(item, dict) and item.get("type") in (
+            "summary_text",
+            "reasoning_text",
+        ):
+            out.append(item)
+            continue
+        replaced = await _inspect_content_part(item, route_style, vault, result)
+        if isinstance(replaced, list):
+            out.extend(replaced)
+        else:
+            out.append(replaced)
+    return out
+
+
+async def _inspect_content_field(
+    value: Any,
+    route_style: str,
+    vault: RequestVault,
+    result: InspectionResult,
+    *,
+    msg_role: str | None = None,
+) -> Any:
+    if isinstance(value, list):
+        return await _inspect_content_list(
+            value, route_style, vault, result, msg_role=msg_role
+        )
     if isinstance(value, dict) and "type" in value:
-        replaced = await _inspect_content_part(value, route_style, vault, result)
+        replaced = await _inspect_content_part(
+            value, route_style, vault, result, msg_role=msg_role
+        )
         if isinstance(replaced, list):
             return replaced[0] if len(replaced) == 1 else replaced
         return replaced
@@ -677,6 +756,7 @@ async def inspect_request_content(
 ) -> InspectionResult:
     """Inspect all content parts across messages, input, system, and tool_result blocks."""
     updated = copy.deepcopy(body_json)
+    vault.reserve_from_payload(updated)
     result = InspectionResult(body_json=updated)
 
     if isinstance(updated.get("messages"), list):
@@ -684,8 +764,13 @@ async def inspect_request_content(
         for msg in updated["messages"]:
             if isinstance(msg, dict) and "content" in msg:
                 new_msg = dict(msg)
+                raw_role = msg.get("role")
                 new_msg["content"] = await _inspect_content_field(
-                    msg["content"], route_style, vault, result
+                    msg["content"],
+                    route_style,
+                    vault,
+                    result,
+                    msg_role=raw_role if isinstance(raw_role, str) else None,
                 )
                 new_messages.append(new_msg)
             else:

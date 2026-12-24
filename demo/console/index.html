@@ -194,17 +194,17 @@
           <div class="dropzone-wrap">
             <label for="visionFileInput" id="visionDropzone" class="vision-dropzone">
               <span id="dropzoneTitle" class="dropzone-title">
-                Drop an image here, click to browse files, or press Ctrl+V to paste
+                Drop an image or PDF here, click to browse files, or press Ctrl+V to paste an image
               </span>
               <span id="visionFileHint" class="dropzone-hint">
-                PNG, JPEG, WebP, or BMP (up to 5 MB). Processed 100% locally before upstream transmission.
+                PNG, JPEG, WebP, BMP, or PDF (up to 5 MB, 20 pages max). Processed 100% locally before upstream transmission.
               </span>
             </label>
             <input
               id="visionFileInput"
               name="image"
               type="file"
-              accept="image/png,image/jpeg,image/webp,image/bmp,image/*"
+              accept="image/png,image/jpeg,image/webp,image/bmp,image/*,application/pdf,.pdf"
               class="visually-hidden"
               aria-describedby="visionFileHint"
             >
@@ -285,6 +285,7 @@
                 <img id="vOrigImg" src="" alt="Original uploaded document preview">
                 <figcaption id="vOrigCaption"></figcaption>
               </figure>
+              <div id="vPdfInputNote" class="status-callout" hidden></div>
               <div id="vEntitiesWrap" hidden>
                 <p id="vEntitiesCount" class="field-label"></p>
                 <ul id="vEntitiesList" class="entity-rows"></ul>
@@ -315,6 +316,7 @@
                 <img id="vMaskedImg" src="" alt="Masked image sent upstream">
                 <figcaption id="vMaskedCaption"></figcaption>
               </figure>
+              <div id="vPdfPagesWrap" hidden></div>
               <div id="vUpstreamReplyWrap" hidden>
                 <div class="field-label-row">
                   <span class="field-label">Raw Upstream Reply (Tokens Only)</span>

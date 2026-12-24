@@ -1,3 +1,4 @@
+import codecs
 import json
 import logging
 import re
@@ -9,37 +10,29 @@ from vaultproxy.vault import RequestVault
 logger = logging.getLogger("vaultproxy.restore")
 
 
-def _make_repl(v: str) -> Callable[[re.Match[str]], str]:
-    return lambda _: v
-
-
 def restore_text(text: str, vault: RequestVault) -> str:
-    """Restore tokens in text using vault (case-insensitive token matching)."""
+    """Restore tokens in text in a single regex pass (case-insensitive)."""
     if not text or not vault.token_to_value:
         return text
 
-    res = text
     sorted_tokens = sorted(vault.token_to_value.keys(), key=len, reverse=True)
-    for token in sorted_tokens:
-        val = vault.token_to_value[token]
-        pattern = re.compile(re.escape(token), re.IGNORECASE)
-        res = pattern.sub(_make_repl(val), res)
-    return res
+    lower_map = {token.lower(): val for token, val in vault.token_to_value.items()}
+    pattern = re.compile("|".join(re.escape(t) for t in sorted_tokens), re.IGNORECASE)
+    return pattern.sub(lambda m: lower_map[m.group(0).lower()], text)
 
 
 def restore_json_text(text: str, vault: RequestVault) -> str:
-    """Restore tokens inside a JSON string value, properly JSON-escaping restored values."""
+    """Restore tokens inside a JSON string value in a single regex pass with JSON escaping."""
     if not text or not vault.token_to_value:
         return text
 
-    res = text
     sorted_tokens = sorted(vault.token_to_value.keys(), key=len, reverse=True)
-    for token in sorted_tokens:
-        val = vault.token_to_value[token]
-        escaped_val = json.dumps(val)[1:-1]
-        pattern = re.compile(re.escape(token), re.IGNORECASE)
-        res = pattern.sub(_make_repl(escaped_val), res)
-    return res
+    lower_map = {
+        token.lower(): json.dumps(val)[1:-1]
+        for token, val in vault.token_to_value.items()
+    }
+    pattern = re.compile("|".join(re.escape(t) for t in sorted_tokens), re.IGNORECASE)
+    return pattern.sub(lambda m: lower_map[m.group(0).lower()], text)
 
 
 
@@ -212,9 +205,10 @@ async def process_sse_stream(
         return [f"data: {json.dumps(data_obj)}\n\n"]
 
     done_emitted = False
+    utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     try:
         async for chunk in upstream_resp.aiter_bytes():
-            line_buffer += chunk.decode("utf-8", errors="replace")
+            line_buffer += utf8_decoder.decode(chunk, final=False)
             lines = line_buffer.split("\n")
             line_buffer = lines.pop()
 
@@ -234,6 +228,7 @@ async def process_sse_stream(
                 else:
                     yield f"{line_str}\n\n"
 
+        line_buffer += utf8_decoder.decode(b"", final=True)
         if line_buffer.strip():
             lb = line_buffer.strip()
             if lb.startswith("data: "):
@@ -340,19 +335,21 @@ async def process_responses_sse_stream(
             if isinstance(obj.get("arguments"), str):
                 obj["arguments"] = restore_json_text(obj["arguments"], vault)
             return [*flushed, _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
-        if ev_type == "response.completed":
+        if ev_type == "response.completed" or ev_type.endswith(".done"):
             flushed = _flush_all_events()
             return [*flushed, _emit(f"data: {json.dumps(_restore_nested_strings(obj, vault))}\n\n", ev_prefix)]
         return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
+    utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     try:
         async for chunk in upstream_resp.aiter_bytes():
-            line_buffer += chunk.decode("utf-8", errors="replace")
+            line_buffer += utf8_decoder.decode(chunk, final=False)
             lines = line_buffer.split("\n")
             line_buffer = lines.pop()
             for line in lines:
                 for ev in _handle_line(line.strip()):
                     yield ev
+        line_buffer += utf8_decoder.decode(b"", final=True)
         if line_buffer.strip():
             for ev in _handle_line(line_buffer.strip()):
                 yield ev
@@ -438,14 +435,16 @@ async def process_anthropic_sse_stream(
             return [*_flush_index(None), _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
+    utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     try:
         async for chunk in upstream_resp.aiter_bytes():
-            line_buffer += chunk.decode("utf-8", errors="replace")
+            line_buffer += utf8_decoder.decode(chunk, final=False)
             lines = line_buffer.split("\n")
             line_buffer = lines.pop()
             for line in lines:
                 for ev in _handle_line(line.strip()):
                     yield ev
+        line_buffer += utf8_decoder.decode(b"", final=True)
         if line_buffer.strip():
             for ev in _handle_line(line_buffer.strip()):
                 yield ev
@@ -464,7 +463,14 @@ async def process_anthropic_sse_stream(
 
 def _restore_nested_strings(obj: Any, vault: RequestVault, parent_key: str = "") -> Any:
     if isinstance(obj, dict):
-        return {k: _restore_nested_strings(v, vault, k) for k, v in obj.items()}
+        if obj.get("type") in ("thinking", "redacted_thinking"):
+            return obj
+        return {
+            (restore_text(k, vault) if isinstance(k, str) else k): _restore_nested_strings(
+                v, vault, k
+            )
+            for k, v in obj.items()
+        }
     if isinstance(obj, list):
         return [_restore_nested_strings(item, vault, parent_key) for item in obj]
     if isinstance(obj, str):

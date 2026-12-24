@@ -250,8 +250,37 @@ function formatHttpRecoveryHint(status) {
   return "";
 }
 
+function getDemoAuthHeaders(existing = {}) {
+  const headers = { ...existing };
+  try {
+    const token = sessionStorage.getItem("vp-demo-token");
+    if (token && !headers.Authorization && !headers.authorization) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+  } catch (_) {}
+  return headers;
+}
+
+async function demoFetch(url, options = {}) {
+  const merged = { ...options, headers: getDemoAuthHeaders(options.headers || {}) };
+  let res = await fetch(url, merged);
+  if (res.status === 401 && typeof window.prompt === "function") {
+    const entered = window.prompt("VAULT_AUTH_TOKEN is required for Demo API routes. Enter token:");
+    if (entered && entered.trim()) {
+      try {
+        sessionStorage.setItem("vp-demo-token", entered.trim());
+      } catch (_) {}
+      res = await fetch(url, {
+        ...options,
+        headers: { ...(options.headers || {}), Authorization: `Bearer ${entered.trim()}` },
+      });
+    }
+  }
+  return res;
+}
+
 async function fetchJson(url, options = {}) {
-  const res = await fetch(url, options);
+  const res = await demoFetch(url, options);
   let data = null;
   try {
     data = await res.json();
@@ -354,6 +383,7 @@ const state = {
   visionDataUri: "",
   visionFileName: "",
   visionFileBytes: 0,
+  visionIsPdf: false,
   visionRestoredText: "",
   analyzeTimer: null,
 };
@@ -486,6 +516,7 @@ function initVisionWorkspace() {
   const origFigure = document.getElementById("vOrigFigure");
   const origImg = document.getElementById("vOrigImg");
   const origCaption = document.getElementById("vOrigCaption");
+  const pdfInputNote = document.getElementById("vPdfInputNote");
   const entitiesWrap = document.getElementById("vEntitiesWrap");
   const entitiesCount = document.getElementById("vEntitiesCount");
   const entitiesList = document.getElementById("vEntitiesList");
@@ -497,6 +528,7 @@ function initVisionWorkspace() {
   const maskedFigure = document.getElementById("vMaskedFigure");
   const maskedImg = document.getElementById("vMaskedImg");
   const maskedCaption = document.getElementById("vMaskedCaption");
+  const pdfPagesWrap = document.getElementById("vPdfPagesWrap");
   const cloudTag = document.getElementById("vCloudTag");
   const upstreamWrap = document.getElementById("vUpstreamReplyWrap");
   const upstreamCode = document.getElementById("vUpstreamCode");
@@ -510,51 +542,66 @@ function initVisionWorkspace() {
   const injCallout = document.getElementById("vInjCallout");
   const receiptCode = document.getElementById("vReceiptCode");
 
-  function setImage(dataUri, name, bytes) {
+  function setImage(dataUri, name, bytes, isPdf = false) {
     state.visionDataUri = dataUri;
     state.visionFileName = name;
     state.visionFileBytes = bytes;
+    state.visionIsPdf = isPdf;
     state.visionRestoredText = "";
 
     setBannerError(errorAlert, "");
-    origImg.src = dataUri;
-    origImg.alt = `Uploaded local image: ${name}`;
-    origCaption.textContent = `Local input (${name})`;
     origEmpty.hidden = true;
-    origFigure.hidden = false;
+    if (isPdf) {
+      origFigure.hidden = true;
+      origImg.removeAttribute("src");
+      pdfInputNote.className = "status-callout";
+      pdfInputNote.textContent = `📄 PDF ready: ${name} (${bytes.toLocaleString()} bytes) — text layers and scanned pages will be inspected locally.`;
+      pdfInputNote.hidden = false;
+    } else {
+      pdfInputNote.hidden = true;
+      pdfInputNote.textContent = "";
+      origImg.src = dataUri;
+      origImg.alt = `Uploaded local image: ${name}`;
+      origCaption.textContent = `Local input (${name})`;
+      origFigure.hidden = false;
+    }
 
-    dropTitle.textContent = "Replace image (click, drop, or press Ctrl+V)";
+    dropTitle.textContent = "Replace image or PDF (click, drop, or press Ctrl+V for an image)";
     fileMeta.textContent = `Selected: ${name} (${bytes.toLocaleString()} bytes)`;
     fileBar.hidden = false;
 
     entitiesWrap.hidden = true;
     maskedEmpty.hidden = false;
     maskedFigure.hidden = true;
+    pdfPagesWrap.hidden = true;
+    pdfPagesWrap.textContent = "";
     degradedBanner.hidden = true;
     upstreamWrap.hidden = true;
     downloadMaskedBtn.hidden = true;
     auditWrap.hidden = true;
     copyRestoredBtn.hidden = true;
     restoredCode.textContent = 'Ready — click "Scan & Mask Image".';
-    announce(`Loaded image ${name}, ${bytes} bytes.`);
+    announce(`Loaded ${isPdf ? "PDF" : "image"} ${name}, ${bytes} bytes.`);
   }
 
   function loadFileBlob(blob, fallbackName) {
     if (!blob) return;
     const name = blob.name || fallbackName || "uploaded-image.png";
+    const isPdf = blob.type === "application/pdf" || /\.pdf$/i.test(name);
     if (
+      !isPdf &&
       blob.type &&
       !blob.type.startsWith("image/") &&
       !/\.(png|jpe?g|webp|bmp|gif)$/i.test(name)
     ) {
       setBannerError(
         errorAlert,
-        "Unsupported file format. Choose PNG, JPEG, WebP, or BMP.",
+        "Unsupported file format. Choose PNG, JPEG, WebP, BMP, or PDF.",
       );
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => setImage(String(reader.result || ""), name, blob.size || 0);
+    reader.onload = () => setImage(String(reader.result || ""), name, blob.size || 0, isPdf);
     reader.onerror = () => setBannerError(errorAlert, "Could not read file in browser.");
     reader.readAsDataURL(blob);
   }
@@ -570,7 +617,7 @@ function initVisionWorkspace() {
         btn.addEventListener("click", async () => {
           setBannerError(errorAlert, "");
           try {
-            const imgRes = await fetch(sample.url);
+            const imgRes = await demoFetch(sample.url);
             if (!imgRes.ok) {
               setBannerError(errorAlert, `Sample load failed (HTTP ${imgRes.status}).`);
               return;
@@ -628,16 +675,21 @@ function initVisionWorkspace() {
     state.visionDataUri = "";
     state.visionFileName = "";
     state.visionFileBytes = 0;
+    state.visionIsPdf = false;
     state.visionRestoredText = "";
     fileInput.value = "";
     origFigure.hidden = true;
+    pdfInputNote.hidden = true;
+    pdfInputNote.textContent = "";
     origEmpty.hidden = false;
     fileBar.hidden = true;
     dropTitle.textContent =
-      "Drop an image here, click to browse files, or press Ctrl+V to paste";
+      "Drop an image or PDF here, click to browse files, or press Ctrl+V to paste an image";
     entitiesWrap.hidden = true;
     maskedEmpty.hidden = false;
     maskedFigure.hidden = true;
+    pdfPagesWrap.hidden = true;
+    pdfPagesWrap.textContent = "";
     degradedBanner.hidden = true;
     upstreamWrap.hidden = true;
     downloadMaskedBtn.hidden = true;
@@ -700,39 +752,101 @@ function initVisionWorkspace() {
         }),
       });
 
-      // Panel 1: Entities + OCR lines
+      // Panel 1: Entities + OCR lines (or PDF entity counts)
       const ents = data.entities || [];
-      entitiesCount.textContent = `Masked Entities (${ents.length})`;
+      const isPdfResult = data.content_kind === "pdf" && Array.isArray(data.pdf_pages);
+      const pdfCounts =
+        (data.receipt && data.receipt.vision && data.receipt.vision.masked_entities) || {};
+      const pdfCountEntries = Object.entries(pdfCounts);
       entitiesList.textContent = "";
-      if (ents.length === 0) {
-        entitiesList.appendChild(
-          el("li", "entity-row", "No structured sensitive entities detected."),
-        );
+      if (isPdfResult) {
+        const total = pdfCountEntries.reduce((acc, [, n]) => acc + Number(n || 0), 0);
+        entitiesCount.textContent = `Masked PDF Entities (${total})`;
+        if (pdfCountEntries.length === 0) {
+          entitiesList.appendChild(
+            el("li", "entity-row", "No structured sensitive entities detected."),
+          );
+        } else {
+          for (const [etype, count] of pdfCountEntries) {
+            const item = el("li", "entity-row");
+            item.append(el("strong", "", etype), el("span", "", `count=${count}`));
+            entitiesList.appendChild(item);
+          }
+        }
       } else {
-        for (const ent of ents) {
-          const item = el("li", "entity-row");
-          const left = el("span");
-          left.appendChild(el("strong", "", ent.token));
-          left.appendChild(document.createTextNode(` (${ent.type})`));
-          const right = el("span", "", `bbox=(${ent.bbox.join(", ")})`);
-          item.append(left, right);
-          entitiesList.appendChild(item);
+        entitiesCount.textContent = `Masked Entities (${ents.length})`;
+        if (ents.length === 0) {
+          entitiesList.appendChild(
+            el("li", "entity-row", "No structured sensitive entities detected."),
+          );
+        } else {
+          for (const ent of ents) {
+            const item = el("li", "entity-row");
+            const left = el("span");
+            left.appendChild(el("strong", "", ent.token));
+            left.appendChild(document.createTextNode(` (${ent.type})`));
+            const right = el("span", "", `bbox=(${ent.bbox.join(", ")})`);
+            item.append(left, right);
+            entitiesList.appendChild(item);
+          }
         }
       }
       const lines = data.ocr_lines || [];
-      ocrSummary.textContent = `OCR Extracted Lines (${lines.length})`;
-      ocrCode.textContent = lines.length
-        ? lines
-            .map((l, i) => `[${i + 1}] (${l.confidence.toFixed(2)}) ${l.text}`)
+      ocrSummary.textContent = isPdfResult
+        ? `PDF Pages Processed (${data.pdf_pages.length})`
+        : `OCR Extracted Lines (${lines.length})`;
+      ocrCode.textContent = isPdfResult
+        ? data.pdf_pages
+            .map((p) => `Page ${p.page}: ${p.mode === "text" ? "masked text layer" : "redacted scanned PNG"}`)
             .join("\n")
-        : "(no text extracted)";
+        : lines.length
+          ? lines
+              .map((l, i) => `[${i + 1}] (${l.confidence.toFixed(2)}) ${l.text}`)
+              .join("\n")
+          : "(no text extracted)";
       entitiesWrap.hidden = false;
 
-      // Panel 2: Masked image & raw upstream response
+      // Panel 2: Masked image (or per-page PDF output) & raw upstream response
       maskedEmpty.hidden = true;
       const isDegraded = Boolean(data.receipt && data.receipt.degraded);
       degradedBanner.hidden = !isDegraded;
-      if (!isDegraded && data.masked_image_data_uri) {
+      pdfPagesWrap.textContent = "";
+      if (isPdfResult && data.pdf_pages.length > 0) {
+        maskedFigure.hidden = true;
+        downloadMaskedBtn.hidden = true;
+        for (const p of data.pdf_pages) {
+          const card = el("div", "pdf-page-card");
+          const heading = el(
+            "p",
+            "field-label",
+            p.mode === "text"
+              ? `Page ${p.page} — Text Layer (Masked)`
+              : `Page ${p.page} — Scanned Page (Redacted PNG)`,
+          );
+          card.appendChild(heading);
+          if (p.mode === "text") {
+            const pre = el("pre", "code-box");
+            const code = el("code", "", p.masked_text || "");
+            pre.appendChild(code);
+            card.appendChild(pre);
+          } else if (p.image_data_uri) {
+            const fig = el("figure", "media-frame");
+            const img = document.createElement("img");
+            img.src = p.image_data_uri;
+            img.alt = `Redacted scanned PDF page ${p.page}`;
+            const cap = el(
+              "figcaption",
+              "",
+              `Redacted PNG (${Number(p.bytes || 0).toLocaleString()} bytes)`,
+            );
+            fig.append(img, cap);
+            card.appendChild(fig);
+          }
+          pdfPagesWrap.appendChild(card);
+        }
+        pdfPagesWrap.hidden = false;
+      } else if (!isDegraded && data.masked_image_data_uri) {
+        pdfPagesWrap.hidden = true;
         maskedImg.src = data.masked_image_data_uri;
         maskedImg.alt = data.proxy_used
           ? "Redacted PNG sent upstream with opaque token boxes"
@@ -745,6 +859,7 @@ function initVisionWorkspace() {
         downloadMaskedBtn.download = `${(state.visionFileName || "image").replace(/\.[^.]+$/, "")}_masked.png`;
         downloadMaskedBtn.hidden = !data.proxy_used;
       } else {
+        pdfPagesWrap.hidden = true;
         maskedFigure.hidden = true;
         downloadMaskedBtn.hidden = true;
       }
@@ -1161,7 +1276,7 @@ function initSecondaryWorkspaces() {
     setBannerError(failureAlert, "");
     out.textContent = "Sending request…";
     try {
-      const res = await fetch("/demo/run", {
+      const res = await demoFetch("/demo/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1205,7 +1320,7 @@ function initSecondaryWorkspaces() {
     setBannerError(streamAlert, "");
     tbody.textContent = "";
     try {
-      const res = await fetch("/demo/stream-trace", {
+      const res = await demoFetch("/demo/stream-trace", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: getPrompt() }),

@@ -51,7 +51,7 @@ def test_auth_bypass_attempts(prod_client):
         headers={"content-type": "application/json"},
         content=json.dumps({"data": []}).encode("utf-8"),
     )
-    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+    with patch("httpx.AsyncClient.send", new_callable=AsyncMock) as mock_get:
         mock_get.return_value = mock_resp
 
         resp_lower = prod_client.get(
@@ -336,7 +336,7 @@ def test_header_forwarding_allowlist_and_response_filtering(prod_client):
     )
 
     with patch.object(settings, "UPSTREAM_API_KEY", "secret_upstream_key_123"):
-        with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+        with patch("httpx.AsyncClient.send", new_callable=AsyncMock) as mock_get:
             mock_get.return_value = mock_resp
 
             client_headers = {
@@ -352,7 +352,7 @@ def test_header_forwarding_allowlist_and_response_filtering(prod_client):
             assert resp.status_code == 200
 
             # Verify client request headers passed upstream
-            sent_req_headers = mock_get.call_args[1]["headers"]
+            sent_req_headers = mock_get.call_args[0][0].headers
             assert "user-agent" in sent_req_headers
             assert "openai-organization" in sent_req_headers
             assert "cookie" not in sent_req_headers
