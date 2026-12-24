@@ -258,6 +258,9 @@ async def process_pdf_bytes_async(
     any_degraded = False
     any_gemma_used = False
 
+    for page_text in text_pages:
+        vault.reserve_existing_tokens(page_text)
+
     for idx, page_text in enumerate(text_pages):
         page_num = idx + 1
         if len(page_text) >= _MIN_TEXT_LAYER_CHARS:

@@ -221,6 +221,7 @@ class MaskingEngine:
         inject_system_in_messages: bool = True,
     ) -> tuple[dict[str, Any], bool, bool, int]:
         """Deep-walk request payload, scanning every string value, integer leaf, and dictionary key."""
+        self.vault.reserve_from_payload(body_json)
         collected_strings: list[tuple[str, list[Any]]] = []
         rule_cache: dict[str, list[Span]] = {}
 

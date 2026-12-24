@@ -480,6 +480,7 @@ async def _inspect_file_part(
         return await _inspect_content_list(nested_content, route_style, vault, result)
 
     if kind == "text" and plain_text is not None:
+        vault.reserve_existing_tokens(plain_text)
         spans = merge_spans(run_rule_detectors(plain_text))
         masked_text = vault.mask_text(plain_text, spans)
         return [_text_part_for_route(route_style, f"[File {filename} text]\n{masked_text}")]
@@ -732,6 +733,7 @@ async def inspect_request_content(
 ) -> InspectionResult:
     """Inspect all content parts across messages, input, system, and tool_result blocks."""
     updated = copy.deepcopy(body_json)
+    vault.reserve_from_payload(updated)
     result = InspectionResult(body_json=updated)
 
     if isinstance(updated.get("messages"), list):

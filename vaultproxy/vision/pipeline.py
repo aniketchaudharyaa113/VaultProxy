@@ -246,6 +246,7 @@ def process_image_bytes(
     )
 
     full_ocr_text = "\n".join(line.text for line in lines)
+    vault.reserve_existing_tokens(full_ocr_text)
 
     injection_findings = scan_prompt_injection(full_ocr_text)
     injection_flags = [flag.to_report_dict() for flag in injection_findings]
