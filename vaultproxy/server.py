@@ -272,7 +272,12 @@ def clean_response_headers(upstream_headers: Any) -> dict[str, str]:
 
 def restore_json_payload(obj: Any, vault: RequestVault, parent_key: str = "") -> Any:
     if isinstance(obj, dict):
-        return {k: restore_json_payload(v, vault, k) for k, v in obj.items()}
+        return {
+            (restore_text(k, vault) if isinstance(k, str) else k): restore_json_payload(
+                v, vault, k
+            )
+            for k, v in obj.items()
+        }
     elif isinstance(obj, list):
         return [restore_json_payload(item, vault, parent_key) for item in obj]
     elif isinstance(obj, str):
