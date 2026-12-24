@@ -335,7 +335,7 @@ async def process_responses_sse_stream(
             if isinstance(obj.get("arguments"), str):
                 obj["arguments"] = restore_json_text(obj["arguments"], vault)
             return [*flushed, _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
-        if ev_type == "response.completed":
+        if ev_type == "response.completed" or ev_type.endswith(".done"):
             flushed = _flush_all_events()
             return [*flushed, _emit(f"data: {json.dumps(_restore_nested_strings(obj, vault))}\n\n", ev_prefix)]
         return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
