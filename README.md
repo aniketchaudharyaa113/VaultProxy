@@ -157,6 +157,34 @@ UPSTREAM_BASE_URL="http://127.0.0.1:8001" DEMO_MODE=true VISION_ENABLED=true \
 
 Open `http://127.0.0.1:8000/demo` (or `/demo/vision`). The Antardhan Vision tab accepts PNG/JPEG/WebP/BMP images and PDFs (up to 5 MB, 20 pages max) — reusing `process_pdf_bytes_async` to scan text-layer and scanned pages for QR codes/barcodes and entities, show a redacted PNG visual preview for every page (with the masked text layer in a collapsible section underneath), display entity counts, and provide a **Download Redacted PDF** button that exports a flattened image-only PDF with no original text layer, embedded objects, or metadata (images and QR codes on text pages are never forwarded unmasked). `DEMO_MODE=true` is refused when `VAULT_PROFILE=production`.
 
+### Verify It Actually Masks (Outside `/demo`)
+
+With the two terminals above running, send a real OpenAI-compatible request with fake data and confirm both what came back and what reached the upstream:
+
+```bash
+# 1. Send a real proxy request and inspect X-Vault-Report (restored reply comes back to you)
+curl -sS -i http://127.0.0.1:8000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-4o","messages":[{"role":"user","content":"My PAN is ABCPB1234F and email is alice@example.com"}],"stream":false}'
+
+# 2. Confirm the upstream only received [PAN_1] and [EMAIL_1] (or read Terminal 1 stdout)
+curl -sS http://127.0.0.1:8000/demo/last
+```
+
+Observed output: `X-Vault-Report: {"masked": {"EMAIL": 1, "PAN": 1}, "degraded": false, "gemma_used": false, "slm_chunks": 1}`, client receives the restored text, and `/demo/last` shows `"My PAN is [PAN_1] and email is [EMAIL_1]"`. *(If `VAULT_AUTH_TOKEN` is set, pass `-H "Authorization: Bearer <token>"` to both commands.)*
+
+### Ready-to-Run Client Demo Scripts (`examples/`)
+
+Use the bundled sample apps against the same running proxy (all use synthetic fake data and print `X-Vault-Report`):
+
+```bash
+bash examples/curl.sh               # Non-streaming + SSE streaming restore
+node examples/node_fetch.mjs        # Node.js 18+ native fetch
+python examples/python_openai_sdk.py  # Requires: pip install openai
+```
+
+See also [examples/python_langchain.py](examples/python_langchain.py), [examples/docker_one_command.sh](examples/docker_one_command.sh), and `tests/test_leak_scenarios.py` (6-scenario judge leak table) for additional checks.
+
 Before/after outputs produced directly by `process_image_bytes` on bundled synthetic `SAMPLE` fixtures (fake data only):
 
 ![Antardhan Vision bank statement redaction before and after](docs/images/demo-bank-statement-redaction.png)
