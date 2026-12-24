@@ -44,10 +44,17 @@ Details: [Developer Docs](docs/developers/README.md) · [Configuration Guide](do
 
 ## Antardhan Vision (Images & PDFs)
 
-Opt-in local inspection layer (`VISION_ENABLED=true`, default `false`). Install extras first:
+Opt-in local inspection layer (`VISION_ENABLED=true`, default `false`). Run these commands in a **terminal shell** (bash/zsh/PowerShell), **not** inside the Python REPL (`>>>`).
+
+> **Python version & Arch Linux note:** `rapidocr-onnxruntime>=1.3.0` (through `1.4.4`) requires **Python 3.10–3.12** (`Requires-Python >=3.6,<3.13`) and has no compatible release for Python 3.13 or 3.14 (installing `[vision]` or `[dev]` on Python 3.14 fails with `No matching distribution found for rapidocr-onnxruntime>=1.3.0`). On Arch Linux (and other PEP 668 distros), system-wide `pip` is blocked (`error: externally-managed-environment`), so install inside a Python 3.12 virtual environment:
 
 ```bash
-pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
+# In your shell (creates an isolated Python 3.12 virtual environment):
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
+# Without uv, use Python 3.12 directly:
+# python3.12 -m venv .venv && source .venv/bin/activate && pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
 ```
 
 System packages needed for optional backends: `libzbar0` (QR decoding via `pyzbar`; OpenCV fallback runs when missing), `tesseract-ocr` (only if `VISION_OCR_BACKEND=tesseract`), and `poppler-utils` (only if `pypdfium2` is absent).
@@ -65,8 +72,12 @@ Verified capabilities (covered by `tests/vision/`):
 
 ### Proxy (OpenAI-compatible)
 
+Run in a terminal shell (not the Python REPL). Core text-only VaultProxy supports Python 3.10+; use a virtual environment (Arch Linux blocks system-wide `pip` with `externally-managed-environment`). For `[vision]` or `[dev]`, pass `--python 3.12` as shown above.
+
 ```bash
-pip install git+https://github.com/aniketchaudharyaa113/VaultProxy
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install git+https://github.com/aniketchaudharyaa113/VaultProxy
 vaultproxy init
 # Edit .env: set UPSTREAM_BASE_URL (e.g. https://api.openai.com/v1) and UPSTREAM_API_KEY
 vaultproxy doctor
@@ -175,11 +186,13 @@ Summary: **6/6 PASS** (`STRICT_MODE=true`, `NON_TEXT_POLICY=block`, `GEMMA_BACKE
 
 ## Reproduce
 
+Run in a terminal shell (requires Python 3.12 for `[dev]`/`[vision]`; Python 3.13/3.14 are unsupported by `rapidocr-onnxruntime>=1.3.0`):
+
 ```bash
 git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
 cd VaultProxy
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+uv venv --python 3.12 .venv && source .venv/bin/activate
+uv pip install -e ".[dev]"
 ruff check .
 mypy vaultproxy
 pytest
@@ -188,6 +201,7 @@ bash scripts/verify_production.sh
 python bench/run.py
 PYTHONPATH=. python tests/test_content_inspector_matrix.py
 PYTHONPATH=. python tests/test_leak_matrix.py
+PYTHONPATH=. python tests/test_leak_scenarios.py
 ```
 
 ## Known Limitations
