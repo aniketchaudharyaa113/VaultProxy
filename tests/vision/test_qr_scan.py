@@ -589,3 +589,70 @@ def test_qr_scan_detects_and_redacts_1d_barcode():
     assert body["receipt"]["vision"]["masked_entities"].get("QR", 0) >= 1
     masked_png = base64.b64decode(body["masked_image_data_uri"].split(",", 1)[1])
     assert scan_qr_codes(masked_png) == []
+
+
+def test_qr_scan_catches_ultra_dense_pan_style_qr_and_rejects_noise():
+    import io
+    from unittest.mock import MagicMock
+
+    import numpy as np
+    import qrcode
+    from PIL import Image, ImageDraw
+
+    # Build a synthetic ultra-dense V30 QR (137x137 modules) shrunk to ~130px (~1 px/module)
+    # on a blue patterned card background like an Indian e-PAN card (fake data only).
+    payload = "FAKE_PAN_SECURE_QR:" + ("ABCDEFGHIJ0123456789" * 90)
+    qr = qrcode.QRCode(
+        error_correction=qrcode.constants.ERROR_CORRECT_L, box_size=3, border=2
+    )
+    qr.add_data(payload)
+    qr.make(fit=True)
+    qr_img = qr.make_image(fill_color="black", back_color="white").convert("RGB")
+    qr_small = qr_img.resize((130, 130), Image.Resampling.BILINEAR)
+
+    card = Image.new("RGB", (540, 680), (195, 222, 240))
+    draw = ImageDraw.Draw(card)
+    draw.rectangle((20, 40, 520, 120), fill=(160, 195, 225))
+    draw.rectangle((35, 155, 150, 290), fill=(190, 185, 180))
+    card.paste(qr_small, (375, 155))
+    buf = io.BytesIO()
+    card.save(buf, format="JPEG", quality=75)
+    raw_card = buf.getvalue()
+
+    findings = scan_qr_codes(raw_card)
+    assert len(findings) >= 1
+    assert findings[0].bbox is not None
+    x1, y1, x2, y2 = findings[0].bbox
+    assert x1 >= 340 and x2 <= 535 and y1 >= 120 and y2 <= 320
+
+    # Even if pyzbar cannot decode it (e.g. patterned PAN card at ~1 px/module),
+    # structural localization must still catch the dense QR quad via Path B!
+    import cv2
+
+    blurred_arr = cv2.GaussianBlur(np.array(card), (3, 3), 0.7)
+    bbuf = io.BytesIO()
+    Image.fromarray(blurred_arr).save(bbuf, format="JPEG", quality=60)
+    raw_blur_card = bbuf.getvalue()
+    with patch("vaultproxy.vision.qr_scan._decode_with_pyzbar", return_value=[]):
+        blur_findings = scan_qr_codes(raw_blur_card)
+    assert len(blur_findings) >= 1
+    assert blur_findings[0].bbox is not None
+    bx1, by1, bx2, by2 = blur_findings[0].bbox
+    assert bx1 >= 340 and bx2 <= 535 and by1 >= 120 and by2 <= 320
+
+    # Pure high-frequency white noise must still be rejected even if OpenCV returns a quad
+    rng = np.random.default_rng(123)
+    noise_arr = rng.integers(0, 255, size=(300, 300, 3), dtype=np.uint8)
+    nbuf = io.BytesIO()
+    Image.fromarray(noise_arr).save(nbuf, format="PNG")
+    fake_det = MagicMock()
+    quad = np.array([[[60.0, 60.0], [190.0, 60.0], [190.0, 190.0], [60.0, 190.0]]], dtype=np.float32)
+    fake_det.detectAndDecodeMulti.return_value = (False, (), None, None)
+    fake_det.detectAndDecode.return_value = ("", None, None)
+    fake_det.detectMulti.return_value = (True, quad)
+    fake_det.detect.return_value = (True, quad)
+    with (
+        patch("vaultproxy.vision.qr_scan._decode_with_pyzbar", return_value=[]),
+        patch("vaultproxy.vision.qr_scan._build_cv2_detectors", return_value=[fake_det]),
+    ):
+        assert scan_qr_codes(nbuf.getvalue()) == []

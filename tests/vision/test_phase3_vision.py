@@ -349,3 +349,26 @@ def test_detect_inline_abbreviated_address_label() -> None:
     assert "House No. 42, Example Road" in addr_texts
     assert "Example District - 300003" in addr_texts
     assert not any("July 1, 2026" in e.text for e in ents)
+
+
+def test_detect_bilingual_stacked_next_line_labels_pan_layout() -> None:
+    lines = [
+        OcrLine(text="Permanent Account Number Card", bbox=(160, 140, 400, 162), confidence=0.95),
+        OcrLine(text="ABCPB1234F", bbox=(190, 170, 320, 194), confidence=0.98),
+        OcrLine(text="/Name", bbox=(40, 230, 115, 250), confidence=0.92),
+        OcrLine(text="FAKE FIRST HOLDER", bbox=(40, 254, 210, 274), confidence=0.96),
+        OcrLine(text="TT/Father'sName", bbox=(40, 290, 175, 310), confidence=0.89),
+        OcrLine(text="FAKE FATHER HOLDER", bbox=(40, 314, 215, 334), confidence=0.95),
+        OcrLine(text="04022019", bbox=(420, 296, 490, 314), confidence=0.90),
+        OcrLine(text="Date of Birth", bbox=(40, 355, 130, 374), confidence=0.94),
+        OcrLine(text="01/01/1995", bbox=(40, 378, 135, 398), confidence=0.96),
+        OcrLine(text="T&R/Signature", bbox=(270, 355, 385, 376), confidence=0.91),
+    ]
+    ents = detect_entities_in_lines(lines, include_labels=True)
+    found = {(e.entity_type, e.text) for e in ents}
+    assert ("PAN", "ABCPB1234F") in found
+    assert ("NAME", "FAKE FIRST HOLDER") in found
+    assert ("NAME", "FAKE FATHER HOLDER") in found
+    assert ("DOB", "01/01/1995") in found
+    assert not any(e.text == "04022019" for e in ents)
+    assert not any("Signature" in e.text for e in ents)

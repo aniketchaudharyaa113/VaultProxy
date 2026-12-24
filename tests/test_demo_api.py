@@ -322,3 +322,55 @@ def test_demo_reocr_label_clarifies_detected_items_only():
     assert "detected items only" in html
     assert "Residual Leak" not in js
     assert "residual leak" not in html.lower()
+
+
+def test_demo_vision_run_redacts_signature_above_signature_label():
+    import io
+
+    import httpx
+    from PIL import Image, ImageDraw
+
+    from demo.mock_upstream import app as mock_upstream_app
+    from vaultproxy.vision.ocr import OcrLine
+    from vaultproxy.vision.pipeline import encode_png_data_uri
+
+    # White card with dark handwritten-style scribble directly above a "/Signature" label
+    img = Image.new("RGB", (500, 260), "white")
+    draw = ImageDraw.Draw(img)
+    pts = [(260, 145), (285, 110), (310, 142), (340, 108), (370, 140), (410, 118), (440, 138)]
+    draw.line(pts, fill="black", width=3)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    data_uri = encode_png_data_uri(buf.getvalue())
+
+    ocr_lines = [OcrLine(text="T&R/Signature", bbox=(270, 165, 430, 195), confidence=0.92)]
+    transport = httpx.ASGITransport(app=mock_upstream_app)
+
+    async def _route_to_mock(self, req: httpx.Request, **kwargs):
+        resp = await transport.handle_async_request(req)
+        await resp.aread()
+        return resp
+
+    with (
+        patch.object(settings, "DEMO_MODE", True),
+        patch.object(settings, "VISION_REDACT_SIGNATURES", True),
+        patch("vaultproxy.demo_api.extract_ocr_lines", return_value=ocr_lines),
+        patch("httpx.AsyncClient.send", _route_to_mock),
+    ):
+        res = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": data_uri,
+                "prompt": "Check signature",
+                "proxy": True,
+                "vision_enabled": True,
+                "self_verify": True,
+                "qr_scan": False,
+                "redact_qr": False,
+                "strict": False,
+            },
+        )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["receipt"]["vision"]["masked_entities"].get("SIGNATURE", 0) >= 1
+    assert any(ent["type"] == "SIGNATURE" for ent in body["entities"])

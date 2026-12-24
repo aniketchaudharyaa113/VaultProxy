@@ -364,6 +364,115 @@ def _has_three_finder_patterns(gray_orig: object, orig_pts: object) -> bool:
     return False
 
 
+def _is_dense_qr_quad(
+    gray_orig: object,
+    orig_pts: object,
+    img_w: int,
+    img_h: int,
+) -> bool:
+    """Detect ultra-dense Secure QR quads (~1 px/module) where finder rings blur out.
+
+    Only called on quads already returned by OpenCV QR detectors. Requires near-square
+    geometry, high bimodal contrast, and isotropic 2D binary transitions across every
+    cell of a 3x3 grid (rejecting concrete textures, text blocks, and white noise).
+    """
+    import cv2
+    import numpy as np
+
+    pts = np.asarray(orig_pts, dtype=np.float32)
+    if pts.shape != (4, 2):
+        return False
+
+    xs = [float(p[0]) for p in pts]
+    ys = [float(p[1]) for p in pts]
+    x1 = max(0, int(round(min(xs))))
+    y1 = max(0, int(round(min(ys))))
+    x2 = min(img_w, int(round(max(xs))))
+    y2 = min(img_h, int(round(max(ys))))
+    w = x2 - x1
+    h = y2 - y1
+    if w < 48 or h < 48:
+        return False
+    aspect = w / max(float(h), 1.0)
+    if not (0.72 <= aspect <= 1.38):
+        return False
+    bbox_area = float(w * h)
+    if bbox_area > img_w * img_h * 0.35:
+        return False
+    area = abs(float(cv2.contourArea(pts)))
+    if area < bbox_area * 0.40:
+        return False
+
+    gray_arr = np.asarray(gray_orig)
+    # OpenCV occasionally duplicates one corner (returning a 3-corner right triangle for
+    # a real dense QR). Fall back to the axis-aligned ROI instead of a degenerate warp.
+    unique_corners = {(int(round(float(p[0]))), int(round(float(p[1])))) for p in pts}
+    if len(unique_corners) == 4 and area >= bbox_area * 0.65:
+        sums = [float(p[0]) + float(p[1]) for p in pts]
+        diffs = [float(p[1]) - float(p[0]) for p in pts]
+        idx_tl = sums.index(min(sums))
+        idx_br = sums.index(max(sums))
+        idx_tr = diffs.index(min(diffs))
+        idx_bl = diffs.index(max(diffs))
+        if len({idx_tl, idx_tr, idx_br, idx_bl}) == 4:
+            ordered = np.asarray(
+                [pts[idx_tl], pts[idx_tr], pts[idx_br], pts[idx_bl]],
+                dtype=np.float32,
+            )
+            size = min(160, max(w, h))
+            dst = np.asarray(
+                [
+                    [0.0, 0.0],
+                    [size - 1.0, 0.0],
+                    [size - 1.0, size - 1.0],
+                    [0.0, size - 1.0],
+                ],
+                dtype=np.float32,
+            )
+            matrix = cv2.getPerspectiveTransform(ordered, dst)
+            patch = cv2.warpPerspective(gray_arr, matrix, (size, size))
+        else:
+            patch = gray_arr[y1:y2, x1:x2]
+    else:
+        patch = gray_arr[y1:y2, x1:x2]
+
+    if patch.size == 0 or patch.shape[0] < 36 or patch.shape[1] < 36:
+        return False
+    std = float(patch.std())
+    p10, p90 = np.percentile(patch, [10, 90])
+    if std < 30.0 or float(p90 - p10) < 90.0:
+        return False
+
+    _, bin_img = cv2.threshold(patch, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    bin01 = (bin_img == 0).astype(np.float32)
+    dark_ratio = float(bin01.mean())
+    if not (0.28 <= dark_ratio <= 0.72):
+        return False
+
+    ph, pw = bin01.shape
+    ht = np.abs(np.diff(bin01, axis=1, prepend=bin01[:, :1]))
+    vt = np.abs(np.diff(bin01, axis=0, prepend=bin01[:1, :]))
+    hm = float(ht.mean())
+    vm = float(vt.mean())
+    if not (0.18 <= hm <= 0.44 and 0.18 <= vm <= 0.44):
+        return False
+    if min(hm, vm) / max(hm, vm, 1e-6) < 0.80:
+        return False
+
+    cell_mins: list[float] = []
+    for cy in range(3):
+        for cx in range(3):
+            ys0, ye0 = cy * ph // 3, (cy + 1) * ph // 3
+            xs0, xe0 = cx * pw // 3, (cx + 1) * pw // 3
+            cell_mins.append(
+                min(
+                    float(ht[ys0:ye0, xs0:xe0].mean()),
+                    float(vt[ys0:ye0, xs0:xe0].mean()),
+                )
+            )
+    return min(cell_mins) >= 0.16
+
+
 def _points_to_valid_bbox(
     pts: object,
     scale: float,
@@ -391,10 +500,11 @@ def _points_to_valid_bbox(
     aspect = w / max(float(h), 1.0)
     if not (0.55 <= aspect <= 1.80):
         return None
-    if not cv2.isContourConvex(orig_pts.astype(np.int32)):
+    unique_corners = {(int(round(float(p[0]))), int(round(float(p[1])))) for p in orig_pts}
+    if len(unique_corners) == 4 and not cv2.isContourConvex(orig_pts.astype(np.int32)):
         return None
     area = abs(float(cv2.contourArea(orig_pts)))
-    if area < 24 * 24 or area > img_w * img_h * 0.90:
+    if area < 24 * 24 or area > img_w * img_h * 0.90 or area < float(w * h) * 0.40:
         return None
 
     # Require bimodal high-contrast module texture inside ROI to reject plain borders.
@@ -412,8 +522,10 @@ def _points_to_valid_bbox(
     v_trans = np.abs(np.diff(bin01, axis=0)).sum(axis=0)
     if float(np.median(h_trans)) < 8.0 or float(np.median(v_trans)) < 8.0:
         return None
-    # Require actual 3-corner QR finder squares so textured non-QR photos never match.
-    if not _has_three_finder_patterns(gray_arr, orig_pts):
+    # Accept either 3-corner QR finder squares or ultra-dense Secure QR texture (~1 px/module).
+    if not _has_three_finder_patterns(gray_arr, orig_pts) and not _is_dense_qr_quad(
+        gray_arr, orig_pts, img_w, img_h
+    ):
         return None
     return (x1, y1, x2, y2)
 

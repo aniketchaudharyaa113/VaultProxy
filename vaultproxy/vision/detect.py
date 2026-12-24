@@ -111,6 +111,99 @@ _BARE_LABEL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 _BARE_SEP_RE = re.compile(r"^[:\-–—|.]+$")
 _LEADING_SEP_RE = re.compile(r"^[:\-–—|\s]+")
+_DATE_VAL_RE = re.compile(
+    r"\d{1,4}[\-/.\s](?:\d{1,2}|[A-Za-z]{3,9})[\-/.\s]\d{2,4}"
+)
+
+# Bilingual / stacked labels where the value sits on the line DIRECTLY BELOW the label
+# (e.g. Indian PAN cards: "नाम / Name" -> next line, "पिता का नाम / Father'sName" -> next line,
+# "जन्म की तारीख / Date of Birth" -> next line).
+_STACKED_LABEL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "NAME",
+        re.compile(
+            r"(?i)(?:^|/)\s*(?:father'?s?\s*name|mother'?s?\s*name|spouse'?s?\s*name|"
+            r"guardian'?s?\s*name|student'?s?\s*name|holder'?s?\s*name|full\s*name|name)"
+            r"\s*[:\-–—]?$"
+        ),
+    ),
+    (
+        "DOB",
+        re.compile(
+            r"(?i)(?:^|/|\s)(?:date\s*of\s*birth|d\.?\s*o\.?\s*b\.?|birth\s*date|"
+            r"of\s*birth|dob)\s*[:\-–—]?$"
+        ),
+    ),
+)
+
+
+def _find_below_value_entity(
+    label_idx: int,
+    lines: list[OcrLine],
+    entity_type: str,
+) -> tuple[int, VisionEntity] | None:
+    label = lines[label_idx]
+    lx1, ly1, lx2, ly2 = label.bbox
+    line_h = max(ly2 - ly1, 12)
+    label_w = max(lx2 - lx1, 30)
+
+    candidates: list[tuple[float, float, int, OcrLine]] = []
+    for j, nxt in enumerate(lines):
+        if j == label_idx or not nxt.text.strip():
+            continue
+        nx1, ny1, nx2, ny2 = nxt.bbox
+        v_gap = ny1 - ly2
+        if v_gap < -4 or v_gap > line_h * 1.8:
+            continue
+        x_dx = abs(nx1 - lx1)
+        x_overlap = min(lx2, nx2) - max(lx1, nx1)
+        if x_dx > max(65, int(label_w * 0.95)) and x_overlap <= 0:
+            continue
+        candidates.append((float(max(v_gap, 0)), float(x_dx), j, nxt))
+
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    for _, _, j, nxt in candidates:
+        val = nxt.text.strip()
+        if not val or _BARE_SEP_RE.match(val):
+            continue
+        if _STOP_LABEL_RE.match(val):
+            continue
+        if any(pat.search(val) for _, pat in _LABEL_PATTERNS):
+            continue
+        if any(bp.match(val) for _, bp in _BARE_LABEL_PATTERNS):
+            continue
+        if any(sp.search(val) for _, sp in _STACKED_LABEL_PATTERNS):
+            continue
+        if entity_type == "DOB":
+            m_date = _DATE_VAL_RE.search(val)
+            if not m_date:
+                continue
+            ds, de = m_date.start(), m_date.end()
+            span = Span(start=ds, end=de, type="DOB", source="label", score=0.9)
+            bbox = _span_to_bbox(span, nxt.text, nxt.bbox, nxt.char_boxes)
+            return (
+                j,
+                VisionEntity(
+                    text=nxt.text[ds:de],
+                    entity_type="DOB",
+                    bbox=bbox,
+                    confidence=nxt.confidence,
+                ),
+            )
+        if entity_type == "NAME":
+            alpha_count = sum(1 for ch in val if ch.isalpha())
+            if alpha_count < 2 or _DATE_VAL_RE.search(val):
+                continue
+            return (
+                j,
+                VisionEntity(
+                    text=val,
+                    entity_type="NAME",
+                    bbox=nxt.bbox,
+                    confidence=nxt.confidence,
+                ),
+            )
+    return None
 
 
 def _find_same_row_value_entities(
@@ -279,11 +372,26 @@ def detect_labeled_entities_in_lines(lines: list[OcrLine]) -> list[VisionEntity]
             continue
 
         stripped_line = text.strip()
+        matched_bare = False
         for entity_type, bare_pat in _BARE_LABEL_PATTERNS:
             if not bare_pat.match(stripped_line):
                 continue
             paired_list = _find_same_row_value_entities(idx, lines, entity_type)
-            for val_idx, val_ent in paired_list:
+            if paired_list:
+                matched_bare = True
+                for val_idx, val_ent in paired_list:
+                    skip_indices.add(val_idx)
+                    entities.append(val_ent)
+                break
+        if matched_bare:
+            continue
+
+        for entity_type, stacked_pat in _STACKED_LABEL_PATTERNS:
+            if not stacked_pat.search(stripped_line):
+                continue
+            below = _find_below_value_entity(idx, lines, entity_type)
+            if below is not None:
+                val_idx, val_ent = below
                 skip_indices.add(val_idx)
                 entities.append(val_ent)
             break

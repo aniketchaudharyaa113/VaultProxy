@@ -38,7 +38,7 @@ from vaultproxy.vision.pipeline import (
     encode_png_data_uri,
 )
 from vaultproxy.vision.qr_scan import scan_qr_codes
-from vaultproxy.vision.redact import qr_findings_to_entities
+from vaultproxy.vision.redact import detect_signatures, qr_findings_to_entities
 from vaultproxy.vision.verify import verify_masked_image
 
 
@@ -1102,7 +1102,12 @@ async def demo_vision_run(payload: dict[str, Any], request: Request) -> dict[str
         entities = detect_entities_in_lines(
             ocr_lines, include_labels=settings.VISION_LABEL_REDACTION
         )
-        all_entities = [*entities, *qr_entities]
+        sig_entities = (
+            detect_signatures(raw_bytes, ocr_lines)
+            if settings.VISION_REDACT_SIGNATURES
+            else []
+        )
+        all_entities = [*entities, *qr_entities, *sig_entities]
         masked_bytes, entity_counts, masked_values = mask_image(
             raw_bytes, all_entities, vault
         )
@@ -1113,7 +1118,15 @@ async def demo_vision_run(payload: dict[str, Any], request: Request) -> dict[str
             {
                 "type": ent.entity_type,
                 "token": vault.value_to_token.get(ent.text, f"[{ent.entity_type}]"),
-                "text": "[QR redacted]" if ent.entity_type == "QR" else ent.text,
+                "text": (
+                    "[QR redacted]"
+                    if ent.entity_type == "QR"
+                    else (
+                        "[Signature redacted]"
+                        if ent.entity_type == "SIGNATURE"
+                        else ent.text
+                    )
+                ),
                 "bbox": list(ent.bbox),
                 "confidence": round(ent.confidence, 3),
             }
@@ -1121,7 +1134,9 @@ async def demo_vision_run(payload: dict[str, Any], request: Request) -> dict[str
         ]
 
         text_masked_values = [
-            ent.text for ent in all_entities if ent.entity_type != "QR"
+            ent.text
+            for ent in all_entities
+            if ent.entity_type not in ("QR", "SIGNATURE", "FACE")
         ]
         t_ver0 = time.perf_counter()
         if self_verify and text_masked_values:
