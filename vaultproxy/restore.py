@@ -1,3 +1,4 @@
+import codecs
 import json
 import logging
 import re
@@ -212,9 +213,10 @@ async def process_sse_stream(
         return [f"data: {json.dumps(data_obj)}\n\n"]
 
     done_emitted = False
+    utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     try:
         async for chunk in upstream_resp.aiter_bytes():
-            line_buffer += chunk.decode("utf-8", errors="replace")
+            line_buffer += utf8_decoder.decode(chunk, final=False)
             lines = line_buffer.split("\n")
             line_buffer = lines.pop()
 
@@ -234,6 +236,7 @@ async def process_sse_stream(
                 else:
                     yield f"{line_str}\n\n"
 
+        line_buffer += utf8_decoder.decode(b"", final=True)
         if line_buffer.strip():
             lb = line_buffer.strip()
             if lb.startswith("data: "):
@@ -345,14 +348,16 @@ async def process_responses_sse_stream(
             return [*flushed, _emit(f"data: {json.dumps(_restore_nested_strings(obj, vault))}\n\n", ev_prefix)]
         return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
+    utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     try:
         async for chunk in upstream_resp.aiter_bytes():
-            line_buffer += chunk.decode("utf-8", errors="replace")
+            line_buffer += utf8_decoder.decode(chunk, final=False)
             lines = line_buffer.split("\n")
             line_buffer = lines.pop()
             for line in lines:
                 for ev in _handle_line(line.strip()):
                     yield ev
+        line_buffer += utf8_decoder.decode(b"", final=True)
         if line_buffer.strip():
             for ev in _handle_line(line_buffer.strip()):
                 yield ev
@@ -438,14 +443,16 @@ async def process_anthropic_sse_stream(
             return [*_flush_index(None), _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
+    utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     try:
         async for chunk in upstream_resp.aiter_bytes():
-            line_buffer += chunk.decode("utf-8", errors="replace")
+            line_buffer += utf8_decoder.decode(chunk, final=False)
             lines = line_buffer.split("\n")
             line_buffer = lines.pop()
             for line in lines:
                 for ev in _handle_line(line.strip()):
                     yield ev
+        line_buffer += utf8_decoder.decode(b"", final=True)
         if line_buffer.strip():
             for ev in _handle_line(line_buffer.strip()):
                 yield ev
