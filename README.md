@@ -155,7 +155,28 @@ UPSTREAM_BASE_URL="http://127.0.0.1:8001" DEMO_MODE=true VISION_ENABLED=true \
   GEMMA_BACKEND=off vaultproxy run --port 8000
 ```
 
-Open `http://127.0.0.1:8000/demo` (or `/demo/vision`). The Antardhan Vision tab accepts PNG/JPEG/WebP/BMP images and PDFs (up to 5 MB, 20 pages max) — reusing `process_pdf_bytes_async` to scan text-layer and scanned pages for QR codes/barcodes and entities, show a redacted PNG visual preview for every page (with the masked text layer in a collapsible section underneath), display entity counts, and provide a **Download Redacted PDF** button that exports a flattened image-only PDF with no original text layer, embedded objects, or metadata (images and QR codes on text pages are never forwarded unmasked). `DEMO_MODE=true` is refused when `VAULT_PROFILE=production`.
+Open `http://127.0.0.1:8000/demo` (or `/demo/vision`). `DEMO_MODE=true` is refused when `VAULT_PROFILE=production`. *(If `VAULT_AUTH_TOKEN` is set, the interface prompts you for it on data requests.)*
+
+### How to Use the Demo Interface as a Check
+
+Start the two terminals above, open `http://127.0.0.1:8000/demo`, and follow these checks in the browser (use fake/sample data first):
+
+1. **Check images & PDFs (`Antardhan Vision` tab — default view):**
+   - Click one of the 3 bundled synthetic `SAMPLE` buttons (`Bank Statement`, `Aadhaar Card`, `QR + Injection`) **or** drag-and-drop / upload / paste (`Ctrl+V`) an image (`PNG`/`JPEG`/`WebP`/`BMP`) or PDF (up to 5 MB, 20 pages max).
+   - Keep **VaultProxy Active**, **Vision Masking**, **Self-Attack Re-OCR**, and **QR Detect & Restrict** checked, then click **Scan & Mask Image**.
+   - Inspect the 3 columns to verify protection:
+     - **1. Local Input & Detections:** original file, list of masked `[TYPE_N]` entities, and extracted OCR lines / processed PDF pages (stays on your machine).
+     - **2. What Cloud Saw:** redacted PNG preview (or per-page redacted PNGs with collapsible masked text layer for PDFs) plus the tokenized raw upstream reply. Use **Download PNG** or **Download Redacted PDF** (flattened image-only PDF with no original text layer, embedded objects, or metadata) to inspect or share the cleaned copy.
+     - **3. Restored Output & Audit:** restored reply, **Self-Attack Re-OCR Check (detected items only)**, **QR Code Restrict** status, **Prompt-Injection Scan**, per-stage latency tiles, and **Inspect X-Vault-Report JSON Receipt**.
+   - To verify **blocking**: switch **QR Policy** between `Redact [QR_N]`, `Block Suspicious`, and `Block All QR`, or turn on **Strict Fail-Closed (503)** and re-run on `QR + Injection` — VaultProxy returns HTTP `503` instead of forwarding.
+   - To compare **unprotected vs protected**: uncheck **VaultProxy Active** and re-run to see the raw image/text leak directly to the mock upstream.
+2. **Check text prompts (`Live Text Proxy` tab):** pick a preset or paste fake PAN/Aadhaar/mobile/email/API keys, run the request, and verify column **2. What Cloud Saw** contains only `[TYPE_N]` tokens while **3. Restored Client Reply** restores your original text alongside the `X-Vault-Report` receipt.
+3. **Other check tabs in the sidebar:**
+   - **Cloud Leak Compare:** side-by-side **Proxy OFF** (raw PII leaked) vs **Proxy ON** (tokenized) run.
+   - **Gemma SLM Layer:** compare rule-only vs hybrid SLM detection (when Ollama/Gemini is configured).
+   - **Fail-Closed Safety:** simulate an SLM timeout to check degraded fallback vs HTTP `503` strict blocking.
+   - **SSE Stream Trace:** step through how `[TYPE_N]` tokens split across streaming chunks are buffered and restored.
+   - **Benchmark Suite:** view the repository's synthetic benchmark JSON outputs live.
 
 ### Verify It Actually Masks (Outside `/demo`)
 
