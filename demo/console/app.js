@@ -250,8 +250,37 @@ function formatHttpRecoveryHint(status) {
   return "";
 }
 
+function getDemoAuthHeaders(existing = {}) {
+  const headers = { ...existing };
+  try {
+    const token = sessionStorage.getItem("vp-demo-token");
+    if (token && !headers.Authorization && !headers.authorization) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+  } catch (_) {}
+  return headers;
+}
+
+async function demoFetch(url, options = {}) {
+  const merged = { ...options, headers: getDemoAuthHeaders(options.headers || {}) };
+  let res = await fetch(url, merged);
+  if (res.status === 401 && typeof window.prompt === "function") {
+    const entered = window.prompt("VAULT_AUTH_TOKEN is required for Demo API routes. Enter token:");
+    if (entered && entered.trim()) {
+      try {
+        sessionStorage.setItem("vp-demo-token", entered.trim());
+      } catch (_) {}
+      res = await fetch(url, {
+        ...options,
+        headers: { ...(options.headers || {}), Authorization: `Bearer ${entered.trim()}` },
+      });
+    }
+  }
+  return res;
+}
+
 async function fetchJson(url, options = {}) {
-  const res = await fetch(url, options);
+  const res = await demoFetch(url, options);
   let data = null;
   try {
     data = await res.json();
@@ -570,7 +599,7 @@ function initVisionWorkspace() {
         btn.addEventListener("click", async () => {
           setBannerError(errorAlert, "");
           try {
-            const imgRes = await fetch(sample.url);
+            const imgRes = await demoFetch(sample.url);
             if (!imgRes.ok) {
               setBannerError(errorAlert, `Sample load failed (HTTP ${imgRes.status}).`);
               return;
@@ -1161,7 +1190,7 @@ function initSecondaryWorkspaces() {
     setBannerError(failureAlert, "");
     out.textContent = "Sending request…";
     try {
-      const res = await fetch("/demo/run", {
+      const res = await demoFetch("/demo/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1205,7 +1234,7 @@ function initSecondaryWorkspaces() {
     setBannerError(streamAlert, "");
     tbody.textContent = "";
     try {
-      const res = await fetch("/demo/stream-trace", {
+      const res = await demoFetch("/demo/stream-trace", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: getPrompt() }),

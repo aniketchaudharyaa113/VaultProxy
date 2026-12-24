@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 
 from vaultproxy.config import build_upstream_url, settings
@@ -58,9 +58,23 @@ router = APIRouter(prefix="/demo", tags=["demo"])
 SIMULATED_GEMMA_DOWN = False
 
 
-def _require_demo_mode() -> None:
+def _require_demo_mode(request: Request | None = None) -> None:
     if not settings.DEMO_MODE or settings.VAULT_PROFILE.lower() == "production":
         raise HTTPException(status_code=404, detail="Demo mode disabled.")
+    if request is not None and settings.VAULT_AUTH_TOKEN:
+        from vaultproxy.health import is_authenticated_request
+
+        if not is_authenticated_request(request):
+            raise HTTPException(
+                status_code=401,
+                detail={
+                    "error": {
+                        "message": "Invalid API key provided.",
+                        "type": "invalid_request_error",
+                        "code": "invalid_api_key",
+                    }
+                },
+            )
 
 
 def _safe_error_label(exc: Exception) -> str:
@@ -102,8 +116,8 @@ def is_simulated_gemma_down() -> bool:
 
 
 @router.get("/status")
-async def demo_status() -> dict[str, Any]:
-    _require_demo_mode()
+async def demo_status(request: Request) -> dict[str, Any]:
+    _require_demo_mode(request)
 
     backend = settings.GEMMA_BACKEND.lower()
     reachable = False
@@ -149,8 +163,8 @@ async def demo_status() -> dict[str, Any]:
 
 
 @router.post("/simulate")
-async def demo_simulate(payload: dict[str, Any]) -> dict[str, Any]:
-    _require_demo_mode()
+async def demo_simulate(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    _require_demo_mode(request)
 
     global SIMULATED_GEMMA_DOWN
     mode = payload.get("mode")
@@ -165,8 +179,8 @@ async def demo_simulate(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.post("/analyze")
-async def demo_analyze(payload: dict[str, Any]) -> dict[str, Any]:
-    _require_demo_mode()
+async def demo_analyze(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    _require_demo_mode(request)
 
     text = payload.get("text", "")
     if not isinstance(text, str):
@@ -252,8 +266,8 @@ async def demo_analyze(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.post("/run")
-async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
-    _require_demo_mode()
+async def demo_run(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    _require_demo_mode(request)
 
     text = payload.get("text", "")
     if not isinstance(text, str):
@@ -436,8 +450,8 @@ async def demo_run(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.post("/stream-trace")
-async def demo_stream_trace(payload: dict[str, Any]) -> StreamingResponse:
-    _require_demo_mode()
+async def demo_stream_trace(payload: dict[str, Any], request: Request) -> StreamingResponse:
+    _require_demo_mode(request)
 
     text = payload.get("text", "")
     if not isinstance(text, str):
@@ -469,8 +483,8 @@ async def demo_stream_trace(payload: dict[str, Any]) -> StreamingResponse:
 
 
 @router.get("/benchmark")
-async def demo_benchmark() -> dict[str, Any]:
-    _require_demo_mode()
+async def demo_benchmark(request: Request) -> dict[str, Any]:
+    _require_demo_mode(request)
 
     res_path = _resolve_repo_path("bench", "results.json")
     vision_path = _resolve_repo_path("bench", "vision_results.json")
@@ -513,8 +527,8 @@ async def demo_vision_page() -> HTMLResponse:
 
 
 @router.get("/vision-samples")
-async def demo_vision_samples() -> dict[str, Any]:
-    _require_demo_mode()
+async def demo_vision_samples(request: Request) -> dict[str, Any]:
+    _require_demo_mode(request)
 
     samples = []
     for filename, label in _VISION_SAMPLE_ALLOWLIST.items():
@@ -532,8 +546,8 @@ async def demo_vision_samples() -> dict[str, Any]:
 
 
 @router.get("/vision-samples/{filename}")
-async def demo_vision_sample_file(filename: str) -> FileResponse:
-    _require_demo_mode()
+async def demo_vision_sample_file(filename: str, request: Request) -> FileResponse:
+    _require_demo_mode(request)
     if filename not in _VISION_SAMPLE_ALLOWLIST:
         raise HTTPException(status_code=404, detail="Unknown sample image.")
     path = _VISION_SAMPLES_DIR / filename
@@ -543,8 +557,8 @@ async def demo_vision_sample_file(filename: str) -> FileResponse:
 
 
 @router.post("/vision-run")
-async def demo_vision_run(payload: dict[str, Any]) -> dict[str, Any]:
-    _require_demo_mode()
+async def demo_vision_run(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    _require_demo_mode(request)
 
     image_data_uri = payload.get("image_data_uri", "")
     prompt = str(
