@@ -37,12 +37,14 @@ def test_merge_spans_overlapping_and_nested():
     assert len(merged) == 1
     assert merged[0].start == 0 and merged[0].end == 10
 
-    # Overlapping spans: (0, 5) vs (4, 9)
+    # Overlapping spans: (0, 5) vs (4, 9) — higher-priority PAN keeps (0, 5),
+    # uncovered tail of MOBILE (5, 9) is retained so no character leaks unmasked.
     s1 = Span(start=0, end=5, type="PAN", source="rule", score=1.0)
     s2 = Span(start=4, end=9, type="MOBILE", source="rule", score=0.8)
     merged_overlap = merge_spans([s1, s2])
-    assert len(merged_overlap) == 1
-    assert merged_overlap[0].type == "PAN"
+    assert len(merged_overlap) == 2
+    assert merged_overlap[0] == Span(start=0, end=5, type="PAN", source="rule", score=1.0)
+    assert merged_overlap[1] == Span(start=5, end=9, type="MOBILE", source="rule", score=0.8)
 
 
 def test_merge_spans_identical_adjacent_equal_scores():
