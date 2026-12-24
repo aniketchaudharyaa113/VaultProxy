@@ -347,6 +347,88 @@ def test_demo_vision_run_text_pdf_embedded_image_and_qr_never_forwarded():
     assert "ABCPB1234F" not in upstream_raw
     assert "bob@example.com" not in upstream_raw
     assert "FAKEQR123" not in json.dumps(body)
+    assert len(body["receipt"]["vision"]["qr_flags"]) >= 1
+    assert body["receipt"]["vision"]["masked_entities"].get("QR", 0) >= 1
+
+
+def test_demo_vision_run_text_pdf_qr_blocked_by_policy():
+    clean_qr_pdf = _make_text_plus_embedded_image_qr_pdf_bytes(
+        "Sample Admit Card for Student One, Course IT101, Term 2026.",
+        "SAMPLE DOC",
+        "https://example.com/verify/FAKE12345",
+    )
+    susp_qr_pdf = _make_text_plus_embedded_image_qr_pdf_bytes(
+        "Sample Admit Card for Student Two, Course IT102, Term 2026.",
+        "SAMPLE DOC",
+        "javascript:alert(1)",
+    )
+    captured: list[dict] = []
+    with (
+        patch.object(settings, "DEMO_MODE", True),
+        patch("httpx.AsyncClient.send", _make_capturing_mock_send(captured)),
+    ):
+        # 1. block policy blocks even clean QR inside a text-layer PDF
+        res_block = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": _pdf_data_uri(clean_qr_pdf),
+                "proxy": True,
+                "vision_enabled": True,
+                "qr_scan": True,
+                "qr_policy": "block",
+                "strict": False,
+            },
+        )
+        assert res_block.status_code == 503, res_block.text
+        assert "QR" in res_block.json()["detail"]
+
+        # 2. block_suspicious blocks suspicious QR inside a text-layer PDF
+        res_susp = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": _pdf_data_uri(susp_qr_pdf),
+                "proxy": True,
+                "vision_enabled": True,
+                "qr_scan": True,
+                "qr_policy": "block_suspicious",
+                "strict": False,
+            },
+        )
+        assert res_susp.status_code == 503, res_susp.text
+        assert "QR" in res_susp.json()["detail"]
+
+        # 3. strict mode blocks suspicious QR even under redact policy
+        res_strict = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": _pdf_data_uri(susp_qr_pdf),
+                "proxy": True,
+                "vision_enabled": True,
+                "qr_scan": True,
+                "qr_policy": "redact",
+                "strict": True,
+            },
+        )
+        assert res_strict.status_code == 503, res_strict.text
+
+        # 4. redact policy on clean QR reports it in qr_flags and strips image from output
+        res_red = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": _pdf_data_uri(clean_qr_pdf),
+                "proxy": True,
+                "vision_enabled": True,
+                "qr_scan": True,
+                "qr_policy": "redact",
+                "strict": False,
+            },
+        )
+        assert res_red.status_code == 200, res_red.text
+        body = res_red.json()
+        assert len(body["receipt"]["vision"]["qr_flags"]) == 1
+        assert body["receipt"]["vision"]["qr_flags"][0]["page"] == 1
+        assert body["receipt"]["vision"]["masked_entities"].get("QR") == 1
+        assert "image_url" not in json.dumps(captured[-1])
 
 
 def test_demo_vision_run_broken_pdf_and_limits():

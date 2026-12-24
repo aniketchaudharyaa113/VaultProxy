@@ -24,13 +24,15 @@ from vaultproxy.detectors.registry import run_rule_detectors
 from vaultproxy.gemma_layer import run_gemma_detection
 from vaultproxy.merge import merge_spans
 from vaultproxy.vault import RequestVault
-from vaultproxy.vision.ocr import VisionOcrError
+from vaultproxy.vision.ocr import VisionError, VisionOcrError
 from vaultproxy.vision.pipeline import (
     VisionClientError,
     VisionReport,
+    VisionSecurityError,
     encode_png_data_uri,
     process_image_bytes,
 )
+from vaultproxy.vision.qr_scan import scan_qr_codes
 
 logger = logging.getLogger("vaultproxy.vision.pdf")
 
@@ -287,6 +289,45 @@ async def process_pdf_bytes_async(
     for idx, page_text in enumerate(text_pages):
         page_num = idx + 1
         if len(page_text) >= _MIN_TEXT_LAYER_CHARS:
+            if eff_qr_scan or eff_qr_policy != "redact":
+                page_png: bytes | None = None
+                try:
+                    page_png = await asyncio.to_thread(
+                        render_pdf_page_png, pdf_bytes, idx
+                    )
+                except (VisionOcrError, VisionError) as exc:
+                    if eff_strict or eff_qr_policy != "redact":
+                        raise
+                    logger.warning(
+                        "Skipping QR check on PDF page %d (%s)",
+                        page_num,
+                        type(exc).__name__,
+                    )
+                    any_degraded = True
+                if page_png is not None:
+                    qr_findings = await asyncio.to_thread(scan_qr_codes, page_png)
+                    if qr_findings:
+                        if report is not None:
+                            report.masked_entities["QR"] = (
+                                report.masked_entities.get("QR", 0) + len(qr_findings)
+                            )
+                            for finding in qr_findings:
+                                report.qr_flags.append(
+                                    {"page": page_num, **finding.to_report_dict()}
+                                )
+                        has_suspicious_qr = any(f.suspicious for f in qr_findings)
+                        if eff_qr_policy == "block":
+                            raise VisionSecurityError(
+                                f"QR code detected in PDF page {page_num} and restricted by VISION_QR_POLICY=block."
+                            )
+                        if eff_qr_policy == "block_suspicious" and has_suspicious_qr:
+                            raise VisionSecurityError(
+                                f"Suspicious QR code detected in PDF page {page_num} and restricted by VISION_QR_POLICY=block_suspicious."
+                            )
+                        if eff_strict and has_suspicious_qr:
+                            raise VisionSecurityError(
+                                f"Suspicious QR code detected in PDF page {page_num} under STRICT_MODE."
+                            )
             rule_spans = run_rule_detectors(page_text)
             gemma_spans, deg, gem = await run_gemma_detection(page_text)
             any_degraded = any_degraded or deg
