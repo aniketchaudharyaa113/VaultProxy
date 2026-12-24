@@ -21,8 +21,13 @@ def build_upstream_url(base_url: str, endpoint: str) -> str:
     else:
         path = f"{base_path}/{clean_endpoint}"
 
-    port_str = f":{parsed.port}" if parsed.port else ""
-    return f"{parsed.scheme}://{parsed.hostname}{port_str}{path}"
+    hostname = parsed.hostname or ""
+    if ":" in hostname and not hostname.startswith("["):
+        host_str = f"[{hostname}]"
+    else:
+        host_str = hostname
+    port_str = f":{parsed.port}" if parsed.port is not None else ""
+    return f"{parsed.scheme}://{host_str}{port_str}{path}"
 
 
 class Settings(BaseSettings):
