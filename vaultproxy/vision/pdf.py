@@ -26,7 +26,12 @@ from vaultproxy.detectors.registry import run_rule_detectors
 from vaultproxy.gemma_layer import run_gemma_detection
 from vaultproxy.merge import merge_spans
 from vaultproxy.vault import RequestVault
-from vaultproxy.vision.detect import _LABEL_PATTERNS, detect_entities_in_lines
+from vaultproxy.vision.detect import (
+    _LABEL_PATTERNS,
+    VisionEntity,
+    _span_to_bbox,
+    detect_entities_in_lines,
+)
 from vaultproxy.vision.mask import mask_image
 from vaultproxy.vision.ocr import (
     VisionError,
@@ -135,6 +140,66 @@ def _detect_label_spans_in_text(text: str) -> list[Span]:
     return spans
 
 
+def _match_vault_values_in_lines(
+    ocr_lines: list[Any],
+    vault: RequestVault,
+) -> list[VisionEntity]:
+    """Ensure every value already redacted in the PDF text layer is also boxed visually."""
+    matched: list[VisionEntity] = []
+    if not vault.value_to_token:
+        return matched
+
+    targets: list[tuple[str, str, str]] = []
+    for raw_val, token in vault.value_to_token.items():
+        if token.startswith("[QR_") or token.startswith("[SIGNATURE_"):
+            continue
+        cleaned = raw_val.strip()
+        if len(cleaned) < 3:
+            continue
+        compact = re.sub(r"\s+", "", cleaned).lower()
+        if len(compact) < 3:
+            continue
+        etype = token.strip("[]").rsplit("_", 1)[0]
+        targets.append((cleaned, compact, etype))
+
+    for line in ocr_lines:
+        ltext = line.text
+        if not ltext:
+            continue
+        norm_chars: list[str] = []
+        orig_indices: list[int] = []
+        for idx, ch in enumerate(ltext):
+            if not ch.isspace():
+                norm_chars.append(ch.lower())
+                orig_indices.append(idx)
+        norm_line = "".join(norm_chars)
+        if not norm_line:
+            continue
+        for cleaned, compact, etype in targets:
+            pos = norm_line.find(compact)
+            while pos != -1:
+                orig_start = orig_indices[pos]
+                orig_end = orig_indices[pos + len(compact) - 1] + 1
+                span = Span(
+                    start=orig_start,
+                    end=orig_end,
+                    type=etype,
+                    source="vault_sync",
+                    score=1.0,
+                )
+                bbox = _span_to_bbox(span, ltext, line.bbox, line.char_boxes)
+                matched.append(
+                    VisionEntity(
+                        text=cleaned,
+                        entity_type=etype,
+                        bbox=bbox,
+                        confidence=line.confidence,
+                    )
+                )
+                pos = norm_line.find(compact, pos + len(compact))
+    return matched
+
+
 def _redact_text_page_visual(
     page_png: bytes,
     vault: RequestVault,
@@ -153,6 +218,18 @@ def _redact_text_page_visual(
         langs=settings.VISION_OCR_LANGS or None,
     )
     entities = detect_entities_in_lines(ocr_lines, include_labels=label_redaction)
+    for synced in _match_vault_values_in_lines(ocr_lines, vault):
+        sb = synced.bbox
+        overlaps = any(
+            sb[0] < e.bbox[2]
+            and sb[2] > e.bbox[0]
+            and sb[1] < e.bbox[3]
+            and sb[3] > e.bbox[1]
+            and e.entity_type == synced.entity_type
+            for e in entities
+        )
+        if not overlaps:
+            entities.append(synced)
     img = decode_image_rgb(page_png)
     if redact_signatures:
         entities.extend(detect_signatures(page_png, ocr_lines))

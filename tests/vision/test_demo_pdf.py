@@ -606,3 +606,107 @@ def test_demo_vision_run_multipage_pdf_builds_multipage_redacted_pdf():
     redacted_pdf = base64.b64decode(body["masked_pdf_data_uri"].split(",", 1)[1])
     reader = PdfReader(io.BytesIO(redacted_pdf))
     assert len(reader.pages) == 2
+
+
+def _make_two_column_name_pdf_bytes() -> bytes:
+    """Create a 1-page PDF with 2-column label/value layout like an admit card (fake data)."""
+    content = (
+        b"BT /F1 12 Tf 50 700 Td (Student's Name) Tj ET\n"
+        b"BT /F1 12 Tf 220 700 Td (: Fake Student Name) Tj ET\n"
+        b"BT /F1 12 Tf 50 680 Td (Guardian's Name) Tj ET\n"
+        b"BT /F1 12 Tf 220 680 Td (: Fake Guardian Name) Tj ET\n"
+        b"BT /F1 12 Tf 50 620 Td (Course Name) Tj ET\n"
+        b"BT /F1 12 Tf 220 620 Td (Exam Date) Tj ET\n"
+    )
+    objects: list[bytes] = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        (
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n"
+        ),
+        (
+            f"4 0 obj\n<< /Length {len(content)} >>\nstream\n".encode("ascii")
+            + content
+            + b"\nendstream\nendobj\n"
+        ),
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    ]
+    buf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(buf))
+        buf.extend(obj)
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+    buf.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.extend(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    return bytes(buf)
+
+
+def test_two_column_ocr_pairs_bare_label_with_same_row_value():
+    from vaultproxy.vision.detect import detect_labeled_entities_in_lines
+    from vaultproxy.vision.ocr import OcrLine
+
+    lines = [
+        OcrLine(text="Student's Name", bbox=(40, 100, 180, 122), confidence=0.95),
+        OcrLine(text=": Fake Student One", bbox=(260, 100, 460, 122), confidence=0.95),
+        OcrLine(text="Guardian's Name", bbox=(40, 130, 190, 152), confidence=0.95),
+        OcrLine(text=":", bbox=(250, 130, 260, 152), confidence=0.95),
+        OcrLine(text="Fake Guardian Two", bbox=(270, 130, 470, 152), confidence=0.95),
+        OcrLine(text="DOB", bbox=(40, 160, 100, 182), confidence=0.95),
+        OcrLine(text=": 01/01/2000", bbox=(260, 160, 390, 182), confidence=0.95),
+        OcrLine(text="Course Name", bbox=(40, 210, 160, 232), confidence=0.95),
+        OcrLine(text="Exam Date", bbox=(260, 210, 380, 232), confidence=0.95),
+    ]
+    ents = detect_labeled_entities_in_lines(lines)
+    found = {(e.entity_type, e.text) for e in ents}
+    assert ("NAME", "Fake Student One") in found
+    assert ("NAME", "Fake Guardian Two") in found
+    assert ("DOB", "01/01/2000") in found
+    assert not any(e.text == "Exam Date" for e in ents)
+
+
+def test_demo_vision_run_two_column_text_pdf_blacks_out_names_in_visual_preview():
+    from vaultproxy.vision.pdf import render_pdf_page_png
+
+    pdf_bytes = _make_two_column_name_pdf_bytes()
+    captured: list[dict] = []
+    with (
+        patch.object(settings, "DEMO_MODE", True),
+        patch.object(settings, "VISION_LABEL_REDACTION", True),
+        patch("httpx.AsyncClient.send", _make_capturing_mock_send(captured)),
+    ):
+        res = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": _pdf_data_uri(pdf_bytes),
+                "proxy": True,
+                "vision_enabled": True,
+                "strict": False,
+            },
+        )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    page1 = body["pdf_pages"][0]
+    assert "Fake Student Name" not in page1["masked_text"]
+    assert "Fake Guardian Name" not in page1["masked_text"]
+
+    masked_png = base64.b64decode(page1["image_data_uri"].split(",", 1)[1])
+    reocr = " ".join(line.text for line in extract_ocr_lines(masked_png))
+    assert "Fake Student Name" not in reocr
+    assert "Fake Guardian Name" not in reocr
+    assert "ExamDate" in reocr.replace(" ", "")
+
+    redacted_pdf = base64.b64decode(body["masked_pdf_data_uri"].split(",", 1)[1])
+    pdf_reocr = " ".join(
+        line.text for line in extract_ocr_lines(render_pdf_page_png(redacted_pdf, 0))
+    )
+    assert "Fake Student Name" not in pdf_reocr
+    assert "Fake Guardian Name" not in pdf_reocr

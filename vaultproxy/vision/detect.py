@@ -81,6 +81,85 @@ def _span_to_bbox(
     return (sub_x1, y1, sub_x2, y2)
 
 
+# Bare left-column labels paired with a separate right-column value OcrLine on the same row.
+# Tightly anchored so table headers like "Course Name" / "Exam Date" do not match.
+_BARE_LABEL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "NAME",
+        re.compile(
+            r"(?i)^(?:(?:student|guardian|father|mother|spouse|candidate|holder|applicant)"
+            r"(?:['’]?s)?\s+name|full\s+name|card\s+holder(?:\s+name)?|name|"
+            r"s/o|d/o|w/o|c/o|care\s+of)\s*[:\-–—]?$"
+        ),
+    ),
+    (
+        "DOB",
+        re.compile(
+            r"(?i)^(?:date\s*of\s*birth|d\.?\s*o\.?\s*b\.?|birth\s*date|dob)\s*[:\-–—]?$"
+        ),
+    ),
+    (
+        "ADDRESS",
+        re.compile(
+            r"(?i)^(?:(?:permanent|residential|postal|present)\s+)?(?:address|addr)\s*[:\-–—]?$"
+        ),
+    ),
+)
+_BARE_SEP_RE = re.compile(r"^[:\-–—|.]+$")
+_LEADING_SEP_RE = re.compile(r"^[:\-–—|\s]+")
+
+
+def _find_same_row_value_entity(
+    label_idx: int,
+    lines: list[OcrLine],
+    entity_type: str,
+) -> tuple[int, VisionEntity] | None:
+    label = lines[label_idx]
+    lx1, ly1, lx2, ly2 = label.bbox
+    line_h = max(ly2 - ly1, 12)
+    line_cy = (ly1 + ly2) / 2.0
+
+    right_candidates: list[tuple[int, OcrLine]] = []
+    for j, other in enumerate(lines):
+        if j == label_idx or not other.text.strip():
+            continue
+        ox1, oy1, ox2, oy2 = other.bbox
+        if ox1 < lx2 - 8:
+            continue
+        other_cy = (oy1 + oy2) / 2.0
+        if abs(other_cy - line_cy) <= max(line_h * 0.65, 8.0):
+            right_candidates.append((j, other))
+
+    right_candidates.sort(key=lambda item: item[1].bbox[0])
+    for j, other in right_candidates:
+        raw = other.text
+        stripped = raw.strip()
+        if not stripped or _BARE_SEP_RE.match(stripped):
+            continue
+        lead_match = _LEADING_SEP_RE.match(raw)
+        val_start = lead_match.end() if lead_match else 0
+        val_end = len(raw.rstrip())
+        if val_end <= val_start:
+            continue
+        val = raw[val_start:val_end]
+        if len(val) < 2:
+            continue
+        if entity_type == "DOB" and not re.search(r"\d", val):
+            continue
+        span = Span(start=val_start, end=val_end, type=entity_type, source="label", score=0.9)
+        bbox = _span_to_bbox(span, raw, other.bbox, other.char_boxes)
+        return (
+            j,
+            VisionEntity(
+                text=val,
+                entity_type=entity_type,
+                bbox=bbox,
+                confidence=other.confidence,
+            ),
+        )
+    return None
+
+
 def detect_labeled_entities_in_lines(lines: list[OcrLine]) -> list[VisionEntity]:
     """Detect labeled Name, Address (including 1-2 continuation lines), and DOB fields."""
     entities: list[VisionEntity] = []
@@ -90,10 +169,12 @@ def detect_labeled_entities_in_lines(lines: list[OcrLine]) -> list[VisionEntity]
         if idx in skip_indices or not line.text:
             continue
         text = line.text
+        matched_single = False
         for entity_type, pattern in _LABEL_PATTERNS:
             match = pattern.search(text)
             if not match:
                 continue
+            matched_single = True
             val_start, val_end = match.start("val"), match.end("val")
             raw_val = text[val_start:val_end].strip()
             # Trim leading/trailing whitespace accurately inside the span.
@@ -140,6 +221,20 @@ def detect_labeled_entities_in_lines(lines: list[OcrLine]) -> list[VisionEntity]
                         )
                     )
                     prev_bbox = nxt.bbox
+            break
+
+        if matched_single:
+            continue
+
+        stripped_line = text.strip()
+        for entity_type, bare_pat in _BARE_LABEL_PATTERNS:
+            if not bare_pat.match(stripped_line):
+                continue
+            paired = _find_same_row_value_entity(idx, lines, entity_type)
+            if paired is not None:
+                val_idx, val_ent = paired
+                skip_indices.add(val_idx)
+                entities.append(val_ent)
             break
 
     return entities
