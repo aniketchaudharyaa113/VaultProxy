@@ -764,6 +764,7 @@ async def demo_vision_run(payload: dict[str, Any], request: Request) -> dict[str
         prompt_spans = merge_spans(run_rule_detectors(prompt))
         masked_prompt = vault.mask_text(prompt, prompt_spans)
         report = VisionReport()
+        page_results: list[pdf_mod.PdfPageResult] = []
 
         t_pdf0 = time.perf_counter()
         try:
@@ -776,6 +777,8 @@ async def demo_vision_run(payload: dict[str, Any], request: Request) -> dict[str
                 qr_scan=qr_scan,
                 redact_qr=redact_qr,
                 qr_policy=qr_policy,
+                redact_visual_previews=True,
+                page_results=page_results,
             )
         except VisionClientError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -798,6 +801,33 @@ async def demo_vision_run(payload: dict[str, Any], request: Request) -> dict[str
         pdf_pages, preview_parts, first_masked_uri, first_masked_bytes = (
             _handle_demo_pdf_bytes_parts(pdf_parts)
         )
+        redacted_page_pngs: list[bytes] = []
+        if page_results:
+            pdf_pages = []
+            for pr in page_results:
+                entry: dict[str, Any] = {
+                    "page": pr.page_number,
+                    "mode": "text" if pr.mode == "text" else "image",
+                    "masked_counts": dict(pr.masked_counts),
+                }
+                if pr.mode == "text":
+                    entry["masked_text"] = pr.masked_text
+                if pr.masked_image_bytes is not None:
+                    png_uri = encode_png_data_uri(pr.masked_image_bytes)
+                    entry["image_data_uri"] = png_uri
+                    entry["bytes"] = len(pr.masked_image_bytes)
+                    redacted_page_pngs.append(pr.masked_image_bytes)
+                    if not first_masked_uri:
+                        first_masked_uri = png_uri
+                        first_masked_bytes = len(pr.masked_image_bytes)
+                pdf_pages.append(entry)
+
+        masked_pdf_uri = ""
+        masked_pdf_bytes = 0
+        if redacted_page_pngs:
+            redacted_pdf_raw = pdf_mod.build_redacted_pdf_bytes(redacted_page_pngs)
+            masked_pdf_uri = pdf_mod.encode_pdf_data_uri(redacted_pdf_raw)
+            masked_pdf_bytes = len(redacted_pdf_raw)
         system_msg = {
             "role": "system",
             "content": "IMPORTANT: Keep all token placeholders formatted like [TYPE_N] (e.g. [PAN_1], [AADHAAR_1]) EXACTLY as they are in your response. Do not modify, translate, or remove them.",
@@ -864,6 +894,8 @@ async def demo_vision_run(payload: dict[str, Any], request: Request) -> dict[str
             "entities": [],
             "masked_image_data_uri": first_masked_uri,
             "masked_image_bytes": first_masked_bytes,
+            "masked_pdf_data_uri": masked_pdf_uri,
+            "masked_pdf_bytes": masked_pdf_bytes,
             "masked_prompt": masked_prompt,
             "upstream_raw_reply": raw_reply,
             "restored_reply": restored_reply,

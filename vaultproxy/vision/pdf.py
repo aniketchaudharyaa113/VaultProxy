@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import io
 import logging
 import re
 import shutil
@@ -20,11 +21,19 @@ from pathlib import Path
 from typing import Any
 
 from vaultproxy.config import settings
+from vaultproxy.detectors import Span
 from vaultproxy.detectors.registry import run_rule_detectors
 from vaultproxy.gemma_layer import run_gemma_detection
 from vaultproxy.merge import merge_spans
 from vaultproxy.vault import RequestVault
-from vaultproxy.vision.ocr import VisionError, VisionOcrError
+from vaultproxy.vision.detect import _LABEL_PATTERNS, detect_entities_in_lines
+from vaultproxy.vision.mask import mask_image
+from vaultproxy.vision.ocr import (
+    VisionError,
+    VisionOcrError,
+    decode_image_rgb,
+    extract_ocr_lines,
+)
 from vaultproxy.vision.pipeline import (
     VisionClientError,
     VisionReport,
@@ -32,7 +41,9 @@ from vaultproxy.vision.pipeline import (
     encode_png_data_uri,
     process_image_bytes,
 )
-from vaultproxy.vision.qr_scan import scan_qr_codes
+from vaultproxy.vision.qr_scan import QrScanFinding, scan_qr_codes
+from vaultproxy.vision.redact import detect_signatures, qr_findings_to_entities
+from vaultproxy.vision.verify import verify_masked_image
 
 logger = logging.getLogger("vaultproxy.vision.pdf")
 
@@ -57,6 +68,122 @@ class PdfPageResult:
 
 def is_pdf_data_uri(value: Any) -> bool:
     return isinstance(value, str) and value.strip().lower().startswith("data:application/pdf;base64,")
+
+
+def encode_pdf_data_uri(pdf_bytes: bytes) -> str:
+    """Encode PDF bytes as a base64 data URI."""
+    return "data:application/pdf;base64," + base64.b64encode(pdf_bytes).decode("ascii")
+
+
+def build_redacted_pdf_bytes(page_pngs: list[bytes]) -> bytes:
+    """Assemble redacted page PNGs into a flattened image-only PDF.
+
+    Produces a brand-new rasterized PDF with no original selectable text layer,
+    no original embedded XObjects/QR codes, and no original PDF metadata.
+    """
+    if not page_pngs:
+        raise VisionClientError("No redacted PDF pages available to build PDF.", status_code=400)
+    from PIL import Image
+
+    rgb_pages: list[Image.Image] = []
+    try:
+        for png in page_pngs:
+            with Image.open(io.BytesIO(png)) as img:
+                rgb_pages.append(img.convert("RGB"))
+        buf = io.BytesIO()
+        rgb_pages[0].save(
+            buf,
+            format="PDF",
+            save_all=True,
+            append_images=rgb_pages[1:],
+            resolution=150.0,
+        )
+        return buf.getvalue()
+    finally:
+        for page in rgb_pages:
+            page.close()
+
+
+def _detect_label_spans_in_text(text: str) -> list[Span]:
+    """Reuse vision label patterns line-by-line on selectable PDF text layers."""
+    spans: list[Span] = []
+    offset = 0
+    for raw_line in text.splitlines(keepends=True):
+        line = raw_line.rstrip("\r\n")
+        for entity_type, pattern in _LABEL_PATTERNS:
+            match = pattern.search(line)
+            if not match:
+                continue
+            vs, ve = match.start("val"), match.end("val")
+            segment = line[vs:ve]
+            stripped = segment.strip()
+            if len(stripped) < 2:
+                continue
+            lead = len(segment) - len(segment.lstrip())
+            trail = len(segment) - len(segment.rstrip())
+            spans.append(
+                Span(
+                    start=offset + vs + lead,
+                    end=offset + ve - trail,
+                    type=entity_type,
+                    source="label",
+                    score=0.9,
+                )
+            )
+            break
+        offset += len(raw_line)
+    return spans
+
+
+def _redact_text_page_visual(
+    page_png: bytes,
+    vault: RequestVault,
+    qr_findings: list[QrScanFinding],
+    *,
+    label_redaction: bool,
+    redact_qr: bool,
+    redact_signatures: bool,
+    self_verify: bool,
+    strict_mode: bool,
+) -> tuple[bytes, dict[str, int], float]:
+    """Render opaque redaction boxes over a PDF page PNG reusing mask_image."""
+    ocr_lines = extract_ocr_lines(
+        page_png,
+        backend=settings.VISION_OCR_BACKEND,
+        langs=settings.VISION_OCR_LANGS or None,
+    )
+    entities = detect_entities_in_lines(ocr_lines, include_labels=label_redaction)
+    img = decode_image_rgb(page_png)
+    if redact_signatures:
+        entities.extend(detect_signatures(page_png, ocr_lines))
+    qr_entities = []
+    if redact_qr and qr_findings:
+        qr_entities = qr_findings_to_entities(qr_findings, img.width, img.height)
+        if len(qr_entities) < len(qr_findings) and strict_mode:
+            raise VisionSecurityError(
+                "QR code detected in PDF without bounding box; cannot redact safely under STRICT_MODE."
+            )
+        entities.extend(qr_entities)
+
+    masked_png, entity_counts, _ = mask_image(page_png, entities, vault)
+    residual_rate = 0.0
+    text_values = [ent.text for ent in entities if ent.entity_type not in ("QR", "SIGNATURE")]
+    if self_verify and text_values:
+        ver = verify_masked_image(
+            masked_png,
+            text_values,
+            backend=settings.VISION_OCR_BACKEND,
+        )
+        residual_rate = ver.residual_leak_rate
+    if self_verify and redact_qr and qr_entities:
+        surviving = scan_qr_codes(masked_png)
+        if surviving:
+            residual_rate = max(residual_rate, 1.0)
+            if strict_mode:
+                raise VisionSecurityError(
+                    "QR code in PDF remained readable after redaction under STRICT_MODE."
+                )
+    return masked_png, entity_counts, residual_rate
 
 
 def decode_pdf_data_uri(url: str, max_bytes: int | None = None) -> bytes:
@@ -263,6 +390,8 @@ async def process_pdf_bytes_async(
     qr_scan: bool | None = None,
     redact_qr: bool | None = None,
     qr_policy: str | None = None,
+    redact_visual_previews: bool = False,
+    page_results: list[PdfPageResult] | None = None,
 ) -> tuple[list[dict[str, Any]], bool, bool]:
     """Inspect a PDF (text layer and scanned page OCR fallback) and return safe content parts.
 
@@ -289,8 +418,9 @@ async def process_pdf_bytes_async(
     for idx, page_text in enumerate(text_pages):
         page_num = idx + 1
         if len(page_text) >= _MIN_TEXT_LAYER_CHARS:
-            if eff_qr_scan or eff_qr_policy != "redact":
-                page_png: bytes | None = None
+            page_png: bytes | None = None
+            qr_findings: list[QrScanFinding] = []
+            if eff_qr_scan or eff_qr_policy != "redact" or redact_visual_previews:
                 try:
                     page_png = await asyncio.to_thread(
                         render_pdf_page_png, pdf_bytes, idx
@@ -299,18 +429,15 @@ async def process_pdf_bytes_async(
                     if eff_strict or eff_qr_policy != "redact":
                         raise
                     logger.warning(
-                        "Skipping QR check on PDF page %d (%s)",
+                        "Skipping visual/QR inspection on PDF page %d (%s)",
                         page_num,
                         type(exc).__name__,
                     )
                     any_degraded = True
-                if page_png is not None:
+                if page_png is not None and (eff_qr_scan or eff_qr_policy != "redact"):
                     qr_findings = await asyncio.to_thread(scan_qr_codes, page_png)
                     if qr_findings:
                         if report is not None:
-                            report.masked_entities["QR"] = (
-                                report.masked_entities.get("QR", 0) + len(qr_findings)
-                            )
                             for finding in qr_findings:
                                 report.qr_flags.append(
                                     {"page": page_num, **finding.to_report_dict()}
@@ -328,17 +455,64 @@ async def process_pdf_bytes_async(
                             raise VisionSecurityError(
                                 f"Suspicious QR code detected in PDF page {page_num} under STRICT_MODE."
                             )
+
             rule_spans = run_rule_detectors(page_text)
+            label_spans = (
+                _detect_label_spans_in_text(page_text)
+                if redact_visual_previews and settings.VISION_LABEL_REDACTION
+                else []
+            )
             gemma_spans, deg, gem = await run_gemma_detection(page_text)
             any_degraded = any_degraded or deg
             any_gemma_used = any_gemma_used or gem
-            merged = merge_spans(rule_spans + gemma_spans)
+            merged = merge_spans(rule_spans + label_spans + gemma_spans)
             masked_text = vault.mask_text(page_text, merged)
-            if report is not None:
-                for sp in merged:
-                    report.masked_entities[sp.type] = (
-                        report.masked_entities.get(sp.type, 0) + 1
+
+            page_counts: dict[str, int] = {}
+            for sp in merged:
+                page_counts[sp.type] = page_counts.get(sp.type, 0) + 1
+            if qr_findings:
+                page_counts["QR"] = page_counts.get("QR", 0) + len(qr_findings)
+
+            masked_preview_bytes: bytes | None = None
+            if redact_visual_previews and page_png is not None:
+                (
+                    masked_preview_bytes,
+                    vis_counts,
+                    vis_leak_rate,
+                ) = await asyncio.to_thread(
+                    _redact_text_page_visual,
+                    page_png,
+                    vault,
+                    qr_findings,
+                    label_redaction=settings.VISION_LABEL_REDACTION,
+                    redact_qr=eff_redact_qr,
+                    redact_signatures=settings.VISION_REDACT_SIGNATURES,
+                    self_verify=eff_verify,
+                    strict_mode=eff_strict,
+                )
+                for etype, cnt in vis_counts.items():
+                    page_counts[etype] = max(page_counts.get(etype, 0), cnt)
+                if report is not None:
+                    report.residual_leak_rate = max(
+                        report.residual_leak_rate, vis_leak_rate
                     )
+
+            if report is not None:
+                for etype, cnt in page_counts.items():
+                    report.masked_entities[etype] = (
+                        report.masked_entities.get(etype, 0) + cnt
+                    )
+            if page_results is not None:
+                page_results.append(
+                    PdfPageResult(
+                        page_number=page_num,
+                        mode="text",
+                        masked_text=masked_text,
+                        masked_image_bytes=masked_preview_bytes,
+                        masked_counts=page_counts,
+                    )
+                )
             parts.append(
                 {
                     "type": "text",
@@ -376,6 +550,15 @@ async def process_pdf_bytes_async(
                     report.qr_flags.append({"page": page_num, **qflag})
                 for iflag in res.injection_flags:
                     report.injection_flags.append({"page": page_num, **iflag})
+            if page_results is not None:
+                page_results.append(
+                    PdfPageResult(
+                        page_number=page_num,
+                        mode="ocr",
+                        masked_image_bytes=res.masked_image_bytes,
+                        masked_counts=dict(res.masked_entities),
+                    )
+                )
             parts.append(
                 {
                     "type": "image_url",

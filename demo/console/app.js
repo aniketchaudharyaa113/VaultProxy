@@ -533,6 +533,7 @@ function initVisionWorkspace() {
   const upstreamWrap = document.getElementById("vUpstreamReplyWrap");
   const upstreamCode = document.getElementById("vUpstreamCode");
   const downloadMaskedBtn = document.getElementById("vDownloadMaskedBtn");
+  const downloadMaskedPdfBtn = document.getElementById("vDownloadMaskedPdfBtn");
 
   const restoredCode = document.getElementById("vRestoredCode");
   const copyRestoredBtn = document.getElementById("vCopyRestoredBtn");
@@ -578,6 +579,7 @@ function initVisionWorkspace() {
     degradedBanner.hidden = true;
     upstreamWrap.hidden = true;
     downloadMaskedBtn.hidden = true;
+    downloadMaskedPdfBtn.hidden = true;
     auditWrap.hidden = true;
     copyRestoredBtn.hidden = true;
     restoredCode.textContent = 'Ready — click "Scan & Mask Image".';
@@ -693,6 +695,7 @@ function initVisionWorkspace() {
     degradedBanner.hidden = true;
     upstreamWrap.hidden = true;
     downloadMaskedBtn.hidden = true;
+    downloadMaskedPdfBtn.hidden = true;
     auditWrap.hidden = true;
     copyRestoredBtn.hidden = true;
     restoredCode.textContent = "Awaiting scan…";
@@ -814,26 +817,29 @@ function initVisionWorkspace() {
       if (isPdfResult && data.pdf_pages.length > 0) {
         maskedFigure.hidden = true;
         downloadMaskedBtn.hidden = true;
+        if (data.masked_pdf_data_uri) {
+          downloadMaskedPdfBtn.href = data.masked_pdf_data_uri;
+          downloadMaskedPdfBtn.download = `${(state.visionFileName || "document").replace(/\.[^.]+$/, "")}_redacted.pdf`;
+          downloadMaskedPdfBtn.textContent = `Download Redacted PDF (${Math.max(1, Math.round(Number(data.masked_pdf_bytes || 0) / 1024))} KB)`;
+          downloadMaskedPdfBtn.hidden = false;
+        } else {
+          downloadMaskedPdfBtn.hidden = true;
+        }
         for (const p of data.pdf_pages) {
           const card = el("div", "pdf-page-card");
           const heading = el(
             "p",
             "field-label",
             p.mode === "text"
-              ? `Page ${p.page} — Text Layer (Masked)`
+              ? `Page ${p.page} — Redacted Visual Preview`
               : `Page ${p.page} — Scanned Page (Redacted PNG)`,
           );
           card.appendChild(heading);
-          if (p.mode === "text") {
-            const pre = el("pre", "code-box");
-            const code = el("code", "", p.masked_text || "");
-            pre.appendChild(code);
-            card.appendChild(pre);
-          } else if (p.image_data_uri) {
+          if (p.image_data_uri) {
             const fig = el("figure", "media-frame");
             const img = document.createElement("img");
             img.src = p.image_data_uri;
-            img.alt = `Redacted scanned PDF page ${p.page}`;
+            img.alt = `Redacted PDF page ${p.page}`;
             const cap = el(
               "figcaption",
               "",
@@ -842,11 +848,22 @@ function initVisionWorkspace() {
             fig.append(img, cap);
             card.appendChild(fig);
           }
+          if (p.mode === "text") {
+            const details = document.createElement("details");
+            details.className = "disclosure-box";
+            const summary = el("summary", "", `Page ${p.page} Masked Text Layer`);
+            const pre = el("pre", "code-box");
+            const code = el("code", "", p.masked_text || "");
+            pre.appendChild(code);
+            details.append(summary, pre);
+            card.appendChild(details);
+          }
           pdfPagesWrap.appendChild(card);
         }
         pdfPagesWrap.hidden = false;
       } else if (!isDegraded && data.masked_image_data_uri) {
         pdfPagesWrap.hidden = true;
+        downloadMaskedPdfBtn.hidden = true;
         maskedImg.src = data.masked_image_data_uri;
         maskedImg.alt = data.proxy_used
           ? "Redacted PNG sent upstream with opaque token boxes"

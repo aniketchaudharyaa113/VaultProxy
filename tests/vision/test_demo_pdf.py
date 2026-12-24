@@ -520,3 +520,89 @@ def test_demo_console_accepts_pdf_uploads():
     assert ".pdf" in html
     assert "application/pdf" in js
     assert "pdf_pages" in js
+    assert "vDownloadMaskedPdfBtn" in html
+    assert "vDownloadMaskedPdfBtn" in js
+    assert "masked_pdf_data_uri" in js
+
+
+def test_demo_vision_run_text_pdf_returns_redacted_visual_and_downloadable_pdf():
+    from vaultproxy.vision.pdf import extract_pdf_text_pages, render_pdf_page_png
+
+    pdf_bytes = _make_text_plus_embedded_image_qr_pdf_bytes(
+        "Student Name: Fake Student, PAN ABCPB1234F, email bob@example.com",
+        "PAN XYZPB5678G",
+        "https://example.com/verify/FAKEQR999",
+    )
+    captured: list[dict] = []
+    with (
+        patch.object(settings, "DEMO_MODE", True),
+        patch.object(settings, "VISION_LABEL_REDACTION", True),
+        patch("httpx.AsyncClient.send", _make_capturing_mock_send(captured)),
+    ):
+        res = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": _pdf_data_uri(pdf_bytes),
+                "prompt": "Summarize document",
+                "proxy": True,
+                "vision_enabled": True,
+                "qr_scan": True,
+                "redact_qr": True,
+                "qr_policy": "redact",
+                "strict": False,
+            },
+        )
+    assert res.status_code == 200, res.text
+    body = res.json()
+
+    # Every text-layer page now exposes a redacted PNG preview alongside masked text
+    page1 = body["pdf_pages"][0]
+    assert page1["image_data_uri"].startswith("data:image/png;base64,")
+    assert page1["bytes"] > 0
+    page1_png = base64.b64decode(page1["image_data_uri"].split(",", 1)[1])
+    assert scan_qr_codes(page1_png) == []
+    assert "ABCPB1234F" not in page1["masked_text"]
+    assert "bob@example.com" not in page1["masked_text"]
+    assert "Fake Student" not in page1["masked_text"]
+
+    # Downloadable flattened PDF has zero selectable original text layer and zero QR codes
+    assert body["masked_pdf_data_uri"].startswith("data:application/pdf;base64,")
+    assert body["masked_pdf_bytes"] > 0
+    redacted_pdf = base64.b64decode(body["masked_pdf_data_uri"].split(",", 1)[1])
+    assert redacted_pdf.startswith(b"%PDF")
+    reader = PdfReader(io.BytesIO(redacted_pdf))
+    assert len(reader.pages) == 1
+    assert extract_pdf_text_pages(redacted_pdf) == [""]
+    rerendered = render_pdf_page_png(redacted_pdf, 0)
+    assert scan_qr_codes(rerendered) == []
+    assert b"FAKEQR999" not in redacted_pdf
+
+
+def test_demo_vision_run_multipage_pdf_builds_multipage_redacted_pdf():
+    text_page = _make_text_pdf_bytes(
+        "Statement for PAN ABCPB1234F and email alice@example.com."
+    )
+    scanned_page = _make_scanned_pdf_bytes("PAN XYZPB5678G")
+    mixed_pdf = _merge_pdfs(text_page, scanned_page)
+    captured: list[dict] = []
+    with (
+        patch.object(settings, "DEMO_MODE", True),
+        patch("httpx.AsyncClient.send", _make_capturing_mock_send(captured)),
+    ):
+        res = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": _pdf_data_uri(mixed_pdf),
+                "proxy": True,
+                "vision_enabled": True,
+                "strict": False,
+            },
+        )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert len(body["pdf_pages"]) == 2
+    assert body["pdf_pages"][0]["image_data_uri"].startswith("data:image/png;base64,")
+    assert body["pdf_pages"][1]["image_data_uri"].startswith("data:image/png;base64,")
+    redacted_pdf = base64.b64decode(body["masked_pdf_data_uri"].split(",", 1)[1])
+    reader = PdfReader(io.BytesIO(redacted_pdf))
+    assert len(reader.pages) == 2

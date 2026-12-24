@@ -271,8 +271,14 @@ def _points_to_valid_bbox(
     if roi.size == 0 or float(roi.std()) < 18.0:
         return None
     _, roi_bin = cv2.threshold(roi, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    dark_ratio = float((roi_bin == 0).mean())
-    if not (0.15 <= dark_ratio <= 0.85):
+    bin01 = (roi_bin == 0).astype(np.int8)
+    dark_ratio = float(bin01.mean())
+    if not (0.20 <= dark_ratio <= 0.80):
+        return None
+    # Require alternating module transitions on both axes to reject solid redaction boxes.
+    h_trans = np.abs(np.diff(bin01, axis=1)).sum(axis=1)
+    v_trans = np.abs(np.diff(bin01, axis=0)).sum(axis=0)
+    if float(np.median(h_trans)) < 8.0 or float(np.median(v_trans)) < 8.0:
         return None
     return (x1, y1, x2, y2)
 
