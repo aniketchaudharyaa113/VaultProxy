@@ -11,7 +11,44 @@ Example (fake data):
 
 > **Pre-release (`0.3.5`).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it does not make a deployment compliant. Not published on PyPI or npm yet (install from GitHub). There is no browser or editor extension.
 
-## What It Protects and What It Does Not
+## Contents
+
+- [The Problem](#the-problem)
+- [What We Made](#what-we-made)
+- [What It Does (and Does Not Do)](#what-it-does-and-does-not-do)
+- [How It Does It](#how-it-does-it)
+- [Project Layout (For Developers)](#project-layout-for-developers)
+- [Requirements and Install](#requirements-and-install)
+- [Try the Demo](#try-the-demo)
+- [Use It With Your Own App](#use-it-with-your-own-app)
+- [Extending VaultProxy](#extending-vaultproxy)
+- [Docker](#docker)
+- [Troubleshooting](#troubleshooting)
+- [Detected Entities](#detected-entities)
+- [Test Results](#test-results)
+- [Known Limitations](#known-limitations)
+- [6. Configuration Reference](#6-configuration-reference)
+- [7. License & Security](#7-license--security)
+
+## The Problem
+
+When apps, agents, and developers call cloud LLMs, sensitive data leaks easily through more than just the user's prompt:
+- **Structured personal data & secrets** end up in prompts, RAG documents, tool arguments, tool outputs, `.env` snippets, stack traces, and multi-turn chat history.
+- **Images, ID cards, QR codes, barcodes, and PDFs** bypass text-only filters completely if forwarded raw to multimodal models.
+- **Obfuscated text** (zero-width spaces, full-width characters, non-breaking spaces, Unicode digits, or visual lookalikes) slips past naive regex checks.
+- **Uninspectable parts** (audio, binary attachments, unknown JSON part types) often get forwarded silently when a proxy uses a blocklist instead of an allowlist.
+- **Prompt instructions fail**: asking a model to "ignore secrets" still sends the secret to the provider's servers and logs.
+
+## What We Made
+
+**VaultProxy** (`0.3.5`) is a local-first privacy proxy written in Python (`FastAPI`), packaged with:
+1. **An OpenAI-compatible HTTP proxy** (`vaultproxy run`) covering `/v1/chat/completions`, `/v1/responses`, Anthropic `/v1/messages`, and Azure OpenAI deployment pass-through routes (the last three are tested with mocked upstreams).
+2. **A modular detector engine** with Unicode normalization, checksum/context validators, **11 locale packs**, optional **Gemma SLM** (via Ollama or Gemini API), optional **Presidio** backend, and Python entry-point plugin discovery.
+3. **Antardhan Vision** (optional `[vision,pdf]` extras): local OCR, typed redaction boxes, QR code and 1D/PDF417 barcode scanning/blocking, prompt-injection keyword checks, signature-label redaction, PDF inspection, and re-OCR self-verification on detected items.
+4. **A Python library** (`mask`, `restore`, `mask_image`) and **CLI / pre-commit scanner** (`vaultproxy check`, `vaultproxy scan`, `vaultproxy doctor`, `vaultproxy init`).
+5. **A local `/demo` Workbench** backed by a mock upstream so anyone can inspect raw vs. masked payloads before sending anything to a real provider.
+
+## What It Does (and Does Not Do)
 
 **What it protects:**
 - Outbound text prompts, retrieved documents, tool-call arguments, tool results, and chat history on `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, and `/openai/deployments/{deployment}/chat/completions`.
@@ -26,6 +63,90 @@ Example (fake data):
 - **Context and unrecognised formats:** surrounding prose clues, unlabelled names/signatures, faces (off by default), non-prefixed keys outside `.env`/config lines, unlisted UPI handles, and OCR misreads can still pass through.
 - **Images off by default:** unless you set `VISION_ENABLED=true`, images are not OCR'd (production blocks them; non-strict development allows them with `X-Vault-Warning`).
 - **Transport security:** VaultProxy listens on plain HTTP (`127.0.0.1`). Put a TLS reverse proxy in front of it before exposing it on a network.
+
+## How It Does It
+
+```mermaid
+flowchart TD
+    App["Client App or SDK"] -->|"1. HTTP request + VAULT_AUTH_TOKEN"| Inspector["Allowlist Content Inspector"]
+    Inspector -->|"text, images, PDFs, tool results"| Detectors["Detectors and Antardhan Vision"]
+    Detectors -->|"Unicode norm, locale packs, QR/barcode, optional SLM"| Vault["Ephemeral RequestVault"]
+    Vault -->|"2. Masked payload with [TYPE_N] only"| Provider["Upstream LLM Provider"]
+    Provider -->|"3. JSON or SSE reply with [TYPE_N]"| Restorer["Stream / JSON Restorer"]
+    Restorer -->|"4. Restored reply + X-Vault-Report"| App
+```
+
+### Step-by-Step Request Lifecycle
+
+1. **Auth, limits, and allowlist inspection (`vaultproxy/server.py`, `vaultproxy/content_inspector.py`):** enforces client bearer auth (required in `VAULT_PROFILE=production`), body-size limit (`MAX_BODY_BYTES`), and concurrency cap (`MAX_CONCURRENT_REQUESTS`). Every request content part — including `messages`, `input`, `system`, `tool_result`, and `function_call_output.output` — is checked against an allowlist. Unknown/uninspectable parts are blocked in `production` / `NON_TEXT_POLICY=block` / `STRICT_MODE=true` or flagged `degraded=true` with `X-Vault-Warning`.
+2. **Unicode normalization (`vaultproxy/detectors/normalize.py`):** strips zero-width format characters, folds full-width/NFKC characters and Unicode digits, normalizes NBSP, and maps guarded Cyrillic/Greek lookalikes **for detection only**, keeping an offset map so masking replaces the exact original characters.
+3. **Rule detectors, plugins & optional layers (`vaultproxy/detectors/registry.py`, `vaultproxy/gemma_layer.py`, `vaultproxy/detectors/presidio_backend.py`):** runs active `VAULT_LOCALES` packs plus any installed `vaultproxy.detectors` entry-point plugins, `VAULT_DENYLIST_EXACT` / `VAULT_ALLOWLIST_EXACT`, optional Presidio (`PRESIDIO_ENABLED=true`), and optional Gemma SLM (`GEMMA_BACKEND=ollama|gemini`) for unstructured names and addresses.
+4. **Antardhan Vision for images & PDFs (`vaultproxy/vision/`):** when `VISION_ENABLED=true`, images and PDFs are processed off the event loop (bounded by `VISION_CONCURRENCY_LIMIT`) via local OCR (`rapidocr` default; optional `tesseract` / `easyocr`), OCR-only glued-label/gap recovery, label-based `NAME`/`DOB`/`ADDRESS` detection, signature-stroke redaction, opt-in face redaction, QR/barcode decoding (`VISION_QR_POLICY`), prompt-injection keyword checks, and re-OCR self-verification on detected items.
+5. **Non-overlapping merge & ephemeral vault (`vaultproxy/merge.py`, `vaultproxy/vault.py`):** overlapping spans (e.g., rule + SLM) are merged deterministically so every covered character is masked. The proxy pre-scans the request to reserve existing `[TYPE_N]`-like literals so generated placeholders do not collide with user text. Vaults live only in memory for a single HTTP request.
+6. **Upstream forwarding & prompt instruction (`vaultproxy/server.py`):** sends the masked payload to `UPSTREAM_BASE_URL` (replacing client auth with `UPSTREAM_API_KEY` when configured) and adds a short instruction telling the model to preserve `[TYPE_N]` placeholders. Client-supplied Anthropic `thinking` / `redacted_thinking` blocks fail closed if rule detectors match raw sensitive data inside them.
+7. **Single-pass restore & audit (`vaultproxy/restore.py`, `vaultproxy/report.py`):** restores placeholders in a single regex pass (preventing cascading substitutions) across JSON responses, nested dict keys/values, JSON-string tool arguments, and SSE streams — each stream owns its own incremental UTF-8 decoder so multibyte characters (Hindi, Bengali, emoji) split across chunks survive intact. Upstream Anthropic `thinking` blocks are left untouched so signatures stay valid. Non-streaming upstream responses are bounded by `MAX_RESPONSE_BYTES`. Returns `X-Vault-Report` with entity counts and flags (never raw values).
+
+### HTTP Routes
+
+| Route | Method | Purpose |
+| :--- | :--- | :--- |
+| `/v1/chat/completions`, `/chat/completions` | `POST` | OpenAI Chat Completions proxy (streaming + non-streaming) |
+| `/v1/responses`, `/responses` | `POST` | OpenAI Responses API proxy (tested with mocks) |
+| `/v1/messages` | `POST` | Anthropic Messages API proxy (tested with mocks) |
+| `/openai/deployments/{deployment}/chat/completions` | `POST` | Azure OpenAI deployment pass-through (tested with mocks) |
+| `/v1/embeddings`, `/embeddings` | `POST` | OpenAI Embeddings pass-through |
+| `/v1/models`, `/models` | `GET` | Upstream models pass-through |
+| `/metrics` | `GET` | Operational metrics (requires auth in production) |
+| `/healthz` | `GET` | Liveness check |
+| `/readyz` | `GET` | Readiness check (minimal output when unauthenticated in production) |
+| `/demo/*` | `GET`/`POST` | Interactive Workbench UI & helpers (`DEMO_MODE=true`; blocked in production) |
+
+### Key Security Design Choices
+
+- **Fail closed by default where strict:** `STRICT_MODE=true` returns HTTP `503` if inspection, SLM, PDF/image handling, or `VISION_QR_POLICY` checks fail.
+- **No raw PII in logs or headers:** `X-Vault-Report` and logs record only entity types, counts, flags, and timings.
+- **Zero-dependency core:** heavy OCR/PDF/Presidio packages stay inside optional extras (`[vision]`, `[pdf]`, `[presidio]`).
+- **One shared inspector:** chat, responses, messages, and Azure routes all pass through `vaultproxy/content_inspector.py` so new content types cannot slip past a route unnoticed.
+
+## Project Layout (For Developers)
+
+```text
+VaultProxy/
+├── vaultproxy/
+│   ├── server.py               # FastAPI app, routes, auth, limits, upstream forwarding
+│   ├── content_inspector.py    # Shared allowlist inspector across all LLM routes
+│   ├── masking.py              # Recursive JSON payload walker & masking orchestration
+│   ├── restore.py              # Single-pass JSON & incremental-UTF-8 SSE stream restorer
+│   ├── merge.py                # Deterministic non-overlapping span merger
+│   ├── vault.py                # Per-request ephemeral token vault ([TYPE_N])
+│   ├── gemma_layer.py          # Optional Ollama / Gemini SLM entity extraction
+│   ├── config.py               # Pydantic Settings (validated against README Section 6)
+│   ├── api.py                  # Public Python library: mask(), restore(), mask_image()
+│   ├── cli.py                  # CLI: run, init, doctor, check, scan, version
+│   ├── demo_api.py             # /demo/* endpoints (disabled in production)
+│   ├── detectors/
+│   │   ├── base.py             # DetectorSpec dataclass & locale/context helpers
+│   │   ├── normalize.py        # Offset-mapped Unicode normalization for detection
+│   │   ├── registry.py         # Locale pack loader + entry-point plugin discovery
+│   │   ├── presidio_backend.py # Optional Microsoft Presidio adapter
+│   │   ├── secrets.py          # Developer secrets, .env assignments & cloud tokens
+│   │   └── packs/              # 11 locale packs: in, global, us, uk, ca, au, sg, br, es, cn, eu
+│   └── vision/                 # Antardhan Vision (OCR, label/sig/face/QR/PDF/verify)
+│       ├── pipeline.py         # Image/PDF orchestration & concurrency semaphore
+│       ├── ocr.py              # RapidOCR / Tesseract / EasyOCR backends
+│       ├── detect.py           # Rules + glued-label/gap recovery + label/SLM mapping
+│       ├── qr_scan.py          # pyzbar + OpenCV QR/barcode decoding & policy checks
+│       ├── pdf.py              # Text-layer & scanned PDF handling + flattened PDF export
+│       ├── redact.py           # Signature and opt-in face box redaction
+│       ├── mask.py             # Opaque [TYPE_N] box renderer
+│       ├── injection_scan.py   # Heuristic prompt-injection keyword scanner
+│       └── verify.py           # Re-OCR / QR self-check on detected items
+├── demo/                       # Mock upstream (NOT a real AI), Workbench UI, synthetic samples
+├── examples/                   # curl, Node, OpenAI SDK, LangChain, Docker & plugin examples
+├── bench/                      # Synthetic text, worldwide & vision benchmark scripts/results
+├── tests/                      # Unit, integration, leak matrix, leak scenarios & doc tests
+└── docs/                       # Developer guides, architecture, threat model, vision, videos
+```
 
 ## Requirements and Install
 
@@ -229,18 +350,42 @@ repos:
       - id: vaultproxy-check
 ```
 
-Python library API (no HTTP proxy needed):
+Python library API (`vaultproxy/api.py`, no HTTP proxy needed):
 
 ```python
 from vaultproxy import mask, restore, mask_image
 
-masked, vault = mask("PAN ABCPB1234F, email alice@example.com")
+masked, vault = mask("PAN ABCPB1234F, email alice@example.com", locales="in,global")
 print(masked)                  # PAN [PAN_1], email [EMAIL_1]
 print(restore(masked, vault))  # PAN ABCPB1234F, email alice@example.com
 
 with open("demo/vision_samples/01_sample_bank_statement.png", "rb") as f:
-    masked_png, img_vault, result = mask_image(f.read())
+    masked_png, img_vault, result = mask_image(f.read(), qr_policy="redact")
 ```
+
+## Extending VaultProxy
+
+### Built-In Locale Packs (`VAULT_LOCALES`)
+
+Default is `in,global`. Set `VAULT_LOCALES=in,global,us,eu` or `VAULT_LOCALES=all` to enable packs under `vaultproxy/detectors/packs/`:
+`in` · `global` · `us` · `uk` · `ca` · `au` · `sg` · `br` · `es` · `cn` · `eu`.
+
+### Custom Detector Plugins (Python Entry Points)
+
+Detectors are declarative `DetectorSpec` instances (`vaultproxy/detectors/base.py`): `name`, `locale`, `regex`, optional `validator` (checksum/structure), optional `context_words` + `context_window`, `confidence`, or a custom `detect_fn(text) -> list[Span]`.
+
+VaultProxy automatically discovers third-party packages registered under the **`vaultproxy.detectors`** entry-point group (`vaultproxy/detectors/registry.py`). See the complete runnable example in [examples/plugins/acme_employee_id/](examples/plugins/acme_employee_id/) and the step-by-step guide in [docs/developers/write-your-own-detector.md](docs/developers/write-your-own-detector.md).
+
+### Developer Documentation
+
+- [Developer Docs Index](docs/developers/README.md)
+- [5-Minute Quickstart](docs/developers/quickstart.md)
+- [Architecture](docs/developers/architecture.md)
+- [API Reference](docs/developers/api-reference.md)
+- [Write Your Own Detector](docs/developers/write-your-own-detector.md)
+- [Good First Issues: Add a Country](docs/developers/good-first-issues.md)
+- [Troubleshooting](docs/developers/troubleshooting.md)
+- [Threat Model](docs/THREAT_MODEL.md) · [Configuration Guide](docs/CONFIG.md) · [Compatibility Guide](docs/COMPATIBILITY.md) · [Vision Guide](docs/VISION.md) · [Packaging Notes](docs/PACKAGING.md)
 
 ## Docker
 
@@ -267,17 +412,7 @@ docker compose --profile demo down
 - **Images or PDFs are not scanned:** `VISION_ENABLED` defaults to `false`. Set `VISION_ENABLED=true` when starting the proxy and make sure `[vision,pdf]` extras are installed.
 - **US SSN / ITIN / EIN (or other country IDs) are not masked:** default `VAULT_LOCALES` is `in,global`. Set `VAULT_LOCALES=in,global,us` (or `VAULT_LOCALES=all` for every pack).
 
-## How It Works
-
-```mermaid
-flowchart TD
-    App["Client App or SDK"] -->|"1. HTTP request + VAULT_AUTH_TOKEN"| Inspector["Allowlist Content Inspector"]
-    Inspector -->|"text, images, PDFs, tool results"| Detectors["Detectors and Antardhan Vision"]
-    Detectors -->|"Unicode norm, locale packs, QR/barcode, optional SLM"| Vault["Ephemeral RequestVault"]
-    Vault -->|"2. Masked payload with [TYPE_N] only"| Provider["Upstream LLM Provider"]
-    Provider -->|"3. JSON or SSE reply with [TYPE_N]"| Restorer["Stream / JSON Restorer"]
-    Restorer -->|"4. Restored reply + X-Vault-Report"| App
-```
+## Detected Entities
 
 | Entity Type | Matching Rule Summary |
 | :--- | :--- |
@@ -291,7 +426,7 @@ flowchart TD
 | `SECRET` | AWS `AKIA`, GitHub `ghp_` and `github_pat_`, and `JWT` strings (plus other formats in `vaultproxy/detectors/secrets.py`) |
 | `DENYLIST` | Exact literal strings configured via `VAULT_DENYLIST_EXACT` |
 
-More docs: [Developer Docs](docs/developers/README.md) · [Configuration Guide](docs/CONFIG.md) · [Threat Model](docs/THREAT_MODEL.md) · [Compatibility Guide](docs/COMPATIBILITY.md) · [Vision Guide](docs/VISION.md).
+Additional packs (`us`, `uk`, `ca`, `au`, `sg`, `br`, `es`, `cn`, `eu`, `global`) cover SSN/ITIN/EIN, NINO/NHS, SIN, TFN, NRIC/FIN, CPF/CNPJ, DNI/NIE, Chinese resident ID, EU VAT, IBAN (mod-97), E.164 phones, IPv4/IPv6, MAC, and passport MRZ lines.
 
 ## Test Results
 
@@ -338,7 +473,7 @@ PYTHONPATH=. python tests/test_leak_scenarios.py
 - **Library `mask()` does not avoid placeholder collisions.** Calling `vaultproxy.mask()` directly does not reserve literal `[EMAIL_1]`-style strings already present in the input text, so `restore()` can overwrite a literal token with a real masked value.
 - **Client `Authorization` header dropped when `UPSTREAM_API_KEY` is empty:** bring-your-own-key pass-through is not enabled; `clean_headers` and the generic LLM route omit the caller's `Authorization` header unless `UPSTREAM_API_KEY` is configured on the proxy.
 - **Regex and OCR detection can miss data:** blur, low contrast, skew, small text, or misreads (`1`/`l`, `0`/`O`), as well as non-prefixed keys outside `.env`/config assignments, unlisted UPI handles, and narrative context clues, can leave sensitive values unmasked.
-- **ID card photos are not fully redacted.** Unlabelled names, unlabelled handwritten signatures, faces (off by default), standalone printed card IDs without checksum/label rules (such as issue/expiry dates or institution roll/card codes), and very small or low-resolution QR codes/barcodes that fail both decoding and 3-corner finder / dense-QR verification can remain visible.
+- **ID card photos and passports are not fully redacted.** Unlabelled names, unlabelled handwritten signatures, faces (off by default), standalone printed card IDs without checksum/label rules (such as issue/expiry dates or institution roll/card codes), and very small or low-resolution QR codes/barcodes that fail both decoding and 3-corner finder / dense-QR verification can remain visible. On passports, printed `Surname` / `Given Name(s)` / multilingual slash-delimited headers, spaceless dates like `07Aug1999`, and non-`[1 letter + 7 digits]` passport numbers are not matched by current rules/labels.
 - **PDF label redaction scope:** on real proxy API routes, selectable PDF text layers run rule detectors + optional Gemma SLM (label-based `NAME`/`DOB`/`ADDRESS` text-layer redaction and flattened downloadable PDFs are enabled only in `/demo/vision-run`).
 - **Images off by default:** `VISION_ENABLED` defaults to `false`; in non-strict development `allow` mode, legacy `image_url` parts pass through with only `X-Vault-Warning` (`NON_TEXT_POLICY=block` / production blocks them).
 - **Face redaction off by default:** `VISION_REDACT_FACES=false` because headless OpenCV 5 omits Haar cascade XML (`VAULT_FACE_CASCADE_PATH` required to enable).
