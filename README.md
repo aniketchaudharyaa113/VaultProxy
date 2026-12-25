@@ -59,6 +59,16 @@ uv pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharya
 
 The demo uses a **bundled mock upstream server** (`demo/mock_upstream.py`) that simply echoes back what VaultProxy sent it. **The mock upstream is NOT a real AI** — it never sends your data anywhere and lets you see with your own eyes what an AI provider would receive.
 
+### Watch the Demo
+
+[![VaultProxy Workbench demo preview — themes, image masking, PDF redaction, and live text proxy](docs/videos/vaultproxy-demo-preview.gif)](docs/videos/vaultproxy-demo.mp4)
+
+**[Watch / download the full demo video (MP4, 2:01, 4.2 MB, silent)](docs/videos/vaultproxy-demo.mp4)** — recorded locally against the mock upstream (not a real AI) using synthetic/mock test documents only:
+- `0:00` — Workbench UI and theme switcher (`Espresso` → `Forest`)
+- `0:14` — Image masking on a synthetic PAN mockup (`[PAN_1]`, `[NAME_1]`, `[NAME_2]`, `[DOB_1]`, `[SIGNATURE_1]`, `[QR_1]`, `[EMAIL_1]`)
+- `0:45` — Scanned mock verification PDF redaction and flattened redacted PDF download (`213 KB`)
+- `1:31` — Opened redacted PDF preview and **Live Text Proxy** (`Loan PII` preset masked and restored)
+
 ### 1. Clone and install (with your venv active)
 
 ```bash
