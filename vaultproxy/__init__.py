@@ -5,6 +5,7 @@ from vaultproxy.approval import (
     ApprovalRequest,
     ToolApprovalDenied,
     ToolApprovalGuard,
+    ToolExecutionTimeout,
     default_terminal_approval_callback,
 )
 from vaultproxy.detectors.base import DetectorSpec
@@ -19,6 +20,7 @@ __all__ = [
     "RequestVault",
     "ToolApprovalDenied",
     "ToolApprovalGuard",
+    "ToolExecutionTimeout",
     "__version__",
     "default_terminal_approval_callback",
     "emit_deny_event",

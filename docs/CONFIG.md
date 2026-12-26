@@ -65,6 +65,9 @@ Use `vaultproxy.ToolApprovalGuard` in the client app where tools actually execut
 - Arguments are deep-copied before prompting, and the exact copy is passed to the tool if approved.
 - One approval covers one call (no "approve all"). Supports both sync (`call`) and async (`acall`) tools.
 - Denies on any answer other than `y` / `yes`, no terminal, unsupported terminal platform, `EOFError`, timeout, callback error, non-boolean return, or unrepresentable arguments.
+- **Argument validation (before prompting):** calls are bound with `inspect.signature` and checked for missing/unexpected arguments and exact types (`str`, `int` with `bool` rejected, `float`, `bool`, `list`, `dict`, and `Optional`/`Union` forms). Invalid calls deny with `invalid_arguments` (deny event emitted, never prompted, never run). Unannotated parameters are not type-checked. Unsupported annotations (such as `Any`, custom classes, `bytes`, or `set`) fail at `register()` unless a custom `validator(args, kwargs) -> bool` is supplied. A validator raising an error denies with `validator_error`, returning `False` denies with `validation_failed`, and returning any other non-`True` value denies with `invalid_validator_result`.
+- **Bad tool names:** non-string or empty tool names (e.g. `list`, `dict`, number, `None`, `""`) deny with `invalid_tool_name` and emit a deny event with `tool_name: null` rather than raising `TypeError`.
+- **Async execution timeout:** `ToolApprovalGuard(execution_timeout_seconds=...)` and per-tool `register(..., execution_timeout_seconds=...)` apply to async tools only. Sync tools have no thread-based execution timeout (passing per-tool `execution_timeout_seconds` for a sync tool raises `ValueError`). On timeout, the task is cancelled without awaiting indefinitely (so tools that ignore `CancelledError` do not hang the caller), a `tool_execution_timeout` event with `reason_code="outcome_unknown"` is emitted, and `ToolExecutionTimeout` is raised reporting "outcome unknown" — never retried.
 - **What the default terminal prompt reveals (prompt only):**
   - `EMAIL`: first letter plus full domain (e.g. `a***@example.com`).
   - `UPI_ID`: first two characters plus handle (e.g. `ro***@okaxis`).
@@ -90,13 +93,38 @@ except ToolApprovalDenied as exc:
 
 Deny-and-notify emits structured JSON warnings to the `vaultproxy.notify` logger and an optional in-process callback (no webhooks or outbound calls) for:
 - `tool_write_denied` (write denied by `ToolApprovalGuard`),
-- `tool_values_withheld` (allowlist withheld tool arguments), and
+- `tool_values_withheld` (allowlist withheld tool arguments),
+- `tool_execution_timeout` (async tool exceeded `execution_timeout_seconds`; `reason_code="outcome_unknown"`), and
 - `content_blocked_uninspectable` (request blocked as uninspectable or containing sensitive data in a client thinking block).
 
 Event fields are strictly `time`, `event`, `reason_code`, sanitized `tool_name` (control chars stripped, sensitive values masked, capped at 64 chars), and `counts` — never raw values, prompt previews, arguments, prompts, or file names. Failing loggers or callbacks are swallowed and never turn a denial into an approval or a block into a pass.
 
+Run the reproducible offline failure-case suite (fake data, mock upstream, Linux PTY for late-yes timeout):
+
+```bash
+python examples/failure_cases.py
+```
+
+| Case | Expected | Actual | Result |
+| :--- | :--- | :--- | :--- |
+| `broken_json` | secret withheld, JSON rejected, not run | `status=200 secret_hidden=True json_error=True ran=False` | PASS |
+| `missing_field` | `denied(invalid_arguments)`, no prompt/run | `denied(invalid_arguments) prompted=False ran=False event=True` | PASS |
+| `wrong_type` | `denied(invalid_arguments)` for bool-as-int | `denied(invalid_arguments) prompted=False ran=False event=True` | PASS |
+| `non_object_arguments` | list args rejected, secret withheld | `status=200 is_dict=False secret_hidden=True ran=False` | PASS |
+| `unregistered_name` | `denied(unregistered_tool)` | `denied(unregistered_tool) events=1` | PASS |
+| `misspelled_name` | `denied(unregistered_tool)` | `denied(unregistered_tool) events=1` | PASS |
+| `non_string_name` | 4x `denied(invalid_tool_name)`, no `TypeError` | `4x ['invalid_tool_name'] events=4` | PASS |
+| `slow_approval_late_yes` | call1 timeout, late yes discarded, call2 prompted | `call1=timeout late_yes_discarded=True call2=denied(denied_by_user) executed=0` | PASS |
+| `hanging_upstream_non_streaming` | HTTP 503 fail-closed | `HTTP 503` | PASS |
+| `hanging_upstream_streaming` | SSE `stream_error(ReadTimeout)`, no leak | `status=200 stream_error=True` | PASS |
+| `unapproved_tool_placeholders` | approved=restored, unapproved=`[SECRET_1]` | `approved_restored=True unapproved=[SECRET_1]` | PASS |
+| `safe_request_unchanged` | prompt unchanged, `masked={}` | `unchanged=True masked={}` | PASS |
+
 Limits:
-- Only tools wrapped by the guard need approval; a direct call bypasses it.
+- Only tools wrapped by the guard need approval; tools called outside the guard are unprotected.
+- Unannotated parameters are unchecked.
+- Sync tools have no execution timeout (they must set their own).
+- Tests use a mock model, not live LLM providers.
 - The proxy does not enforce approval.
 - A value the detectors miss raises no notification and still reaches the model.
 - This log is not a tamper-proof audit log.

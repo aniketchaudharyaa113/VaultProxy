@@ -28,8 +28,10 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+import contextlib
 import copy
 import errno
+import functools
 import inspect
 import io
 import json
@@ -40,11 +42,12 @@ import re
 import sys
 import threading
 import time
+import types
 import unicodedata
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 from vaultproxy.detectors import Span
 from vaultproxy.detectors.registry import run_rule_detectors
@@ -64,9 +67,12 @@ except ImportError:  # pragma: no cover - platform fallback
     _termios = None
 
 ApprovalCallback = Callable[["ApprovalRequest"], Any]
+ValidatorCallback = Callable[[tuple[Any, ...], dict[str, Any]], bool]
 
 _PROMPT_LOCK = threading.Lock()
 _ORIGINAL_INPUT = builtins.input
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+_SUPPORTED_SCALAR_TYPES = (str, int, float, bool, type(None))
 
 _LAST4_PREVIEW_TYPES = frozenset(
     {
@@ -111,11 +117,151 @@ class ApprovalRequest:
     call_id: str
 
 
+class ToolExecutionTimeout(TimeoutError):
+    """Raised when an async tool exceeds its execution timeout.
+
+    The action may already have taken effect before or after cancellation, so
+    callers must treat the outcome as unknown and must not blindly retry.
+    """
+
+    def __init__(
+        self,
+        tool_name: str | None,
+        timeout_seconds: float,
+        event: dict[str, Any],
+    ) -> None:
+        self.tool_name = tool_name
+        self.timeout_seconds = timeout_seconds
+        self.outcome = "unknown"
+        self.event = event
+        label = tool_name or "<unknown>"
+        super().__init__(
+            f"Tool '{label}' execution timed out after {timeout_seconds}s: "
+            "outcome unknown (the action may already have happened; do not retry blindly)."
+        )
+
+
+def _consume_task_exception(task: asyncio.Task[Any]) -> None:
+    _BACKGROUND_TASKS.discard(task)
+    if not task.cancelled():
+        with contextlib.suppress(Exception):
+            task.exception()
+
+
+def _is_supported_annotation(ann: Any) -> bool:
+    if ann is None or ann in _SUPPORTED_SCALAR_TYPES:
+        return True
+    if ann is list or ann is dict:
+        return True
+    origin = get_origin(ann)
+    args = get_args(ann)
+    if origin is Union or origin is types.UnionType:
+        return bool(args) and all(_is_supported_annotation(a) for a in args)
+    if origin is list:
+        return len(args) == 0 or (len(args) == 1 and _is_supported_annotation(args[0]))
+    if origin is dict:
+        return len(args) == 0 or (
+            len(args) == 2
+            and _is_supported_annotation(args[0])
+            and _is_supported_annotation(args[1])
+        )
+    return False
+
+
+def _matches_annotation(value: Any, ann: Any) -> bool:
+    if ann is None or ann is type(None):
+        return value is None
+    if ann is bool:
+        return type(value) is bool
+    if ann is int:
+        return type(value) is int
+    if ann is float:
+        return type(value) is float
+    if ann is str:
+        return type(value) is str
+    if ann is list:
+        return type(value) is list
+    if ann is dict:
+        return type(value) is dict
+
+    origin = get_origin(ann)
+    args = get_args(ann)
+    if origin is Union or origin is types.UnionType:
+        return any(_matches_annotation(value, a) for a in args)
+    if origin is list:
+        if type(value) is not list:
+            return False
+        if not args:
+            return True
+        return all(_matches_annotation(item, args[0]) for item in value)
+    if origin is dict:
+        if type(value) is not dict:
+            return False
+        if not args:
+            return True
+        key_t, val_t = args
+        return all(
+            _matches_annotation(k, key_t) and _matches_annotation(v, val_t)
+            for k, v in value.items()
+        )
+    return False
+
+
+def _compile_tool_signature(
+    name: str,
+    fn: Callable[..., Any],
+    *,
+    has_validator: bool,
+) -> tuple[inspect.Signature, dict[str, Any]]:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Tool '{name}' signature cannot be inspected.") from exc
+
+    target = inspect.unwrap(fn)
+    hints: dict[str, Any] = {}
+    hints_error: Exception | None = None
+    try:
+        hints = get_type_hints(target)
+    except Exception as exc:
+        hints_error = exc
+
+    param_types: dict[str, Any] = {}
+    for param_name, param in sig.parameters.items():
+        if param.annotation is inspect.Parameter.empty:
+            continue
+        if param_name in hints:
+            ann = hints[param_name]
+        elif hints_error is not None:
+            if isinstance(param.annotation, str):
+                if has_validator:
+                    continue
+                raise ValueError(
+                    f"Tool '{name}' parameter '{param_name}' annotation cannot be resolved."
+                ) from hints_error
+            ann = param.annotation
+        else:
+            ann = param.annotation
+
+        if _is_supported_annotation(ann):
+            param_types[param_name] = ann
+        elif not has_validator:
+            raise ValueError(
+                f"Tool '{name}' parameter '{param_name}' uses unsupported annotation "
+                f"{ann!r}; add a custom validator or use str/int/float/bool/list/dict/Optional/Union."
+            )
+    return sig, param_types
+
+
 @dataclass(frozen=True)
 class RegisteredTool:
     name: str
     fn: Callable[..., Any]
     mode: Literal["read", "write"]
+    signature: inspect.Signature
+    param_types: dict[str, Any]
+    validator: ValidatorCallback | None = None
+    execution_timeout_seconds: float | None = None
 
 
 def _escape_control_chars(text: str) -> str:
@@ -652,10 +798,13 @@ class ToolApprovalGuard:
         *,
         approval_callback: ApprovalCallback | None = None,
         approval_timeout_seconds: float | None = 60.0,
+        execution_timeout_seconds: float | None = None,
         on_deny: NotifyCallback | None = None,
     ) -> None:
         if approval_timeout_seconds is not None and approval_timeout_seconds <= 0:
             raise ValueError("approval_timeout_seconds must be positive or None.")
+        if execution_timeout_seconds is not None and execution_timeout_seconds <= 0:
+            raise ValueError("execution_timeout_seconds must be positive or None.")
         self._tools: dict[str, RegisteredTool] = {}
         self._approval_callback: ApprovalCallback = (
             default_terminal_approval_callback
@@ -663,6 +812,7 @@ class ToolApprovalGuard:
             else approval_callback
         )
         self._timeout = approval_timeout_seconds
+        self._execution_timeout = execution_timeout_seconds
         self._on_deny = on_deny
 
     def register(
@@ -671,30 +821,67 @@ class ToolApprovalGuard:
         fn: Callable[..., Any],
         *,
         read_only: bool = False,
+        validator: ValidatorCallback | None = None,
+        execution_timeout_seconds: float | None = None,
     ) -> None:
-        """Register a tool. Every tool is a write unless ``read_only=True``."""
+        """Register a tool. Every tool is a write unless ``read_only=True``.
+
+        Parameters with unsupported annotations fail registration unless a
+        custom ``validator`` is supplied. Unannotated parameters are not
+        type-checked. ``execution_timeout_seconds`` is for async tools only.
+        """
         if not isinstance(name, str) or not name:
             raise ValueError("Tool name must be a non-empty string.")
+        if not callable(fn):
+            raise TypeError("Tool handler must be callable.")
+        if execution_timeout_seconds is not None:
+            if execution_timeout_seconds <= 0:
+                raise ValueError("execution_timeout_seconds must be positive or None.")
+            if not inspect.iscoroutinefunction(fn):
+                raise ValueError(
+                    "execution_timeout_seconds is supported for async tools only."
+                )
+        sig, param_types = _compile_tool_signature(
+            name, fn, has_validator=(validator is not None)
+        )
         mode: Literal["read", "write"] = "read" if read_only else "write"
-        self._tools[name] = RegisteredTool(name=name, fn=fn, mode=mode)
+        self._tools[name] = RegisteredTool(
+            name=name,
+            fn=fn,
+            mode=mode,
+            signature=sig,
+            param_types=param_types,
+            validator=validator,
+            execution_timeout_seconds=execution_timeout_seconds,
+        )
 
     def tool(
         self,
         name: str,
         *,
         read_only: bool = False,
+        validator: ValidatorCallback | None = None,
+        execution_timeout_seconds: float | None = None,
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         """Decorator that registers a sync or async tool and returns a guarded wrapper."""
 
         def _decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
-            self.register(name, fn, read_only=read_only)
+            self.register(
+                name,
+                fn,
+                read_only=read_only,
+                validator=validator,
+                execution_timeout_seconds=execution_timeout_seconds,
+            )
             if inspect.iscoroutinefunction(fn):
 
+                @functools.wraps(fn)
                 async def _async_wrapper(*args: Any, **kwargs: Any) -> Any:
                     return await self.acall(name, *args, **kwargs)
 
                 return _async_wrapper
 
+            @functools.wraps(fn)
             def _sync_wrapper(*args: Any, **kwargs: Any) -> Any:
                 return self.call(name, *args, **kwargs)
 
@@ -702,7 +889,7 @@ class ToolApprovalGuard:
 
         return _decorator
 
-    def _deny(self, tool_name: str, reason_code: str) -> ToolApprovalDenied:
+    def _deny(self, tool_name: Any, reason_code: str) -> ToolApprovalDenied:
         event = emit_deny_event(
             "tool_write_denied",
             reason_code,
@@ -712,6 +899,44 @@ class ToolApprovalGuard:
         )
         safe_name = sanitize_tool_name(tool_name)
         return ToolApprovalDenied(safe_name, reason_code, event)
+
+    def _validate_call(
+        self,
+        registered: RegisteredTool,
+        frozen_args: tuple[Any, ...],
+        frozen_kwargs: dict[str, Any],
+    ) -> None:
+        try:
+            bound = registered.signature.bind(*frozen_args, **frozen_kwargs)
+        except TypeError as exc:
+            raise self._deny(registered.name, "invalid_arguments") from exc
+        bound.apply_defaults()
+
+        for param_name, param in registered.signature.parameters.items():
+            if param_name not in registered.param_types:
+                continue
+            ann = registered.param_types[param_name]
+            val = bound.arguments[param_name]
+            if param.kind is inspect.Parameter.VAR_POSITIONAL:
+                ok = all(_matches_annotation(item, ann) for item in val)
+            elif param.kind is inspect.Parameter.VAR_KEYWORD:
+                ok = all(_matches_annotation(v, ann) for v in val.values())
+            else:
+                ok = _matches_annotation(val, ann)
+            if not ok:
+                raise self._deny(registered.name, "invalid_arguments")
+
+        if registered.validator is not None:
+            try:
+                v_args, v_kwargs = copy.deepcopy((frozen_args, frozen_kwargs))
+                decision = registered.validator(v_args, v_kwargs)
+            except Exception as exc:
+                raise self._deny(registered.name, "validator_error") from exc
+            if decision is True:
+                return
+            if decision is False:
+                raise self._deny(registered.name, "validation_failed")
+            raise self._deny(registered.name, "invalid_validator_result")
 
     def _snapshot(
         self,
@@ -753,8 +978,10 @@ class ToolApprovalGuard:
             call_id=uuid.uuid4().hex[:12],
         )
 
-    def call(self, tool_name: str, *args: Any, **kwargs: Any) -> Any:
-        """Execute a registered sync tool after enforcing approval for writes."""
+    def call(self, tool_name: Any, *args: Any, **kwargs: Any) -> Any:
+        """Execute a registered sync tool after validation and write approval."""
+        if not isinstance(tool_name, str) or not tool_name:
+            raise self._deny(tool_name, "invalid_tool_name")
         registered = self._tools.get(tool_name)
         if registered is None:
             raise self._deny(tool_name, "unregistered_tool")
@@ -764,6 +991,7 @@ class ToolApprovalGuard:
         frozen_args, frozen_kwargs = self._snapshot(
             tool_name, args, kwargs, require_faithful=(registered.mode == "write")
         )
+        self._validate_call(registered, frozen_args, frozen_kwargs)
         if registered.mode == "write":
             req = self._build_request(tool_name, frozen_args, frozen_kwargs)
             if inspect.iscoroutinefunction(self._approval_callback):
@@ -776,8 +1004,10 @@ class ToolApprovalGuard:
 
         return registered.fn(*frozen_args, **frozen_kwargs)
 
-    async def acall(self, tool_name: str, *args: Any, **kwargs: Any) -> Any:
-        """Execute a registered sync or async tool after enforcing approval for writes."""
+    async def acall(self, tool_name: Any, *args: Any, **kwargs: Any) -> Any:
+        """Execute a registered sync or async tool after validation and write approval."""
+        if not isinstance(tool_name, str) or not tool_name:
+            raise self._deny(tool_name, "invalid_tool_name")
         registered = self._tools.get(tool_name)
         if registered is None:
             raise self._deny(tool_name, "unregistered_tool")
@@ -785,6 +1015,7 @@ class ToolApprovalGuard:
         frozen_args, frozen_kwargs = self._snapshot(
             tool_name, args, kwargs, require_faithful=(registered.mode == "write")
         )
+        self._validate_call(registered, frozen_args, frozen_kwargs)
         if registered.mode == "write":
             req = self._build_request(tool_name, frozen_args, frozen_kwargs)
             if inspect.iscoroutinefunction(self._approval_callback):
@@ -817,7 +1048,33 @@ class ToolApprovalGuard:
                 raise self._deny(tool_name, reason)
 
         if inspect.iscoroutinefunction(registered.fn):
-            return await registered.fn(*frozen_args, **frozen_kwargs)
+            exec_timeout = (
+                registered.execution_timeout_seconds
+                if registered.execution_timeout_seconds is not None
+                else self._execution_timeout
+            )
+            if exec_timeout is None:
+                return await registered.fn(*frozen_args, **frozen_kwargs)
+            task = asyncio.create_task(registered.fn(*frozen_args, **frozen_kwargs))
+            _BACKGROUND_TASKS.add(task)
+            done, _pending = await asyncio.wait({task}, timeout=exec_timeout)
+            if task not in done:
+                task.cancel()
+                # Do not await indefinitely: a tool ignoring CancelledError must
+                # still return an "outcome unknown" timeout promptly without retry.
+                task.add_done_callback(_consume_task_exception)
+                event = emit_deny_event(
+                    "tool_execution_timeout",
+                    "outcome_unknown",
+                    tool_name=tool_name,
+                    counts={"timed_out": 1},
+                    callback=self._on_deny,
+                )
+                raise ToolExecutionTimeout(
+                    sanitize_tool_name(tool_name), exec_timeout, event
+                )
+            _BACKGROUND_TASKS.discard(task)
+            return task.result()
         result = registered.fn(*frozen_args, **frozen_kwargs)
         if inspect.isawaitable(result):
             return await result
