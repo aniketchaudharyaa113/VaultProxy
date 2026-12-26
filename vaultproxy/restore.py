@@ -5,9 +5,35 @@ import re
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
+from vaultproxy.config import settings
 from vaultproxy.vault import RequestVault
 
 logger = logging.getLogger("vaultproxy.restore")
+
+
+def parse_tool_allowlist(raw: str) -> frozenset[str]:
+    """Parse comma-separated exact, case-sensitive tool names."""
+    if not raw or not raw.strip():
+        return frozenset()
+    return frozenset(item.strip() for item in raw.split(",") if item.strip())
+
+
+def is_tool_restore_allowed(tool_name: str | None) -> bool:
+    """Return True iff server tool policy permits restoring secrets into ``tool_name``.
+
+    Policy always comes from ``vaultproxy.config.settings`` (never from request
+    headers or body). Unknown, missing, differently-cased, or unexpected policy
+    values fail closed in ``allowlist`` mode.
+    """
+    policy = settings.VAULT_TOOL_POLICY.strip().lower()
+    if policy == "all":
+        return True
+    if policy != "allowlist":
+        return False
+    if not isinstance(tool_name, str) or not tool_name:
+        return False
+    allowlist = parse_tool_allowlist(settings.VAULT_TOOL_ALLOWLIST)
+    return tool_name in allowlist
 
 
 def restore_text(text: str, vault: RequestVault) -> str:

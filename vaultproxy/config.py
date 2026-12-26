@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     VAULT_ALLOWLIST_EXACT: str = ""
     VAULT_DENYLIST_EXACT: str = ""
 
+    # Per-tool restore gate (default 'all' restores into all tool calls)
+    VAULT_TOOL_POLICY: str = "all"
+    VAULT_TOOL_ALLOWLIST: str = ""
+
     # Optional Presidio detector backend (default OFF; requires [presidio] extra)
     PRESIDIO_ENABLED: bool = False
 
@@ -154,6 +158,18 @@ class Settings(BaseSettings):
             )
         return v_lower
 
+    @field_validator("VAULT_TOOL_POLICY")
+    @classmethod
+    def validate_vault_tool_policy(cls, v: str) -> str:
+        valid_policies = {"all", "allowlist"}
+        v_lower = v.strip().lower()
+        if v_lower not in valid_policies:
+            allowed = ", ".join(sorted(valid_policies))
+            raise ValueError(
+                f"Invalid VAULT_TOOL_POLICY '{v}'. Allowed values are: {allowed}."
+            )
+        return v_lower
+
     @field_validator("VISION_MAX_IMAGE_BYTES")
     @classmethod
     def validate_vision_max_image_bytes(cls, v: int) -> int:
@@ -220,6 +236,12 @@ except ValidationError as exc:
         qr_val = os.getenv("VISION_QR_POLICY", "")
         sys.stderr.write(
             f"Configuration error: Invalid VISION_QR_POLICY '{qr_val}'. Allowed values are: block, block_suspicious, redact.\n"
+        )
+        sys.exit(1)
+    if "Invalid VAULT_TOOL_POLICY" in err_str:
+        tool_policy_val = os.getenv("VAULT_TOOL_POLICY", "")
+        sys.stderr.write(
+            f"Configuration error: Invalid VAULT_TOOL_POLICY '{tool_policy_val}'. Allowed values are: all, allowlist.\n"
         )
         sys.exit(1)
     if "VAULT_AUTH_TOKEN" in err_str:

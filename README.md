@@ -528,6 +528,8 @@ PYTHONPATH=. python tests/test_leak_scenarios.py
 | `PRESIDIO_ENABLED` | `False` | Enable optional Microsoft Presidio detector backend |
 | `VAULT_ALLOWLIST_EXACT` | `""` | Comma-separated exact strings excluded from rule masking |
 | `VAULT_DENYLIST_EXACT` | `""` | Comma-separated exact strings always masked as `DENYLIST` |
+| `VAULT_TOOL_POLICY` | `all` | Tool-call restore gate (`all` or `allowlist`) |
+| `VAULT_TOOL_ALLOWLIST` | `""` | Comma-separated exact, case-sensitive tool names allowed to receive restored values |
 
 </details>
 
