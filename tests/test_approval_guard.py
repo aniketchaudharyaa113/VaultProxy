@@ -9,7 +9,12 @@ import asyncio
 import io
 import json
 import logging
+import os
+import select
+import sys
+import threading
 import time
+import traceback
 from typing import Any
 from unittest.mock import patch
 
@@ -489,3 +494,366 @@ def test_emit_deny_event_swallows_callback_and_log_failures() -> None:
         assert FAKE_PAN not in json.dumps(ev)
     finally:
         set_notify_callback(None)
+
+
+def test_approval_prompt_shows_destination_previews_and_hides_secrets_and_logs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    prompts: list[ApprovalRequest] = []
+    events: list[dict[str, Any]] = []
+    guard = ToolApprovalGuard(
+        approval_callback=lambda req: (prompts.append(req), False)[1],
+        on_deny=events.append,
+    )
+    guard.register("send_external", lambda **_kw: "never")
+    caplog.set_level(logging.WARNING, logger="vaultproxy.notify")
+
+    db_url = "postgres://admin:S3cr3tPass@db.example:5432/app"
+    with pytest.raises(ToolApprovalDenied):
+        guard.call(
+            "send_external",
+            email_a="alice@example.com",
+            email_b="bob@example.com",
+            upi_a="rohit.sharma@okaxis",
+            upi_b="priya.nair@okaxis",
+            phone="9876543210",
+            phone_int=9876543210,
+            phone_e164="+1 555-234-5678",
+            card="4242424242424242",
+            iban="GB29 NWBK 6016 1331 9268 19",
+            account="000123456789",
+            account_number=123456789012,
+            pan=FAKE_PAN,
+            aadhaar="3675 9834 1203",
+            api_key=FAKE_SECRET,
+            db_url=db_url,
+        )
+
+    assert len(prompts) == 1
+    shown = prompts[0].masked_arguments
+    parsed = json.loads(shown)
+
+    # Destinations are distinguishable in the prompt.
+    assert parsed["email_a"] == "a***@example.com"
+    assert parsed["email_b"] == "b***@example.com"
+    assert parsed["upi_a"] == "ro***@okaxis"
+    assert parsed["upi_b"] == "pr***@okaxis"
+    assert parsed["phone"] == "****3210"
+    assert parsed["phone_int"] == "****3210"
+    assert parsed["phone_e164"] == "****5678"
+    assert parsed["card"] == "****4242"
+    assert parsed["iban"] == "****6819"
+    assert parsed["account"] == "****6789"
+    assert parsed["account_number"] == "****9012"
+    assert parsed["pan"] == "****234F"
+    assert parsed["aadhaar"] == "****1203"
+
+    # Secrets and API keys stay completely hidden (including overlapping EMAIL in DB URL).
+    assert parsed["api_key"] == "[SECRET_1]"
+    assert parsed["db_url"] == "[SECRET_2]"
+    for hidden in (
+        "alice@example.com",
+        "bob@example.com",
+        "rohit.sharma@okaxis",
+        "priya.nair@okaxis",
+        "9876543210",
+        "555-234-5678",
+        "4242424242424242",
+        "GB29 NWBK",
+        "000123456789",
+        "123456789012",
+        FAKE_PAN,
+        "3675 9834 1203",
+        FAKE_SECRET,
+        "S3cr3tPass",
+        "S***@db.example",
+    ):
+        assert hidden not in shown
+
+    # Deny events and logs carry zero values — not even prompt previews.
+    audit_blob = json.dumps(events) + caplog.text
+    for forbidden_in_log in (
+        "a***@example.com",
+        "b***@example.com",
+        "ro***@okaxis",
+        "pr***@okaxis",
+        "3210",
+        "5678",
+        "4242",
+        "6819",
+        "6789",
+        "9012",
+        "234F",
+        "1203",
+        FAKE_SECRET,
+        "S3cr3tPass",
+        "alice@example.com",
+    ):
+        assert forbidden_in_log not in audit_blob
+
+
+def test_us_phone_preview_in_prompt_when_us_locale_enabled() -> None:
+    prompts: list[ApprovalRequest] = []
+    guard = ToolApprovalGuard(approval_callback=lambda req: (prompts.append(req), False)[1])
+    guard.register("call_phone", lambda **_kw: "never")
+    with patch.object(settings, "VAULT_LOCALES", "in,global,us"):
+        with pytest.raises(ToolApprovalDenied):
+            guard.call("call_phone", phone="929-555-1234")
+    assert json.loads(prompts[0].masked_arguments)["phone"] == "****1234"
+
+
+def test_unrepresentable_arguments_are_denied() -> None:
+    class _SecretObj:
+        def __repr__(self) -> str:
+            raise AssertionError("__repr__ must never be called on custom objects")
+
+        def __deepcopy__(self, _memo: Any) -> Any:
+            raise AssertionError("__deepcopy__ must never be called on custom objects")
+
+    class _StrSub(str):
+        pass
+
+    class _IntSub(int):
+        pass
+
+    class _DictSub(dict[str, Any]):
+        pass
+
+    cyclic: list[Any] = []
+    cyclic.append(cyclic)
+
+    bad_kwargs_list: list[dict[str, Any]] = [
+        {"obj": _SecretObj()},
+        {"raw": b"secret-bytes"},
+        {"raw": bytearray(b"secret")},
+        {"raw": memoryview(b"secret")},
+        {"tags": {"a", "b"}},
+        {"val": float("nan")},
+        {"val": float("inf")},
+        {"val": float("-inf")},
+        {"val": _StrSub("hello")},
+        {"val": _IntSub(1)},
+        {"val": _DictSub({"a": 1})},
+        {"loop": cyclic},
+        {"bad_key": {b"k": "v"}},
+        {"bad_key": {_SecretObj(): "v"}},
+        {"bad_key": {(1, 2): "v"}},
+        {"collide": {1: "safe", "1": "evil"}},
+        {"collide": {True: "safe", "true": "evil"}},
+        {"collide": {None: "safe", "null": "evil"}},
+        {"collide": {"alice@example.com": 1, "adam@example.com": 2}},
+        {"collide": {"k\n": 1, "k\\n": 2}},
+    ]
+
+    callback_calls = 0
+    ran = False
+    events: list[dict[str, Any]] = []
+
+    def _approve(_req: ApprovalRequest) -> bool:
+        nonlocal callback_calls
+        callback_calls += 1
+        return True
+
+    def _write(**_kw: Any) -> str:
+        nonlocal ran
+        ran = True
+        return "ok"
+
+    guard = ToolApprovalGuard(approval_callback=_approve, on_deny=events.append)
+    guard.register("send_external", _write)
+
+    for kwargs in bad_kwargs_list:
+        with pytest.raises(ToolApprovalDenied) as exc_info:
+            guard.call("send_external", **kwargs)
+        assert exc_info.value.reason_code == "unrepresentable_arguments"
+
+    assert callback_calls == 0
+    assert not ran
+    assert len(events) == len(bad_kwargs_list)
+    assert all(e["reason_code"] == "unrepresentable_arguments" for e in events)
+    assert "secret-bytes" not in json.dumps(events)
+
+
+def _read_pty_until(master_fd: int, needle: bytes, timeout: float = 1.5) -> bytes:
+    deadline = time.monotonic() + timeout
+    buf = bytearray()
+    while time.monotonic() < deadline:
+        remaining = max(0.0, deadline - time.monotonic())
+        ready, _, _ = select.select([master_fd], [], [], remaining)
+        if not ready:
+            break
+        chunk = os.read(master_fd, 4096)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if needle in buf:
+            break
+    return bytes(buf)
+
+
+def test_pty_timeout_leaves_no_reader_discards_late_input_and_next_prompt_works_sync(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    master_fd, slave_fd = os.openpty()
+    slave_in = os.fdopen(os.dup(slave_fd), "r", encoding="utf-8")
+    slave_out = os.fdopen(os.dup(slave_fd), "w", encoding="utf-8", buffering=1)
+    try:
+        monkeypatch.setattr("sys.stdin", slave_in)
+        monkeypatch.setattr("sys.stdout", slave_out)
+
+        executed: list[str] = []
+        guard = ToolApprovalGuard(approval_timeout_seconds=0.12)
+        guard.register("send_external", lambda to: (executed.append(to), f"sent:{to}")[1])
+
+        baseline_threads = set(threading.enumerate())
+        with pytest.raises(ToolApprovalDenied) as exc_info:
+            guard.call("send_external", to="first@example.com")
+        assert exc_info.value.reason_code == "timeout"
+
+        prompt1 = _read_pty_until(master_fd, b"f***@example.com")
+        assert b"f***@example.com" in prompt1
+
+        # No leftover reader thread may remain after timeout, and lock is free.
+        assert set(threading.enumerate()) <= baseline_threads
+        from vaultproxy.approval import _PROMPT_LOCK
+
+        assert _PROMPT_LOCK.acquire(blocking=False)
+        _PROMPT_LOCK.release()
+
+        # Late answer intended for the timed-out first call must be discarded.
+        os.write(master_fd, b"y\n")
+        time.sleep(0.05)
+
+        outcome: dict[str, Any] = {}
+        done = threading.Event()
+        second_guard = ToolApprovalGuard(approval_timeout_seconds=0.8)
+        second_guard.register("send_external", lambda to: (executed.append(to), f"sent:{to}")[1])
+
+        def _second() -> None:
+            try:
+                outcome["value"] = second_guard.call("send_external", to="second@example.com")
+            except BaseException as exc:
+                outcome["error"] = exc
+            finally:
+                done.set()
+
+        t = threading.Thread(target=_second)
+        t.start()
+        prompt2 = _read_pty_until(master_fd, b"s***@example.com", timeout=0.6)
+        assert b"s***@example.com" in prompt2
+
+        # Late "y\n" must NOT have auto-approved the second call.
+        assert not done.wait(timeout=0.15)
+
+        os.write(master_fd, b"y\n")
+        assert done.wait(timeout=0.8)
+        t.join(timeout=0.5)
+        assert outcome.get("value") == "sent:second@example.com"
+        assert executed == ["second@example.com"]
+    finally:
+        os.close(master_fd)
+        os.close(slave_fd)
+        slave_out.close()
+        slave_in.close()
+        # end sync PTY test
+
+
+def test_pty_timeout_leaves_no_reader_discards_late_input_and_next_prompt_works_async(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    master_fd, slave_fd = os.openpty()
+    slave_in = os.fdopen(os.dup(slave_fd), "r", encoding="utf-8")
+    slave_out = os.fdopen(os.dup(slave_fd), "w", encoding="utf-8", buffering=1)
+
+    async def _run() -> None:
+        executed: list[str] = []
+        guard = ToolApprovalGuard(approval_timeout_seconds=0.12)
+
+        async def _send(to: str) -> str:
+            executed.append(to)
+            return f"sent:{to}"
+
+        guard.register("send_external", _send)
+        baseline_threads = set(threading.enumerate())
+
+        with pytest.raises(ToolApprovalDenied) as exc_info:
+            await guard.acall("send_external", to="first@example.com")
+        assert exc_info.value.reason_code == "timeout"
+
+        prompt1 = _read_pty_until(master_fd, b"f***@example.com")
+        assert b"f***@example.com" in prompt1
+        # asyncio.to_thread may leave an idle pool worker, so verify no thread
+        # remains inside approval.py and that the prompt lock is released.
+        from vaultproxy.approval import _PROMPT_LOCK
+
+        assert _PROMPT_LOCK.acquire(blocking=False)
+        _PROMPT_LOCK.release()
+        for tid, frame in sys._current_frames().items():
+            frames = traceback.extract_stack(frame)
+            assert all(not f.filename.endswith("vaultproxy/approval.py") for f in frames), (
+                f"Thread {tid} is still inside vaultproxy/approval.py after timeout"
+            )
+        extra_threads = set(threading.enumerate()) - baseline_threads
+        assert all(t.name.startswith("asyncio_") for t in extra_threads)
+
+        # Late answer intended for the timed-out call.
+        os.write(master_fd, b"y\n")
+        await asyncio.sleep(0.05)
+
+        second_guard = ToolApprovalGuard(approval_timeout_seconds=0.8)
+        second_guard.register("send_external", _send)
+        task = asyncio.create_task(second_guard.acall("send_external", to="second@example.com"))
+
+        prompt2 = await asyncio.to_thread(_read_pty_until, master_fd, b"s***@example.com", 0.6)
+        assert b"s***@example.com" in prompt2
+        await asyncio.sleep(0.15)
+        assert not task.done()
+
+        os.write(master_fd, b"y\n")
+        assert await task == "sent:second@example.com"
+        assert executed == ["second@example.com"]
+
+    try:
+        monkeypatch.setattr("sys.stdin", slave_in)
+        monkeypatch.setattr("sys.stdout", slave_out)
+        asyncio.run(_run())
+    finally:
+        os.close(master_fd)
+        os.close(slave_fd)
+        slave_out.close()
+        slave_in.close()
+        # end sync PTY test
+
+
+def test_unsupported_tty_platform_fails_closed_without_spawning_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    master_fd, slave_fd = os.openpty()
+    slave_in = os.fdopen(os.dup(slave_fd), "r", encoding="utf-8")
+    try:
+        monkeypatch.setattr("sys.stdin", slave_in)
+        monkeypatch.setattr("vaultproxy.approval._supports_interruptible_tty_prompt", lambda: False)
+        input_called = False
+
+        def _never_input(_prompt: str) -> str:
+            nonlocal input_called
+            input_called = True
+            return "y"
+
+        monkeypatch.setattr("builtins.input", _never_input)
+        baseline_threads = set(threading.enumerate())
+        events: list[dict[str, Any]] = []
+        guard = ToolApprovalGuard(approval_timeout_seconds=0.5, on_deny=events.append)
+        guard.register("send_external", lambda: "never")
+
+        with pytest.raises(ToolApprovalDenied) as exc_info:
+            guard.call("send_external")
+
+        assert exc_info.value.reason_code == "terminal_unsupported"
+        assert not input_called
+        assert set(threading.enumerate()) <= baseline_threads
+        assert events[0]["reason_code"] == "terminal_unsupported"
+    finally:
+        slave_in.close()
+        os.close(slave_fd)
+        os.close(master_fd)

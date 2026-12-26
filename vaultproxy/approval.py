@@ -10,33 +10,79 @@ where tools run. Wrap tools in ``ToolApprovalGuard``:
 - Arguments are deep-copied before approval and executed from that copy so
   mutations during or after approval cannot alter what runs.
 - Sync and async tools are supported.
-- Any error, timeout, EOF, missing terminal, non-True decision, or answer
-  other than ``y`` / ``yes`` fails closed and emits a structured deny event.
+- The default terminal prompt shows distinguishable previews for destinations
+  (email: first letter + full domain; UPI: first two characters + handle;
+  phone, card, account, PAN, Aadhaar: last 4 characters), keeps secrets and
+  API keys fully hidden, escapes control characters, and denies arguments that
+  cannot be represented faithfully (custom objects, bytes, colliding keys).
+- On POSIX terminals (Linux/macOS), prompt timeouts use ``select`` +
+  ``termios.tcflush`` so no blocked reader thread remains and late input is
+  discarded; platforms without interruptible TTY support (e.g. Windows) fail
+  closed with ``terminal_unsupported``.
+- Any error, timeout, EOF, missing/unsupported terminal, non-True decision, or
+  answer other than ``y`` / ``yes`` fails closed and emits a structured deny
+  event containing no values or previews.
 """
 
 from __future__ import annotations
 
 import asyncio
+import builtins
 import copy
+import errno
 import inspect
+import io
 import json
+import math
+import os
 import queue
+import re
 import sys
 import threading
+import time
 import unicodedata
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from vaultproxy.detectors import Span
 from vaultproxy.detectors.registry import run_rule_detectors
 from vaultproxy.merge import merge_spans
 from vaultproxy.notify import NotifyCallback, emit_deny_event, sanitize_tool_name
 from vaultproxy.vault import RequestVault
 
+_select: Any
+_termios: Any
+try:
+    import select as _select
+except ImportError:  # pragma: no cover - platform fallback
+    _select = None
+try:
+    import termios as _termios
+except ImportError:  # pragma: no cover - platform fallback
+    _termios = None
+
 ApprovalCallback = Callable[["ApprovalRequest"], Any]
 
 _PROMPT_LOCK = threading.Lock()
+_ORIGINAL_INPUT = builtins.input
+
+_LAST4_PREVIEW_TYPES = frozenset(
+    {
+        "MOBILE",
+        "PHONE_E164",
+        "US_PHONE",
+        "CARD",
+        "IBAN",
+        "PAN",
+        "AADHAAR",
+    }
+)
+_ACCOUNT_KEY_RE = re.compile(
+    r"^(?:(?:bank|dest|destination|recipient|source|from|to|beneficiary|payer|payee)_)?(?:account|acct)(?:_(?:no|num|number|id))?$"
+)
+_ACCOUNT_VAL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .\-]*[A-Za-z0-9]$")
 
 
 class ToolApprovalDenied(PermissionError):
@@ -95,40 +141,420 @@ def _escape_control_chars(text: str) -> str:
     return "".join(out)
 
 
+class _UnrepresentableArgumentError(ValueError):
+    """Raised when a tool argument cannot be displayed faithfully in the prompt."""
+
+
+class _TerminalUnsupportedError(RuntimeError):
+    """Raised when interruptible TTY prompting is unavailable on this platform."""
+
+
+def _supports_interruptible_tty_prompt() -> bool:
+    return sys.platform != "win32" and _select is not None and _termios is not None
+
+
+def _flush_tty_input(fd: int) -> None:
+    if _termios is not None:
+        try:
+            _termios.tcflush(fd, _termios.TCIFLUSH)
+        except Exception:
+            pass
+
+
+def _is_account_key(key_name: str | None) -> bool:
+    if not key_name:
+        return False
+    normalized = key_name.strip().lower().replace("-", "_")
+    return bool(_ACCOUNT_KEY_RE.fullmatch(normalized))
+
+
+def _detect_merged_spans_protecting_secrets(text: str) -> list[Span]:
+    orig_spans = run_rule_detectors(text)
+    shadow = text.replace("_", " ")
+    shadow_spans = run_rule_detectors(shadow) if shadow != text else []
+    raw_spans = [*orig_spans, *shadow_spans]
+    merged = merge_spans(raw_spans)
+    if not merged:
+        return []
+    secret_ranges = [(s.start, s.end) for s in raw_spans if s.type == "SECRET"]
+    if not secret_ranges:
+        return merged
+    protected: list[Span] = []
+    for sp in merged:
+        if sp.type != "SECRET" and any(
+            s_start < sp.end and s_end > sp.start for s_start, s_end in secret_ranges
+        ):
+            protected.append(
+                Span(
+                    start=sp.start,
+                    end=sp.end,
+                    type="SECRET",
+                    source=sp.source,
+                    score=sp.score,
+                )
+            )
+        else:
+            protected.append(sp)
+    return protected
+
+
+def _preview_span(span_type: str, raw: str, vault: RequestVault) -> str:
+    if span_type == "EMAIL":
+        local, sep, domain = raw.rpartition("@")
+        if sep and local and domain:
+            return f"{local[0]}***@{domain}"
+    elif span_type == "UPI_ID":
+        local, sep, handle = raw.rpartition("@")
+        if sep and local and handle:
+            return f"{local[:2]}***@{handle}"
+    elif span_type in _LAST4_PREVIEW_TYPES:
+        compact = "".join(ch for ch in raw if ch.isalnum())
+        if len(compact) > 4:
+            return f"****{compact[-4:]}"
+    return vault.get_or_create_token(raw, span_type)
+
+
+def _format_bare_account_preview(value: str) -> str | None:
+    stripped = value.strip()
+    if not _ACCOUNT_VAL_RE.fullmatch(stripped):
+        return None
+    compact = "".join(ch for ch in stripped if ch.isalnum())
+    if len(compact) <= 4 or sum(ch.isdigit() for ch in compact) < 4:
+        return None
+    return f"****{compact[-4:]}"
+
+
 def _mask_and_escape_str(value: str, vault: RequestVault) -> str:
     try:
-        spans = merge_spans(run_rule_detectors(value))
+        spans = _detect_merged_spans_protecting_secrets(value)
         masked = vault.mask_text(value, spans) if spans else value
     except Exception:
         masked = "[REDACTED]"
     return _escape_control_chars(masked)
 
 
-def _mask_obj_for_display(obj: Any, vault: RequestVault) -> Any:
-    if isinstance(obj, str):
-        return _mask_and_escape_str(obj, vault)
-    if obj is None or isinstance(obj, (bool, int, float)):
+def _mask_and_escape_str_for_prompt(
+    value: str,
+    vault: RequestVault,
+    *,
+    key_name: str | None = None,
+) -> str:
+    try:
+        spans = _detect_merged_spans_protecting_secrets(value)
+        if spans:
+            parts: list[str] = []
+            cursor = 0
+            for sp in spans:
+                parts.append(value[cursor : sp.start])
+                parts.append(_preview_span(sp.type, value[sp.start : sp.end], vault))
+                cursor = sp.end
+            parts.append(value[cursor:])
+            masked = "".join(parts)
+        elif _is_account_key(key_name):
+            acct_preview = _format_bare_account_preview(value)
+            masked = acct_preview if acct_preview is not None else value
+        else:
+            masked = value
+    except Exception:
+        masked = "[REDACTED]"
+    return _escape_control_chars(masked)
+
+
+def _mask_int_for_prompt(
+    value: int,
+    vault: RequestVault,
+    *,
+    key_name: str | None = None,
+) -> int | str:
+    text = str(value)
+    try:
+        spans = _detect_merged_spans_protecting_secrets(text)
+        if len(spans) == 1 and spans[0].start == 0 and spans[0].end == len(text):
+            return _escape_control_chars(_preview_span(spans[0].type, text, vault))
+        if not spans and _is_account_key(key_name):
+            acct_preview = _format_bare_account_preview(text)
+            if acct_preview is not None:
+                return _escape_control_chars(acct_preview)
+    except Exception:
+        return "[REDACTED]"
+    return value
+
+
+def _display_dict_key(key: Any, vault: RequestVault) -> str:
+    if key is None:
+        return "null"
+    key_type = type(key)
+    if key_type is bool:
+        return "true" if key else "false"
+    if key_type is int:
+        rendered = _mask_int_for_prompt(key, vault)
+        return rendered if isinstance(rendered, str) else str(rendered)
+    if key_type is float:
+        if not math.isfinite(key):
+            raise _UnrepresentableArgumentError("non-finite float dict key")
+        return str(key)
+    if key_type is str:
+        return _mask_and_escape_str_for_prompt(key, vault)
+    raise _UnrepresentableArgumentError(f"unsupported dict key type: {key_type.__name__}")
+
+
+def _assert_faithful_types(obj: Any, _active: set[int] | None = None) -> None:
+    """Reject unrepresentable values before ``copy.deepcopy`` runs custom hooks."""
+    if obj is None:
+        return
+    obj_type = type(obj)
+    if obj_type is bool or obj_type is int or obj_type is str:
+        return
+    if obj_type is float:
+        if not math.isfinite(obj):
+            raise _UnrepresentableArgumentError("non-finite float argument")
+        return
+    if _active is None:
+        _active = set()
+    if obj_type is dict:
+        obj_id = id(obj)
+        if obj_id in _active:
+            raise _UnrepresentableArgumentError("cyclic dict argument")
+        _active.add(obj_id)
+        try:
+            for k, v in obj.items():
+                if k is not None and type(k) not in (bool, int, float, str):
+                    raise _UnrepresentableArgumentError(
+                        f"unsupported dict key type: {type(k).__name__}"
+                    )
+                if type(k) is float and not math.isfinite(k):
+                    raise _UnrepresentableArgumentError("non-finite float dict key")
+                _assert_faithful_types(v, _active)
+        finally:
+            _active.remove(obj_id)
+        return
+    if obj_type is list or obj_type is tuple:
+        obj_id = id(obj)
+        if obj_id in _active:
+            raise _UnrepresentableArgumentError("cyclic sequence argument")
+        _active.add(obj_id)
+        try:
+            for item in obj:
+                _assert_faithful_types(item, _active)
+        finally:
+            _active.remove(obj_id)
+        return
+    raise _UnrepresentableArgumentError(f"unsupported argument type: {obj_type.__name__}")
+
+
+def _mask_obj_for_display(
+    obj: Any,
+    vault: RequestVault,
+    *,
+    key_name: str | None = None,
+    _active: set[int] | None = None,
+) -> Any:
+    if obj is None:
+        return None
+    obj_type = type(obj)
+    if obj_type is bool:
         return obj
-    if isinstance(obj, dict):
-        return {
-            _mask_and_escape_str(str(k), vault): _mask_obj_for_display(v, vault)
-            for k, v in obj.items()
-        }
-    if isinstance(obj, (list, tuple)):
-        return [_mask_obj_for_display(item, vault) for item in obj]
-    return _mask_and_escape_str(repr(obj), vault)
+    if obj_type is int:
+        return _mask_int_for_prompt(obj, vault, key_name=key_name)
+    if obj_type is float:
+        if not math.isfinite(obj):
+            raise _UnrepresentableArgumentError("non-finite float argument")
+        return obj
+    if obj_type is str:
+        return _mask_and_escape_str_for_prompt(obj, vault, key_name=key_name)
+
+    if _active is None:
+        _active = set()
+
+    if obj_type is dict:
+        obj_id = id(obj)
+        if obj_id in _active:
+            raise _UnrepresentableArgumentError("cyclic dict argument")
+        _active.add(obj_id)
+        try:
+            out: dict[str, Any] = {}
+            for k, v in obj.items():
+                display_key = _display_dict_key(k, vault)
+                if display_key in out:
+                    raise _UnrepresentableArgumentError("dict keys collide after conversion")
+                child_key = k if type(k) is str else None
+                out[display_key] = _mask_obj_for_display(
+                    v, vault, key_name=child_key, _active=_active
+                )
+            return out
+        finally:
+            _active.remove(obj_id)
+
+    if obj_type is list or obj_type is tuple:
+        obj_id = id(obj)
+        if obj_id in _active:
+            raise _UnrepresentableArgumentError("cyclic sequence argument")
+        _active.add(obj_id)
+        try:
+            return [_mask_obj_for_display(item, vault, _active=_active) for item in obj]
+        finally:
+            _active.remove(obj_id)
+
+    raise _UnrepresentableArgumentError(f"unsupported argument type: {obj_type.__name__}")
 
 
 def format_masked_arguments(args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
-    """Format arguments with sensitive values masked and control chars escaped."""
+    """Format arguments with destination previews, secrets hidden, and control chars escaped.
+
+    Raises ``_UnrepresentableArgumentError`` when any argument cannot be shown
+    faithfully (custom objects, bytes, subclasses, non-finite floats, cycles, or
+    dict keys that collide after conversion).
+    """
     vault = RequestVault()
     payload: Any = {"args": list(args), "kwargs": kwargs} if args else kwargs
     masked = _mask_obj_for_display(payload, vault)
-    return json.dumps(masked, ensure_ascii=True, sort_keys=True)
+    return json.dumps(masked, ensure_ascii=True, sort_keys=True, allow_nan=False)
 
 
 class _NoTerminalError(RuntimeError):
     """Raised internally when no interactive terminal is available."""
+
+
+def _format_prompt_text(request: ApprovalRequest) -> str:
+    return (
+        f"Approve write tool '{request.display_tool_name}' "
+        f"with arguments {request.masked_arguments}? [y/N]: "
+    )
+
+
+def _prompt_posix_tty(
+    request: ApprovalRequest,
+    timeout: float | None,
+) -> tuple[bool, str]:
+    """Read one approval line from a POSIX TTY without spawning a reader thread."""
+    stdin = sys.stdin
+    stdout = sys.stdout
+    if stdin is None or stdout is None:
+        return False, "no_terminal"
+    try:
+        if not stdin.isatty():
+            return False, "no_terminal"
+        fd = stdin.fileno()
+        if not os.isatty(fd):
+            return False, "no_terminal"
+    except Exception:
+        return False, "no_terminal"
+
+    deadline = None if timeout is None else time.monotonic() + timeout
+    remaining: float | None
+    if deadline is None:
+        acquired = _PROMPT_LOCK.acquire()
+    else:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False, "timeout"
+        acquired = _PROMPT_LOCK.acquire(timeout=remaining)
+    if not acquired:
+        return False, "timeout"
+
+    try:
+        if deadline is not None and deadline - time.monotonic() <= 0:
+            return False, "timeout"
+        _flush_tty_input(fd)
+        try:
+            stdout.write(_format_prompt_text(request))
+            stdout.flush()
+        except Exception:
+            return False, "callback_error"
+
+        buf = bytearray()
+        while True:
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    _flush_tty_input(fd)
+                    try:
+                        stdout.write("\n")
+                        stdout.flush()
+                    except Exception:
+                        pass
+                    return False, "timeout"
+            else:
+                remaining = None
+            try:
+                ready, _, _ = _select.select([fd], [], [], remaining)
+            except InterruptedError:
+                continue
+            except OSError:
+                return False, "callback_error"
+            if not ready:
+                _flush_tty_input(fd)
+                try:
+                    stdout.write("\n")
+                    stdout.flush()
+                except Exception:
+                    pass
+                return False, "timeout"
+            try:
+                chunk = os.read(fd, 1)
+            except InterruptedError:
+                continue
+            except OSError as exc:
+                if exc.errno == errno.EIO:
+                    return False, "eof"
+                return False, "callback_error"
+            if not chunk:
+                if not buf:
+                    return False, "eof"
+                break
+            if chunk in (b"\n", b"\r"):
+                break
+            buf.extend(chunk)
+
+        answer = buf.decode("utf-8", errors="replace").strip().lower()
+        return (True, "approved") if answer in ("y", "yes") else (False, "denied_by_user")
+    finally:
+        _PROMPT_LOCK.release()
+
+
+def _prompt_with_monkeypatched_input(request: ApprovalRequest) -> bool:
+    prompt = _format_prompt_text(request)
+    with _PROMPT_LOCK:
+        answer = input(prompt)
+    return answer.strip().lower() in ("y", "yes")
+
+
+def _run_terminal_prompt(
+    request: ApprovalRequest,
+    timeout: float | None,
+) -> tuple[bool, str]:
+    stdin = sys.stdin
+    if stdin is None:
+        return False, "no_terminal"
+    try:
+        is_tty = bool(stdin.isatty())
+    except Exception:
+        return False, "no_terminal"
+    if not is_tty:
+        return False, "no_terminal"
+
+    try:
+        fd = stdin.fileno()
+        is_real_tty = os.isatty(fd)
+    except (AttributeError, io.UnsupportedOperation, ValueError, OSError):
+        is_real_tty = False
+
+    if is_real_tty:
+        if not _supports_interruptible_tty_prompt():
+            return False, "terminal_unsupported"
+        if builtins.input is not _ORIGINAL_INPUT:
+            return _run_sync_callback_with_timeout(
+                _prompt_with_monkeypatched_input, request, timeout
+            )
+        return _prompt_posix_tty(request, timeout)
+
+    if builtins.input is not _ORIGINAL_INPUT:
+        return _run_sync_callback_with_timeout(
+            _prompt_with_monkeypatched_input, request, timeout
+        )
+    if not _supports_interruptible_tty_prompt():
+        return False, "terminal_unsupported"
+    return False, "no_terminal"
 
 
 def default_terminal_approval_callback(request: ApprovalRequest) -> bool:
@@ -143,13 +569,37 @@ def default_terminal_approval_callback(request: ApprovalRequest) -> bool:
     if not is_tty:
         raise _NoTerminalError("stdin is not a terminal")
 
-    prompt = (
-        f"Approve write tool '{request.display_tool_name}' "
-        f"with arguments {request.masked_arguments}? [y/N]: "
-    )
-    with _PROMPT_LOCK:
-        answer = input(prompt)
-    return answer.strip().lower() in ("y", "yes")
+    try:
+        fd = stdin.fileno()
+        is_real_tty = os.isatty(fd)
+    except (AttributeError, io.UnsupportedOperation, ValueError, OSError):
+        is_real_tty = False
+
+    if is_real_tty:
+        if not _supports_interruptible_tty_prompt():
+            raise _TerminalUnsupportedError(
+                "interruptible TTY prompt is unsupported on this platform"
+            )
+        if builtins.input is not _ORIGINAL_INPUT:
+            return _prompt_with_monkeypatched_input(request)
+        approved, reason = _prompt_posix_tty(request, timeout=None)
+        if approved:
+            return True
+        if reason == "no_terminal":
+            raise _NoTerminalError("terminal is unavailable")
+        if reason == "eof":
+            raise EOFError("stdin closed")
+        if reason == "callback_error":
+            raise OSError("terminal prompt failed")
+        return False
+
+    if builtins.input is not _ORIGINAL_INPUT:
+        return _prompt_with_monkeypatched_input(request)
+    if not _supports_interruptible_tty_prompt():
+        raise _TerminalUnsupportedError(
+            "interruptible TTY prompt is unsupported on this platform"
+        )
+    raise _NoTerminalError("stdin has no terminal file descriptor")
 
 
 def _run_sync_callback_with_timeout(
@@ -159,14 +609,7 @@ def _run_sync_callback_with_timeout(
 ) -> tuple[bool, str]:
     """Execute a sync approval callback in a daemon thread so hangs fail closed."""
     if callback is default_terminal_approval_callback:
-        stdin = sys.stdin
-        if stdin is None:
-            return False, "no_terminal"
-        try:
-            if not stdin.isatty():
-                return False, "no_terminal"
-        except Exception:
-            return False, "no_terminal"
+        return _run_terminal_prompt(request, timeout)
 
     result_q: queue.Queue[tuple[str, Any]] = queue.Queue(maxsize=1)
 
@@ -176,6 +619,8 @@ def _run_sync_callback_with_timeout(
             result_q.put(("ok", decision))
         except _NoTerminalError:
             result_q.put(("no_terminal", None))
+        except _TerminalUnsupportedError:
+            result_q.put(("terminal_unsupported", None))
         except EOFError:
             result_q.put(("eof", None))
         except TimeoutError:
@@ -269,8 +714,19 @@ class ToolApprovalGuard:
         return ToolApprovalDenied(safe_name, reason_code, event)
 
     def _snapshot(
-        self, tool_name: str, args: tuple[Any, ...], kwargs: dict[str, Any]
+        self,
+        tool_name: str,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        *,
+        require_faithful: bool = False,
     ) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        if require_faithful:
+            try:
+                _assert_faithful_types(args)
+                _assert_faithful_types(kwargs)
+            except _UnrepresentableArgumentError as exc:
+                raise self._deny(tool_name, "unrepresentable_arguments") from exc
         try:
             snap = copy.deepcopy((args, kwargs))
         except Exception as exc:
@@ -286,7 +742,10 @@ class ToolApprovalGuard:
         display_name = _mask_and_escape_str(tool_name, RequestVault())
         if len(display_name) > 64:
             display_name = display_name[:64]
-        masked_args = format_masked_arguments(frozen_args, frozen_kwargs)
+        try:
+            masked_args = format_masked_arguments(frozen_args, frozen_kwargs)
+        except _UnrepresentableArgumentError as exc:
+            raise self._deny(tool_name, "unrepresentable_arguments") from exc
         return ApprovalRequest(
             tool_name=tool_name,
             display_tool_name=display_name,
@@ -302,7 +761,9 @@ class ToolApprovalGuard:
         if inspect.iscoroutinefunction(registered.fn):
             raise TypeError(f"Tool '{tool_name}' is async; use await guard.acall(...).")
 
-        frozen_args, frozen_kwargs = self._snapshot(tool_name, args, kwargs)
+        frozen_args, frozen_kwargs = self._snapshot(
+            tool_name, args, kwargs, require_faithful=(registered.mode == "write")
+        )
         if registered.mode == "write":
             req = self._build_request(tool_name, frozen_args, frozen_kwargs)
             if inspect.iscoroutinefunction(self._approval_callback):
@@ -321,7 +782,9 @@ class ToolApprovalGuard:
         if registered is None:
             raise self._deny(tool_name, "unregistered_tool")
 
-        frozen_args, frozen_kwargs = self._snapshot(tool_name, args, kwargs)
+        frozen_args, frozen_kwargs = self._snapshot(
+            tool_name, args, kwargs, require_faithful=(registered.mode == "write")
+        )
         if registered.mode == "write":
             req = self._build_request(tool_name, frozen_args, frozen_kwargs)
             if inspect.iscoroutinefunction(self._approval_callback):

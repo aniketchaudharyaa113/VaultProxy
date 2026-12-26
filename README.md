@@ -406,7 +406,9 @@ except ToolApprovalDenied as exc:
     print("Blocked:", exc.reason_code)
 ```
 
-Structured JSON warning events (`time`, `event`, `reason_code`, sanitized `tool_name`, `counts` — never raw values, arguments, prompts, or file names) are emitted to the `vaultproxy.notify` logger and optional in-process callback when a write is denied (`tool_write_denied`), the allowlist withholds values (`tool_values_withheld`), or content is blocked as uninspectable (`content_blocked_uninspectable`).
+- **What the approval prompt shows (prompt only):** email as first letter + full domain (`a***@example.com`), UPI as first two characters + handle (`ro***@okaxis`), and phone / card / account (IBAN or account-number fields) / PAN / Aadhaar as last 4 characters (`****1234`). Secrets and API keys stay fully hidden (`[SECRET_N]`). Arguments that cannot be displayed faithfully (custom objects, `bytes`, subclasses, non-finite floats, cyclic containers, or dict keys that collide after conversion) are denied with `unrepresentable_arguments`.
+- **Prompt timeouts & platforms:** on POSIX terminals (Linux/macOS), timed terminal prompts use `select` + `termios.tcflush` so no reader thread lingers after a timeout and late input is discarded before the next prompt. Platforms without interruptible TTY support (such as Windows) fail closed with `terminal_unsupported`.
+- Structured JSON warning events (`time`, `event`, `reason_code`, sanitized `tool_name`, `counts` — never raw values, prompt previews, arguments, prompts, or file names) are emitted to the `vaultproxy.notify` logger and optional in-process callback when a write is denied (`tool_write_denied`), the allowlist withholds values (`tool_values_withheld`), or content is blocked as uninspectable (`content_blocked_uninspectable`).
 
 - **Limits:**
   - only tools wrapped by the guard need approval; a direct call bypasses it;

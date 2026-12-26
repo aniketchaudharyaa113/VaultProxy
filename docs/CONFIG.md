@@ -64,8 +64,14 @@ Use `vaultproxy.ToolApprovalGuard` in the client app where tools actually execut
 - Every tool is a `write` unless registered with `read_only=True`. Unregistered tools never run.
 - Arguments are deep-copied before prompting, and the exact copy is passed to the tool if approved.
 - One approval covers one call (no "approve all"). Supports both sync (`call`) and async (`acall`) tools.
-- Denies on any answer other than `y` / `yes`, no terminal, `EOFError`, timeout, callback error, or non-boolean return.
-- The default terminal prompt masks detected sensitive values and escapes control characters.
+- Denies on any answer other than `y` / `yes`, no terminal, unsupported terminal platform, `EOFError`, timeout, callback error, non-boolean return, or unrepresentable arguments.
+- **What the default terminal prompt reveals (prompt only):**
+  - `EMAIL`: first letter plus full domain (e.g. `a***@example.com`).
+  - `UPI_ID`: first two characters plus handle (e.g. `ro***@okaxis`).
+  - Phone (`MOBILE`, `PHONE_E164`, `US_PHONE`), card (`CARD`), account (`IBAN` and bare values under account-number keys), `PAN`, and `AADHAAR`: last 4 alphanumeric characters (e.g. `****1234`).
+  - Secrets and API keys (`SECRET`, plus connection strings containing credentials) stay fully hidden as `[SECRET_N]`; all other detected entities stay fully masked as `[TYPE_N]`.
+  - Control characters are escaped. Arguments that cannot be displayed faithfully (custom objects, `bytes`/`bytearray`/`memoryview`, sets, non-finite floats, primitive/container subclasses, cyclic containers, unsupported dict key types, or dict keys that collide after conversion) are denied with `unrepresentable_arguments` without calling `repr()`.
+- **Timeout & platform behavior:** on POSIX terminals (Linux/macOS), timed terminal prompts read directly via `select` + `os.read` and flush stale/late input with `termios.tcflush` so no blocked reader thread remains after a timeout and the next call shows its own prompt. Platforms without interruptible TTY support (such as Windows) fail closed with `terminal_unsupported` instead of leaving a blocked `input()` thread behind.
 
 ```python
 from vaultproxy import ToolApprovalDenied, ToolApprovalGuard, set_notify_callback
@@ -87,7 +93,7 @@ Deny-and-notify emits structured JSON warnings to the `vaultproxy.notify` logger
 - `tool_values_withheld` (allowlist withheld tool arguments), and
 - `content_blocked_uninspectable` (request blocked as uninspectable or containing sensitive data in a client thinking block).
 
-Event fields are strictly `time`, `event`, `reason_code`, sanitized `tool_name` (control chars stripped, sensitive values masked, capped at 64 chars), and `counts`. Failing loggers or callbacks are swallowed and never turn a denial into an approval or a block into a pass.
+Event fields are strictly `time`, `event`, `reason_code`, sanitized `tool_name` (control chars stripped, sensitive values masked, capped at 64 chars), and `counts` — never raw values, prompt previews, arguments, prompts, or file names. Failing loggers or callbacks are swallowed and never turn a denial into an approval or a block into a pass.
 
 Limits:
 - Only tools wrapped by the guard need approval; a direct call bypasses it.
