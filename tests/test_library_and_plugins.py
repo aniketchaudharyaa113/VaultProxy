@@ -40,6 +40,16 @@ def test_mask_respects_locale_argument() -> None:
     assert restore(masked_us, vault_us) == "SSN 123-45-6780"
 
 
+def test_mask_avoids_literal_placeholder_collisions_case_insensitively() -> None:
+    text = "Keep literal [email_1] and [EMAIL_2], mask alice.tester@example.com"
+    masked, vault = mask(text)
+    assert "[email_1]" in masked
+    assert "[EMAIL_2]" in masked
+    assert "[EMAIL_3]" in masked
+    assert "alice.tester@example.com" not in masked
+    assert restore(masked, vault) == text
+
+
 def test_entry_point_plugin_discovery_and_example_plugin() -> None:
     custom = DetectorSpec(
         name="ACME_EMP_ID",
