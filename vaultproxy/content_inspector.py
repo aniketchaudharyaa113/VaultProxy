@@ -46,6 +46,7 @@ from vaultproxy.config import settings
 from vaultproxy.detectors.registry import run_rule_detectors
 from vaultproxy.gemma_layer import GemmaLayerError, run_gemma_detection
 from vaultproxy.merge import merge_spans
+from vaultproxy.notify import emit_deny_event
 from vaultproxy.vault import RequestVault
 from vaultproxy.vision.ocr import (
     VisionError,
@@ -201,8 +202,20 @@ def _handle_uninspectable(
         f"Uninspectable content part ({label}) cannot be verified for sensitive data in this profile."
     )
     if settings.effective_non_text_policy == "block":
+        emit_deny_event(
+            "content_blocked_uninspectable",
+            "non_text_policy_block",
+            tool_name=None,
+            counts={"blocked": 1},
+        )
         raise UninspectableContentError(detail, status_code=400)
     if settings.STRICT_MODE:
+        emit_deny_event(
+            "content_blocked_uninspectable",
+            "strict_mode_block",
+            tool_name=None,
+            counts={"blocked": 1},
+        )
         raise UninspectableContentError(f"VaultProxy fail-closed: {detail}", status_code=503)
     result.degraded = True
     result.warning_parts.append(f"Uninspectable content omitted ({label})")
@@ -591,6 +604,12 @@ async def _inspect_content_part(
     if ptype in ("thinking", "redacted_thinking") and msg_role == "assistant":
         raw_field = part.get("thinking") if ptype == "thinking" else part.get("data")
         if isinstance(raw_field, str) and run_rule_detectors(raw_field):
+            emit_deny_event(
+                "content_blocked_uninspectable",
+                "thinking_block_sensitive_data",
+                tool_name=None,
+                counts={"blocked": 1},
+            )
             raise UninspectableContentError(
                 "VaultProxy fail-closed: sensitive data detected in client-supplied thinking block.",
                 status_code=503,
