@@ -93,7 +93,7 @@ def build_redacted_pdf_bytes(page_pngs: list[bytes]) -> bytes:
     rgb_pages: list[Image.Image] = []
     try:
         for png in page_pngs:
-            with Image.open(io.BytesIO(png)) as img:
+            with Image.open(io.BytesIO(png), formats=("PNG",)) as img:
                 rgb_pages.append(img.convert("RGB"))
         buf = io.BytesIO()
         rgb_pages[0].save(

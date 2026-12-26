@@ -97,6 +97,9 @@ class OcrLine:
     char_boxes: tuple[BoundingBox, ...] = ()
 
 
+ALLOWED_IMAGE_FORMATS: tuple[str, ...] = ("PNG", "JPEG", "WEBP", "BMP")
+
+
 def decode_image_rgb(image_bytes: bytes) -> Any:
     """Decode raw image bytes into an upright RGB PIL Image, compositing alpha on white."""
     if not image_bytes:
@@ -111,7 +114,7 @@ def decode_image_rgb(image_bytes: bytes) -> Any:
     prev_max = Image.MAX_IMAGE_PIXELS
     Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
     try:
-        with Image.open(io.BytesIO(image_bytes)) as img:
+        with Image.open(io.BytesIO(image_bytes), formats=ALLOWED_IMAGE_FORMATS) as img:
             img.load()
             transposed = ImageOps.exif_transpose(img)
             if transposed.mode in ("RGBA", "LA") or (

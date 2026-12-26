@@ -67,3 +67,53 @@ def test_ocr_missing_tesseract_raises_vision_ocr_error():
     with patch("vaultproxy.vision.ocr.shutil.which", return_value=None):
         with pytest.raises(VisionOcrError, match="Tesseract"):
             extract_text(raw, backend="tesseract")
+
+
+@pytest.mark.parametrize("fmt", ["PNG", "JPEG", "WEBP", "BMP"])
+def test_decode_image_rgb_allows_supported_formats(fmt: str) -> None:
+    from vaultproxy.vision.ocr import decode_image_rgb
+
+    img = Image.new("RGB", (32, 32), (255, 255, 255))
+    buf = BytesIO()
+    img.save(buf, format=fmt)
+    decoded = decode_image_rgb(buf.getvalue())
+    assert decoded.mode == "RGB"
+    assert decoded.size == (32, 32)
+
+
+def test_decode_image_rgb_rejects_fpx_eps_tiff_and_wmf() -> None:
+    from vaultproxy.vision.ocr import decode_image_rgb
+
+    # Valid TIFF image (must still be rejected by formats allowlist)
+    tiff_buf = BytesIO()
+    Image.new("RGB", (16, 16), (255, 255, 255)).save(tiff_buf, format="TIFF")
+    tiff_bytes = tiff_buf.getvalue()
+
+    # EPS (PostScript / Ghostscript trigger header)
+    eps_bytes = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 16 16\nshowpage\n"
+
+    # FPX (OLE2 compound-document magic header probed by FpxImagePlugin)
+    fpx_bytes = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 512
+
+    # WMF (Aldus placeable metafile magic header probed by WmfImagePlugin)
+    wmf_bytes = b"\xd7\xcd\xc6\x9a" + b"\x00" * 32
+
+    for _label, payload in (
+        ("TIFF", tiff_bytes),
+        ("EPS", eps_bytes),
+        ("FPX", fpx_bytes),
+        ("WMF", wmf_bytes),
+    ):
+        with pytest.raises(VisionOcrError, match="Failed to decode image bytes"):
+            decode_image_rgb(payload)
+        with pytest.raises(VisionOcrError):
+            extract_text(payload)
+
+
+def test_build_redacted_pdf_bytes_rejects_non_png() -> None:
+    from vaultproxy.vision.pdf import build_redacted_pdf_bytes
+
+    tiff_buf = BytesIO()
+    Image.new("RGB", (16, 16), (255, 255, 255)).save(tiff_buf, format="TIFF")
+    with pytest.raises(OSError):
+        build_redacted_pdf_bytes([tiff_buf.getvalue()])

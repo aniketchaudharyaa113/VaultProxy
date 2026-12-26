@@ -81,7 +81,7 @@ def test_fedora_packaging_and_source_tarball():
     assert "Name:           vaultproxy" in spec_text
     assert f"Version:        {__version__}" in spec_text
     assert "License:        MIT" in spec_text
-    assert "Requires:       python3 >= 3.10" in spec_text
+    assert "Requires:       python3 >= 3.11" in spec_text
 
     tar_path = rpm_builder.create_source_tarball()
     assert tar_path.exists()

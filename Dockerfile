@@ -3,7 +3,7 @@
 # Build minimal text-only image with:
 #   docker build --build-arg INSTALL_VISION=false -t vaultproxy:text .
 
-FROM python:3.10-slim AS builder
+FROM python:3.12-slim AS builder
 
 WORKDIR /build
 
@@ -26,7 +26,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
     fi
 
 # Stage 2: Minimal runtime
-FROM python:3.10-slim AS runner
+FROM python:3.12-slim AS runner
 
 WORKDIR /app
 

@@ -283,7 +283,7 @@ async def run_gemma_detection(text: str) -> tuple[list[Span], bool, bool]:
             sem.acquire(), timeout=settings.GEMMA_QUEUE_TIMEOUT_SECONDS
         )
         sem_acquired = True
-    except (asyncio.TimeoutError, TimeoutError) as te:
+    except TimeoutError as te:
         logger.warning("Gemma concurrency queue timeout exceeded.")
         circuit_breaker.record_failure()
         if settings.STRICT_MODE:

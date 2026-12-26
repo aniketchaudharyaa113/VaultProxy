@@ -23,7 +23,7 @@ if ($hasUv) {
     python -m pip install --upgrade pip
     python -m pip install $RepoUrl
 } else {
-    Write-Host "[FAIL] Python 3.10+ or uv is required to install VaultProxy on Windows." -ForegroundColor Red
+    Write-Host "[FAIL] Python 3.11+ or uv is required to install VaultProxy on Windows." -ForegroundColor Red
     Write-Host "Please install Python from https://www.python.org/ or uv from https://astral.sh/uv"
     exit 1
 }
