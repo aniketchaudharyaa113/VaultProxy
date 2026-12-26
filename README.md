@@ -152,7 +152,7 @@ VaultProxy/
 
 Run all commands in your **terminal shell**, not inside the Python REPL (`>>>`).
 
-- **Python 3.12** is required for `[vision]`, `[pdf]`, and `[dev]` extras because `rapidocr-onnxruntime>=1.3.0` only supports Python 3.10–3.12 (core text-only VaultProxy supports Python 3.10+).
+- **Python 3.12** is required for `[vision]`, `[pdf]`, and `[dev]` extras (Python 3.11–3.12 supported) because `rapidocr-onnxruntime>=1.3.0` only supports `<3.13` and `pillow>=13.0.0` requires `>=3.11` (core text-only VaultProxy supports Python 3.11+).
 - **[uv](https://docs.astral.sh/uv/)** is the recommended installer (it automatically fetches Python 3.12 and avoids system `pip` blocks on Arch Linux / PEP 668 systems).
 - Optional OS packages: `libzbar0` (for faster QR/barcode decoding; OpenCV fallback still runs for QRs if missing), `tesseract-ocr` (only if `VISION_OCR_BACKEND=tesseract`), and `poppler-utils` (only if `pypdfium2` is missing).
 
@@ -429,7 +429,7 @@ docker compose --profile demo down
 
 - **`error: externally-managed-environment` (Arch Linux / PEP 668):** the OS blocks system-wide `pip`. Create a virtual environment first (`uv venv --python 3.12 .venv` and activate it), then install inside it.
 - **Commands fail with `SyntaxError` after typing `pip ...`:** you typed a shell command inside the Python REPL (`>>>`). Type `exit()` first, then run commands in your terminal shell.
-- **`No matching distribution found for rapidocr-onnxruntime>=1.3.0` on Python 3.13 / 3.14:** `[vision]`, `[pdf]`, and `[dev]` require Python 3.10–3.12. Create the venv with `uv venv --python 3.12 .venv`.
+- **`No matching distribution found for rapidocr-onnxruntime>=1.3.0` on Python 3.13 / 3.14:** `[vision]`, `[pdf]`, and `[dev]` require Python 3.11–3.12. Create the venv with `uv venv --python 3.12 .venv`.
 - **`address already in use` on port `8000` (or `8001`):** another VaultProxy or process is already bound to that port. Stop the old process or pass `--port 8010` (and update your client `base_url`).
 - **Images or PDFs are not scanned:** `VISION_ENABLED` defaults to `false`. Set `VISION_ENABLED=true` when starting the proxy and make sure `[vision,pdf]` extras are installed.
 - **US SSN / ITIN / EIN (or other country IDs) are not masked:** default `VAULT_LOCALES` is `in,global`. Set `VAULT_LOCALES=in,global,us` (or `VAULT_LOCALES=all` for every pack).

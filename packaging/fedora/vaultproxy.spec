@@ -14,7 +14,7 @@ BuildRequires:  python3-pip
 BuildRequires:  python3-wheel
 BuildRequires:  systemd-rpm-macros
 
-Requires:       python3 >= 3.10
+Requires:       python3 >= 3.11
 Requires:       python3-fastapi
 Requires:       python3-uvicorn
 Requires:       python3-httpx

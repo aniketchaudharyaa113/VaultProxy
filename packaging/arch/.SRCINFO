@@ -10,7 +10,7 @@ pkgbase = vaultproxy
 	makedepends = python-build
 	makedepends = python-installer
 	makedepends = python-wheel
-	depends = python>=3.10
+	depends = python>=3.11
 	depends = python-fastapi>=0.110.0
 	depends = python-uvicorn>=0.28.0
 	depends = python-httpx>=0.27.0

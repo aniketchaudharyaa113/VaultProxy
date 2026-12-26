@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "vaultproxy-plugin-acme-employee-id"
 version = "0.1.0"
 description = "Example VaultProxy detector plugin discovered via Python entry points"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = ["vaultproxy"]
 
 [project.entry-points."vaultproxy.detectors"]

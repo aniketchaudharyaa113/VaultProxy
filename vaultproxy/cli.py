@@ -485,10 +485,10 @@ async def run_doctor(port: int = 8000) -> int:
 
     # 1. Python version
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-    if sys.version_info >= (3, 10):  # noqa: UP036
+    if sys.version_info >= (3, 11):  # noqa: UP036
         print(f"{_tag('PASS')} Python version: {py_ver}")
     else:
-        print(f"{_tag('FAIL')} Python version: {py_ver} (Python >= 3.10 required)")
+        print(f"{_tag('FAIL')} Python version: {py_ver} (Python >= 3.11 required)")
         all_ok = False
 
     # 2. Port free

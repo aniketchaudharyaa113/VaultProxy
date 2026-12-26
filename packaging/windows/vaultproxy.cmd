@@ -21,5 +21,5 @@ if %ERRORLEVEL% EQU 0 (
 )
 
 echo [FAIL] Python or vaultproxy command not found in PATH.
-echo Please run packaging\windows\install.ps1 or install Python 3.10+ from python.org.
+echo Please run packaging\windows\install.ps1 or install Python 3.11+ from python.org.
 exit /b 1
