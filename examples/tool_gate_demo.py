@@ -1,12 +1,12 @@
 """Offline demo of VaultProxy's per-tool restore gate.
 
 Run directly with one command (uses fake data and an in-memory mock model; no
-network calls or files are touched):
+network calls or files are touched; defaults to allowlist with lookup_record
+when both env vars are unset):
 
-    VAULT_TOOL_POLICY=allowlist VAULT_TOOL_ALLOWLIST=lookup_record \\
-        python examples/tool_gate_demo.py
+    python examples/tool_gate_demo.py
 
-Deny-all CI run (non-interactive):
+Deny-all CI run (explicit env vars override the defaults):
 
     VAULT_TOOL_POLICY=allowlist VAULT_TOOL_ALLOWLIST="" \\
         python examples/tool_gate_demo.py --non-interactive
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from typing import Any
 from unittest.mock import patch
@@ -23,9 +24,15 @@ from unittest.mock import patch
 import httpx
 from fastapi.testclient import TestClient
 
-from vaultproxy.config import settings
-from vaultproxy.restore import is_tool_restore_allowed
-from vaultproxy.server import app
+# Default to allowlist with lookup_record when both env vars are unset;
+# explicit env vars always override.
+if "VAULT_TOOL_POLICY" not in os.environ and "VAULT_TOOL_ALLOWLIST" not in os.environ:
+    os.environ["VAULT_TOOL_POLICY"] = "allowlist"
+    os.environ["VAULT_TOOL_ALLOWLIST"] = "lookup_record"
+
+from vaultproxy.config import settings  # noqa: E402
+from vaultproxy.restore import is_tool_restore_allowed  # noqa: E402
+from vaultproxy.server import app  # noqa: E402
 
 FAKE_API_KEY = "AK" + "IAIOSFODNN7EXAMPLE"  # RFC/AWS documentation fake key
 TOOL_ACTIONS: dict[str, str] = {

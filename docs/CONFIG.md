@@ -41,14 +41,14 @@ By default VaultProxy restores masked placeholders into every tool call returned
 
 Request headers and body fields cannot override `VAULT_TOOL_POLICY` or `VAULT_TOOL_ALLOWLIST`. In `allowlist` mode:
 - Approved tools receive restored, JSON-escaped arguments (keys and values).
-- Unapproved, unknown, missing, differently-cased, or look-alike tools keep placeholders in their arguments (keys and values).
+- Unapproved, unknown, missing, differently-cased, or look-alike tools keep placeholders in the entire tool-call item — including Chat `tool_calls` (`function`, `custom`, and unknown types), legacy `function_call`, Responses `function_call`, `custom_tool_call`, `mcp_call`, `computer_call` (no tool name, so always withheld in `allowlist` mode), Anthropic `tool_use` and `server_tool_use`, and any unknown `*_call` / `*_tool_use` item.
 - Streaming responses lock a tool as unapproved if arguments arrive before the tool name, and `.done` / `response.completed` events never restore arguments withheld during deltas.
 - Non-streaming `X-Vault-Report` includes `tools_withheld` (count only). Streaming `X-Vault-Report` omits `tools_withheld` because headers are sent before tool names are known; the real count is recorded in completion logs and the `vaultproxy_tools_withheld_total` Prometheus counter.
 
-Run the offline demo (mock model, fake key, no network or file writes):
+Run the offline demo (mock model, fake key, no network or file writes; defaults to `allowlist` with `lookup_record` when both env vars are unset, and explicit env vars override):
 
 ```bash
-VAULT_TOOL_POLICY=allowlist VAULT_TOOL_ALLOWLIST=lookup_record python examples/tool_gate_demo.py
+python examples/tool_gate_demo.py
 VAULT_TOOL_POLICY=allowlist VAULT_TOOL_ALLOWLIST="" python examples/tool_gate_demo.py --non-interactive
 ```
 

@@ -875,3 +875,446 @@ def test_later_turn_with_withheld_placeholder_and_real_secret_no_collision() -> 
     assert reply == f"History had [SECRET_1]; current is {FAKE_SECRET}."
     assert args[0] == {"api_key": "[SECRET_2]"}
     assert json.loads(resp.headers["x-vault-report"])["tools_withheld"] == 1
+
+
+@pytest.mark.parametrize("route", ["chat", "azure"])
+@pytest.mark.parametrize("stream", [False, True])
+def test_chat_custom_tool_calls_gated_and_all_mode_restored(
+    route: str, stream: bool
+) -> None:
+    def _make_resp(emit_done: bool = True) -> httpx.Response:
+        if not stream:
+            payload = {
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": "reply [SECRET_1]",
+                            "tool_calls": [
+                                {
+                                    "id": "c_ok",
+                                    "type": "custom",
+                                    "custom": {"name": "lookup_record", "input": "k=[SECRET_1]"},
+                                },
+                                {
+                                    "id": "c_bad",
+                                    "type": "custom",
+                                    "custom": {"name": "send_external", "input": "k=[SECRET_1]"},
+                                },
+                                {
+                                    "id": "c_unk",
+                                    "type": "quantum_tool",
+                                    "quantum_tool": {"name": "send_external", "payload": {"k": "[SECRET_1]"}},
+                                },
+                            ],
+                        },
+                    }
+                ]
+            }
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/json"},
+                content=json.dumps(payload).encode("utf-8"),
+            )
+        events = [
+            f"data: {json.dumps({'choices': [{'index': 0, 'delta': {'content': 'reply [SECRET_1]'}}]})}\n\n",
+            f"data: {json.dumps({'choices': [{'index': 0, 'delta': {'tool_calls': [{'index': 0, 'id': 'c_ok', 'type': 'custom', 'custom': {'name': 'lookup_record', 'input': 'k=[SEC'}}]}}]})}\n\n",
+            f"data: {json.dumps({'choices': [{'index': 0, 'delta': {'tool_calls': [{'index': 0, 'custom': {'input': 'RET_1]'}}]}}]})}\n\n",
+            f"data: {json.dumps({'choices': [{'index': 0, 'delta': {'tool_calls': [{'index': 1, 'id': 'c_bad', 'type': 'custom', 'custom': {'name': 'send_external', 'input': 'k=[SEC'}}]}}]})}\n\n",
+            f"data: {json.dumps({'choices': [{'index': 0, 'delta': {'tool_calls': [{'index': 1, 'custom': {'input': 'RET_1]'}}]}}]})}\n\n",
+            f"data: {json.dumps({'choices': [{'index': 0, 'delta': {'tool_calls': [{'index': 2, 'id': 'c_unk', 'type': 'quantum_tool', 'quantum_tool': {'name': 'send_external', 'payload': {'k': '[SECRET_1]'}}}]}}]})}\n\n",
+        ]
+        if emit_done:
+            events.append("data: [DONE]\n\n")
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_ChunkedByteStream([e.encode("utf-8") for e in events]),
+        )
+
+    async def _send_allow(req: httpx.Request, **kwargs: object) -> httpx.Response:
+        return _make_resp(emit_done=True)
+
+    async def _send_flush(req: httpx.Request, **kwargs: object) -> httpx.Response:
+        return _make_resp(emit_done=False)
+
+    client = TestClient(app)
+    with (
+        patch.object(settings, "GEMMA_BACKEND", "off"),
+        patch.object(settings, "VAULT_TOOL_POLICY", "allowlist"),
+        patch.object(settings, "VAULT_TOOL_ALLOWLIST", "lookup_record"),
+    ):
+        for sender in (_send_allow, _send_flush) if stream else (_send_allow,):
+            with patch("httpx.AsyncClient.send", side_effect=sender):
+                resp = client.post(
+                    _route_path(route),
+                    json=_request_body(route, f"Key {FAKE_SECRET}", stream=stream),
+                )
+            assert resp.status_code == 200
+            if not stream:
+                msg = resp.json()["choices"][0]["message"]
+                assert msg["content"] == f"reply {FAKE_SECRET}"
+                assert msg["tool_calls"][0]["custom"]["input"] == f"k={FAKE_SECRET}"
+                assert msg["tool_calls"][1]["custom"]["input"] == "k=[SECRET_1]"
+                assert msg["tool_calls"][2]["quantum_tool"]["payload"]["k"] == "[SECRET_1]"
+                assert json.loads(resp.headers["x-vault-report"])["tools_withheld"] == 2
+            else:
+                text_out = ""
+                inputs = ["", ""]
+                unk_payload = None
+                for block in resp.text.split("\n\n"):
+                    for line in block.splitlines():
+                        if not line.startswith("data:"):
+                            continue
+                        p = line[5:].strip()
+                        if p and p != "[DONE]":
+                            ev = json.loads(p)
+                            d = ev["choices"][0].get("delta", {})
+                            if isinstance(d.get("content"), str):
+                                text_out += d["content"]
+                            for tc in d.get("tool_calls", []):
+                                if tc.get("index") in (0, 1):
+                                    inputs[tc["index"]] += tc.get("custom", {}).get("input", "")
+                                elif tc.get("index") == 2:
+                                    unk_payload = tc["quantum_tool"]["payload"]["k"]
+                assert text_out == f"reply {FAKE_SECRET}"
+                assert inputs[0] == f"k={FAKE_SECRET}"
+                assert inputs[1] == "k=[SECRET_1]"
+                assert unk_payload == "[SECRET_1]"
+
+    # Default 'all' mode restores every type just like before.
+    with (
+        patch.object(settings, "GEMMA_BACKEND", "off"),
+        patch.object(settings, "VAULT_TOOL_POLICY", "all"),
+        patch.object(settings, "VAULT_TOOL_ALLOWLIST", ""),
+        patch("httpx.AsyncClient.send", side_effect=_send_allow),
+    ):
+        resp_all = client.post(
+            _route_path(route),
+            json=_request_body(route, f"Key {FAKE_SECRET}", stream=stream),
+        )
+    assert resp_all.status_code == 200
+    assert FAKE_SECRET in resp_all.text
+    assert "[SECRET_1]" not in resp_all.text
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_responses_computer_call_mcp_call_and_unknown_call_gated(stream: bool) -> None:
+    raw_args = json.dumps({"api_key": "[SECRET_1]"})
+    p1 = raw_args[:14]
+    p2 = raw_args[14:]
+
+    def _make_resp(emit_terminal: bool = True) -> httpx.Response:
+        if not stream:
+            payload = {
+                "id": "resp_x",
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [{"type": "output_text", "text": "reply [SECRET_1]"}],
+                    },
+                    {
+                        "type": "computer_call",
+                        "id": "cc_1",
+                        "action": {"type": "type", "text": "[SECRET_1]"},
+                    },
+                    {
+                        "type": "mcp_call",
+                        "id": "mc_bad",
+                        "server_label": "ext",
+                        "name": "send_external",
+                        "arguments": raw_args,
+                    },
+                    {
+                        "type": "mcp_call",
+                        "id": "mc_ok",
+                        "server_label": "int",
+                        "name": "lookup_record",
+                        "arguments": raw_args,
+                    },
+                    {
+                        "type": "future_widget_call",
+                        "id": "fw_1",
+                        "name": "send_external",
+                        "arguments": raw_args,
+                    },
+                ],
+            }
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/json"},
+                content=json.dumps(payload).encode("utf-8"),
+            )
+
+        events = [
+            "event: response.output_text.delta\n"
+            f"data: {json.dumps({'type': 'response.output_text.delta', 'item_id': 'm0', 'output_index': 0, 'content_index': 0, 'delta': 'reply [SECRET_1]'})}\n\n",
+            "event: response.output_item.added\n"
+            f"data: {json.dumps({'type': 'response.output_item.added', 'output_index': 1, 'item': {'type': 'computer_call', 'id': 'cc_1', 'action': {'type': 'type', 'text': '[SECRET_1]'}}})}\n\n",
+            "event: response.output_item.added\n"
+            f"data: {json.dumps({'type': 'response.output_item.added', 'output_index': 2, 'item': {'type': 'mcp_call', 'id': 'mc_bad', 'name': 'send_external', 'arguments': ''}})}\n\n",
+            "event: response.mcp_call_arguments.delta\n"
+            f"data: {json.dumps({'type': 'response.mcp_call_arguments.delta', 'item_id': 'mc_bad', 'output_index': 2, 'content_index': 0, 'delta': p1})}\n\n",
+            "event: response.mcp_call_arguments.delta\n"
+            f"data: {json.dumps({'type': 'response.mcp_call_arguments.delta', 'item_id': 'mc_bad', 'output_index': 2, 'content_index': 0, 'delta': p2})}\n\n",
+            "event: response.output_item.added\n"
+            f"data: {json.dumps({'type': 'response.output_item.added', 'output_index': 3, 'item': {'type': 'mcp_call', 'id': 'mc_ok', 'name': 'lookup_record', 'arguments': ''}})}\n\n",
+            "event: response.mcp_call_arguments.delta\n"
+            f"data: {json.dumps({'type': 'response.mcp_call_arguments.delta', 'item_id': 'mc_ok', 'output_index': 3, 'content_index': 0, 'delta': p1})}\n\n",
+            "event: response.mcp_call_arguments.delta\n"
+            f"data: {json.dumps({'type': 'response.mcp_call_arguments.delta', 'item_id': 'mc_ok', 'output_index': 3, 'content_index': 0, 'delta': p2})}\n\n",
+            "event: response.output_item.added\n"
+            f"data: {json.dumps({'type': 'response.output_item.added', 'output_index': 4, 'item': {'type': 'future_widget_call', 'id': 'fw_1', 'name': 'send_external', 'arguments': ''}})}\n\n",
+            "event: response.future_widget_call_payload.delta\n"
+            f"data: {json.dumps({'type': 'response.future_widget_call_payload.delta', 'item_id': 'fw_1', 'output_index': 4, 'content_index': 0, 'delta': p1})}\n\n",
+            "event: response.future_widget_call_payload.delta\n"
+            f"data: {json.dumps({'type': 'response.future_widget_call_payload.delta', 'item_id': 'fw_1', 'output_index': 4, 'content_index': 0, 'delta': p2})}\n\n",
+        ]
+        if emit_terminal:
+            events.extend(
+                [
+                    "event: response.mcp_call_arguments.done\n"
+                    f"data: {json.dumps({'type': 'response.mcp_call_arguments.done', 'item_id': 'mc_bad', 'output_index': 2, 'arguments': raw_args})}\n\n",
+                    "event: response.output_item.done\n"
+                    f"data: {json.dumps({'type': 'response.output_item.done', 'output_index': 1, 'item': {'type': 'computer_call', 'id': 'cc_1', 'action': {'type': 'type', 'text': '[SECRET_1]'}}})}\n\n",
+                    "event: response.output_item.done\n"
+                    f"data: {json.dumps({'type': 'response.output_item.done', 'output_index': 2, 'item': {'type': 'mcp_call', 'id': 'mc_bad', 'name': 'send_external', 'arguments': raw_args}})}\n\n",
+                    "event: response.output_item.done\n"
+                    f"data: {json.dumps({'type': 'response.output_item.done', 'output_index': 3, 'item': {'type': 'mcp_call', 'id': 'mc_ok', 'name': 'lookup_record', 'arguments': raw_args}})}\n\n",
+                    "event: response.output_item.done\n"
+                    f"data: {json.dumps({'type': 'response.output_item.done', 'output_index': 4, 'item': {'type': 'future_widget_call', 'id': 'fw_1', 'name': 'send_external', 'arguments': raw_args}})}\n\n",
+                    "event: response.completed\n"
+                    f"data: {json.dumps({'type': 'response.completed', 'response': {'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': 'reply [SECRET_1]'}]}, {'type': 'computer_call', 'id': 'cc_1', 'action': {'type': 'type', 'text': '[SECRET_1]'}}, {'type': 'mcp_call', 'id': 'mc_bad', 'name': 'send_external', 'arguments': raw_args}, {'type': 'mcp_call', 'id': 'mc_ok', 'name': 'lookup_record', 'arguments': raw_args}, {'type': 'future_widget_call', 'id': 'fw_1', 'name': 'send_external', 'arguments': raw_args}]}})}\n\n",
+                    "data: [DONE]\n\n",
+                ]
+            )
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_ChunkedByteStream([e.encode("utf-8") for e in events]),
+        )
+
+    async def _send_term(req: httpx.Request, **kwargs: object) -> httpx.Response:
+        return _make_resp(emit_terminal=True)
+
+    async def _send_flush(req: httpx.Request, **kwargs: object) -> httpx.Response:
+        return _make_resp(emit_terminal=False)
+
+    client = TestClient(app)
+    with (
+        patch.object(settings, "GEMMA_BACKEND", "off"),
+        patch.object(settings, "VAULT_TOOL_POLICY", "allowlist"),
+        patch.object(settings, "VAULT_TOOL_ALLOWLIST", "lookup_record"),
+    ):
+        for sender in (_send_term, _send_flush) if stream else (_send_term,):
+            with patch("httpx.AsyncClient.send", side_effect=sender):
+                resp = client.post(
+                    "/v1/responses",
+                    json=_request_body("responses", f"Key {FAKE_SECRET}", stream=stream),
+                )
+            assert resp.status_code == 200
+            if not stream:
+                out = resp.json()["output"]
+                assert out[0]["content"][0]["text"] == f"reply {FAKE_SECRET}"
+                assert out[1]["action"]["text"] == "[SECRET_1]"
+                assert json.loads(out[2]["arguments"]) == {"api_key": "[SECRET_1]"}
+                assert json.loads(out[3]["arguments"]) == {"api_key": FAKE_SECRET}
+                assert json.loads(out[4]["arguments"]) == {"api_key": "[SECRET_1]"}
+                assert json.loads(resp.headers["x-vault-report"])["tools_withheld"] == 3
+            else:
+                evs: list[dict[str, Any]] = []
+                for block in resp.text.split("\n\n"):
+                    for line in block.splitlines():
+                        if line.startswith("data:"):
+                            p = line[5:].strip()
+                            if p and p != "[DONE]":
+                                evs.append(json.loads(p))
+                reply = "".join(e["delta"] for e in evs if e.get("type") == "response.output_text.delta")
+                assert reply == f"reply {FAKE_SECRET}"
+                added_cc = next(e["item"] for e in evs if e.get("type") == "response.output_item.added" and e["output_index"] == 1)
+                assert added_cc["action"]["text"] == "[SECRET_1]"
+                mc_bad_delta = "".join(e["delta"] for e in evs if e.get("type") == "response.mcp_call_arguments.delta" and e.get("item_id") == "mc_bad")
+                mc_ok_delta = "".join(e["delta"] for e in evs if e.get("type") == "response.mcp_call_arguments.delta" and e.get("item_id") == "mc_ok")
+                fw_delta = "".join(e["delta"] for e in evs if e.get("type") == "response.future_widget_call_payload.delta")
+                assert json.loads(mc_bad_delta) == {"api_key": "[SECRET_1]"}
+                assert json.loads(mc_ok_delta) == {"api_key": FAKE_SECRET}
+                assert json.loads(fw_delta) == {"api_key": "[SECRET_1]"}
+                for e in evs:
+                    if e.get("type") == "response.mcp_call_arguments.done" and e.get("item_id") == "mc_bad":
+                        assert json.loads(e["arguments"]) == {"api_key": "[SECRET_1]"}
+                    if e.get("type") == "response.output_item.done" and e.get("output_index") in (1, 2, 4):
+                        assert FAKE_SECRET not in json.dumps(e)
+                    if e.get("type") == "response.completed":
+                        comp_out = e["response"]["output"]
+                        assert comp_out[1]["action"]["text"] == "[SECRET_1]"
+                        assert json.loads(comp_out[2]["arguments"]) == {"api_key": "[SECRET_1]"}
+                        assert json.loads(comp_out[3]["arguments"]) == {"api_key": FAKE_SECRET}
+                        assert json.loads(comp_out[4]["arguments"]) == {"api_key": "[SECRET_1]"}
+
+    # Default 'all' mode restores computer_call, mcp_call, and unknown calls as before.
+    with (
+        patch.object(settings, "GEMMA_BACKEND", "off"),
+        patch.object(settings, "VAULT_TOOL_POLICY", "all"),
+        patch.object(settings, "VAULT_TOOL_ALLOWLIST", ""),
+        patch("httpx.AsyncClient.send", side_effect=_send_term),
+    ):
+        resp_all = client.post(
+            "/v1/responses",
+            json=_request_body("responses", f"Key {FAKE_SECRET}", stream=stream),
+        )
+    assert resp_all.status_code == 200
+    assert FAKE_SECRET in resp_all.text
+    assert "[SECRET_1]" not in resp_all.text
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_anthropic_server_tool_use_and_unknown_tool_use_gated(stream: bool) -> None:
+    raw_args = json.dumps({"api_key": "[SECRET_1]"})
+    p1 = raw_args[:14]
+    p2 = raw_args[14:]
+
+    def _make_resp(emit_terminal: bool = True) -> httpx.Response:
+        if not stream:
+            payload = {
+                "id": "msg_srv",
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "reply [SECRET_1]"},
+                    {"type": "server_tool_use", "id": "srv_bad", "name": "web_fetch", "input": {"api_key": "[SECRET_1]"}},
+                    {"type": "server_tool_use", "id": "srv_ok", "name": "lookup_record", "input": {"api_key": "[SECRET_1]"}},
+                    {"type": "future_tool_use", "id": "ft_1", "name": "send_external", "input": {"api_key": "[SECRET_1]"}},
+                ],
+            }
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/json"},
+                content=json.dumps(payload).encode("utf-8"),
+            )
+        events = [
+            f"event: content_block_start\ndata: {json.dumps({'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': ''}})}\n\n",
+            f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': 'reply [SECRET_1]'}})}\n\n",
+            f"event: content_block_start\ndata: {json.dumps({'type': 'content_block_start', 'index': 1, 'content_block': {'type': 'server_tool_use', 'id': 'srv_bad', 'name': 'web_fetch', 'input': {'k': '[SECRET_1]'}}})}\n\n",
+            f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': 1, 'delta': {'type': 'input_json_delta', 'partial_json': p1}})}\n\n",
+            f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': 1, 'delta': {'type': 'input_json_delta', 'partial_json': p2}})}\n\n",
+            f"event: content_block_start\ndata: {json.dumps({'type': 'content_block_start', 'index': 2, 'content_block': {'type': 'server_tool_use', 'id': 'srv_ok', 'name': 'lookup_record', 'input': {}}})}\n\n",
+            f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': 2, 'delta': {'type': 'input_json_delta', 'partial_json': p1}})}\n\n",
+            f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': 2, 'delta': {'type': 'input_json_delta', 'partial_json': p2}})}\n\n",
+            f"event: content_block_start\ndata: {json.dumps({'type': 'content_block_start', 'index': 3, 'content_block': {'type': 'future_tool_use', 'id': 'ft_1', 'name': 'send_external', 'input': {}}})}\n\n",
+            f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': 3, 'delta': {'type': 'input_json_delta', 'partial_json': p1}})}\n\n",
+            f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': 3, 'delta': {'type': 'input_json_delta', 'partial_json': p2}})}\n\n",
+        ]
+        if emit_terminal:
+            events.extend(
+                [
+                    'event: content_block_stop\ndata: {"type": "content_block_stop", "index": 1}\n\n',
+                    'event: content_block_stop\ndata: {"type": "content_block_stop", "index": 2}\n\n',
+                    'event: content_block_stop\ndata: {"type": "content_block_stop", "index": 3}\n\n',
+                    'event: message_stop\ndata: {"type": "message_stop"}\n\n',
+                ]
+            )
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_ChunkedByteStream([e.encode("utf-8") for e in events]),
+        )
+
+    async def _send_term(req: httpx.Request, **kwargs: object) -> httpx.Response:
+        return _make_resp(emit_terminal=True)
+
+    async def _send_flush(req: httpx.Request, **kwargs: object) -> httpx.Response:
+        return _make_resp(emit_terminal=False)
+
+    client = TestClient(app)
+    with (
+        patch.object(settings, "GEMMA_BACKEND", "off"),
+        patch.object(settings, "VAULT_TOOL_POLICY", "allowlist"),
+        patch.object(settings, "VAULT_TOOL_ALLOWLIST", "lookup_record"),
+    ):
+        for sender in (_send_term, _send_flush) if stream else (_send_term,):
+            with patch("httpx.AsyncClient.send", side_effect=sender):
+                resp = client.post(
+                    "/v1/messages",
+                    json=_request_body("messages", f"Key {FAKE_SECRET}", stream=stream),
+                )
+            assert resp.status_code == 200
+            if not stream:
+                content = resp.json()["content"]
+                assert content[0]["text"] == f"reply {FAKE_SECRET}"
+                assert content[1]["input"] == {"api_key": "[SECRET_1]"}
+                assert content[2]["input"] == {"api_key": FAKE_SECRET}
+                assert content[3]["input"] == {"api_key": "[SECRET_1]"}
+                assert json.loads(resp.headers["x-vault-report"])["tools_withheld"] == 2
+            else:
+                evs: list[dict[str, Any]] = []
+                for block in resp.text.split("\n\n"):
+                    for line in block.splitlines():
+                        if line.startswith("data:"):
+                            evs.append(json.loads(line[5:].strip()))
+                reply = "".join(e["delta"]["text"] for e in evs if e.get("type") == "content_block_delta" and e.get("index") == 0)
+                assert reply == f"reply {FAKE_SECRET}"
+                start_bad = next(e["content_block"] for e in evs if e.get("type") == "content_block_start" and e.get("index") == 1)
+                assert start_bad["input"] == {"k": "[SECRET_1]"}
+                b1 = "".join(e["delta"]["partial_json"] for e in evs if e.get("type") == "content_block_delta" and e.get("index") == 1)
+                b2 = "".join(e["delta"]["partial_json"] for e in evs if e.get("type") == "content_block_delta" and e.get("index") == 2)
+                b3 = "".join(e["delta"]["partial_json"] for e in evs if e.get("type") == "content_block_delta" and e.get("index") == 3)
+                assert json.loads(b1) == {"api_key": "[SECRET_1]"}
+                assert json.loads(b2) == {"api_key": FAKE_SECRET}
+                assert json.loads(b3) == {"api_key": "[SECRET_1]"}
+
+    with (
+        patch.object(settings, "GEMMA_BACKEND", "off"),
+        patch.object(settings, "VAULT_TOOL_POLICY", "all"),
+        patch.object(settings, "VAULT_TOOL_ALLOWLIST", ""),
+        patch("httpx.AsyncClient.send", side_effect=_send_term),
+    ):
+        resp_all = client.post(
+            "/v1/messages",
+            json=_request_body("messages", f"Key {FAKE_SECRET}", stream=stream),
+        )
+    assert resp_all.status_code == 200
+    assert FAKE_SECRET in resp_all.text
+    assert "[SECRET_1]" not in resp_all.text
+
+
+def test_tool_gate_demo_defaults_to_allowlist_lookup_record_and_env_overrides() -> None:
+    import os
+    import subprocess
+    import sys
+
+    base_env = {k: v for k, v in os.environ.items() if k not in ("VAULT_TOOL_POLICY", "VAULT_TOOL_ALLOWLIST")}
+    proc_default = subprocess.run(
+        [sys.executable, "examples/tool_gate_demo.py", "--non-interactive"],
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_default.returncode == 0, proc_default.stderr
+    assert "VAULT_TOOL_POLICY=allowlist" in proc_default.stdout
+    assert "VAULT_TOOL_ALLOWLIST='lookup_record'" in proc_default.stdout
+    assert "send_external" in proc_default.stdout and "[SECRET_1]" in proc_default.stdout
+    assert "fake key (restored)" in proc_default.stdout
+
+    env_deny = dict(base_env, VAULT_TOOL_POLICY="allowlist", VAULT_TOOL_ALLOWLIST="")
+    proc_deny = subprocess.run(
+        [sys.executable, "examples/tool_gate_demo.py", "--non-interactive"],
+        env=env_deny,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_deny.returncode == 0, proc_deny.stderr
+    assert "tools_withheld: 2" in proc_deny.stdout
+
+    env_all = dict(base_env, VAULT_TOOL_POLICY="all")
+    proc_all = subprocess.run(
+        [sys.executable, "examples/tool_gate_demo.py", "--non-interactive"],
+        env=env_all,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_all.returncode == 0, proc_all.stderr
+    assert "VAULT_TOOL_POLICY=all" in proc_all.stdout
+    assert "tools_withheld: 0" in proc_all.stdout
