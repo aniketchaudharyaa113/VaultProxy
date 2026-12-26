@@ -9,6 +9,8 @@ Official references:
   Valid middle groups (GG): 50-65, 70-88, 90-92, 94-99 (93 is reserved for ATIN).
 - EIN: Internal Revenue Service (IRS) XX-XXXXXXX campus prefix list
   https://www.irs.gov/businesses/small-businesses-self-employed/how-eins-are-assigned-and-valid-ein-prefixes
+- US phone (NANP): North American Numbering Plan (NPA-NXX-XXXX, N = 2-9)
+  https://www.nanpa.com/about/numbering-plan
 """
 
 from __future__ import annotations
@@ -94,6 +96,12 @@ def validate_us_ein(raw: str) -> bool:
     return True
 
 
+# Separator-required US NANP phone numbers (avoids compact 10-digit IDs and INV-... codes).
+_US_PHONE_RE = re.compile(
+    r"(?<![\w+-])(?:1[ .-])?(?:\([2-9]\d{2}\) ?|[2-9]\d{2}[ .-])[2-9]\d{2}[ .-]\d{4}(?![\w-])"
+)
+
+
 US_DETECTORS: tuple[DetectorSpec, ...] = (
     DetectorSpec(
         name="US_SSN",
@@ -134,5 +142,11 @@ US_DETECTORS: tuple[DetectorSpec, ...] = (
         validator=validate_us_ein,
         context_words=_US_EIN_CTX,
         confidence=0.95,
+    ),
+    DetectorSpec(
+        name="US_PHONE",
+        locale="us",
+        regex=_US_PHONE_RE,
+        confidence=0.90,
     ),
 )

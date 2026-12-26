@@ -126,6 +126,16 @@ def test_us_pack() -> None:
     assert "US_EIN" not in _types("Tracking 12-3456789 sent", "us")  # requires ctx
     assert "US_EIN" not in _types("EIN 00-1234567 invalid", "us")
 
+    # US phone numbers (separator-required, us locale pack only)
+    assert "US_PHONE" in _types("Call 929-555-1234 today", "in,global,us")
+    assert "US_PHONE" in _types("Call (929) 555-1234 today", "us")
+    assert "US_PHONE" in _types("Call 1-929-555-1234 today", "us")
+    assert "US_PHONE" in _types("Call 929.555.1234 today", "us")
+    assert "US_PHONE" in _types("Call 929 555 1234 today", "us")
+    assert "US_PHONE" not in _types("Invoice INV-929-555-1234 paid", "in,global,us")
+    assert "US_PHONE" not in _types("Call 929-555-1234 today", "in,global")
+    assert "US_PHONE" not in _types("Order 9295551234 shipped", "us")
+
 
 def test_uk_pack() -> None:
     assert "UK_NINO" not in _types("NINO QQ123456C", "uk")  # Q forbidden
