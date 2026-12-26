@@ -6,9 +6,25 @@ from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
 from vaultproxy.config import settings
+from vaultproxy.notify import emit_deny_event
 from vaultproxy.vault import RequestVault
 
 logger = logging.getLogger("vaultproxy.restore")
+
+
+def _withhold_reason(
+    raw_name: str | None,
+    *,
+    args_before_name: bool = False,
+    is_computer_call: bool = False,
+) -> str:
+    if is_computer_call:
+        return "unapproved_tool_type"
+    if args_before_name:
+        return "args_before_name"
+    if not isinstance(raw_name, str) or not raw_name:
+        return "missing_tool_name"
+    return "tool_not_allowlisted"
 
 
 def parse_tool_allowlist(raw: str) -> frozenset[str]:
@@ -298,10 +314,20 @@ async def process_sse_stream(
         if not has_payload:
             return tool_decisions.get(tkey, False)
         if tkey not in tool_decisions:
-            allowed = is_tool_restore_allowed(tool_names.get(tkey))
+            seen_name = tool_names.get(tkey)
+            allowed = is_tool_restore_allowed(seen_name)
             tool_decisions[tkey] = allowed
-            if not allowed:
+            if not allowed and tkey not in withheld_keys:
                 withheld_keys.add(tkey)
+                emit_deny_event(
+                    "tool_values_withheld",
+                    _withhold_reason(
+                        seen_name,
+                        args_before_name=(tkey not in tool_names),
+                    ),
+                    tool_name=seen_name,
+                    counts={"withheld": 1},
+                )
         return tool_decisions[tkey]
 
     def handle_data_payload(payload: str) -> list[str]:
@@ -512,7 +538,22 @@ async def process_responses_sse_stream(
         if out_idx is not None:
             item_decisions_by_idx[out_idx] = allowed
         if not allowed:
-            withheld_items.add(item_id or f"idx:{out_idx}")
+            wid = item_id or f"idx:{out_idx}"
+            if wid not in withheld_items:
+                withheld_items.add(wid)
+                emit_deny_event(
+                    "tool_values_withheld",
+                    _withhold_reason(
+                        resolved_name,
+                        args_before_name=(
+                            name_hint is None
+                            and not (item_id and item_id in item_names_by_id)
+                            and not (out_idx is not None and out_idx in item_names_by_idx)
+                        ),
+                    ),
+                    tool_name=resolved_name,
+                    counts={"withheld": 1},
+                )
         return allowed
 
     def _record_item_name(item_id: str, out_idx: int | None, name: Any) -> None:
@@ -761,8 +802,17 @@ async def process_anthropic_sse_stream(
                     cb_name = _extract_tool_name(cb)
                     allowed = is_tool_restore_allowed(cb_name)
                     block_decisions[idx] = allowed
-                    if not allowed:
+                    if not allowed and idx not in withheld_blocks:
                         withheld_blocks.add(idx)
+                        emit_deny_event(
+                            "tool_values_withheld",
+                            _withhold_reason(
+                                cb_name,
+                                is_computer_call=(str(cb.get("type", "")).lower() == "computer_call"),
+                            ),
+                            tool_name=cb_name,
+                            counts={"withheld": 1},
+                        )
                 if block_decisions[idx]:
                     obj["content_block"] = _restore_nested_strings(cb, vault)
             return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
@@ -778,7 +828,14 @@ async def process_anthropic_sse_stream(
                 if delta["partial_json"]:
                     if idx not in block_decisions:
                         block_decisions[idx] = False
-                        withheld_blocks.add(idx)
+                        if idx not in withheld_blocks:
+                            withheld_blocks.add(idx)
+                            emit_deny_event(
+                                "tool_values_withheld",
+                                "args_before_name",
+                                tool_name=None,
+                                counts={"withheld": 1},
+                            )
                     if block_decisions[idx]:
                         delta["partial_json"] = get_r(idx, "input_json", True).feed(
                             delta["partial_json"]
@@ -787,7 +844,14 @@ async def process_anthropic_sse_stream(
                 # Unknown future delta type: fail closed unless block is explicitly approved.
                 if idx not in block_decisions:
                     block_decisions[idx] = False
-                    withheld_blocks.add(idx)
+                    if idx not in withheld_blocks:
+                        withheld_blocks.add(idx)
+                        emit_deny_event(
+                            "tool_values_withheld",
+                            "args_before_name",
+                            tool_name=None,
+                            counts={"withheld": 1},
+                        )
                 if block_decisions[idx]:
                     obj["delta"] = _restore_nested_strings(delta, vault)
             return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
@@ -874,9 +938,23 @@ def _restore_nested_strings_gated(
             tool_decisions_by_idx[idx_hint] = allowed
         if not allowed:
             if withheld_ids is not None:
-                withheld_ids.add(item_id or f"idx:{idx_hint}")
+                wid = item_id or f"idx:{idx_hint}"
+                if wid not in withheld_ids:
+                    withheld_ids.add(wid)
+                    emit_deny_event(
+                        "tool_values_withheld",
+                        _withhold_reason(resolved_name),
+                        tool_name=resolved_name,
+                        counts={"withheld": 1},
+                    )
             else:
                 counter[0] += 1
+                emit_deny_event(
+                    "tool_values_withheld",
+                    _withhold_reason(resolved_name),
+                    tool_name=resolved_name,
+                    counts={"withheld": 1},
+                )
         return allowed
 
     def _walk(

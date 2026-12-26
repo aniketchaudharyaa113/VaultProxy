@@ -811,8 +811,14 @@ def test_streaming_metrics_and_logs_record_withheld_count_without_raw_values(
     assert "tools_withheld" not in json.loads(resp.headers["x-vault-report"])
     mock_withheld.inc.assert_called_with(1)
     assert FAKE_SECRET not in caplog.text
-    assert "send_external" not in caplog.text
-    assert '"tools_withheld": 1' in caplog.text
+    server_logs = "\n".join(r.getMessage() for r in caplog.records if r.name == "vaultproxy")
+    notify_logs = "\n".join(
+        r.getMessage() for r in caplog.records if r.name == "vaultproxy.notify"
+    )
+    assert "send_external" not in server_logs
+    assert '"tools_withheld": 1' in server_logs
+    assert "tool_values_withheld" in notify_logs
+    assert "send_external" in notify_logs
 
 
 def test_later_turn_with_withheld_placeholder_and_real_secret_no_collision() -> None:

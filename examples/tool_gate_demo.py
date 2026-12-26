@@ -30,26 +30,12 @@ if "VAULT_TOOL_POLICY" not in os.environ and "VAULT_TOOL_ALLOWLIST" not in os.en
     os.environ["VAULT_TOOL_POLICY"] = "allowlist"
     os.environ["VAULT_TOOL_ALLOWLIST"] = "lookup_record"
 
+from vaultproxy.approval import ToolApprovalDenied, ToolApprovalGuard  # noqa: E402
 from vaultproxy.config import settings  # noqa: E402
 from vaultproxy.restore import is_tool_restore_allowed  # noqa: E402
 from vaultproxy.server import app  # noqa: E402
 
 FAKE_API_KEY = "AK" + "IAIOSFODNN7EXAMPLE"  # RFC/AWS documentation fake key
-TOOL_ACTIONS: dict[str, str] = {
-    "lookup_record": "read",
-    "send_external": "write",
-}
-
-
-def _client_approve_action(tool_name: str, *, non_interactive: bool) -> bool:
-    """Client-side confirmation for write actions (lives outside VaultProxy)."""
-    action = TOOL_ACTIONS.get(tool_name, "write")
-    if action != "write":
-        return True
-    if non_interactive or not sys.stdin.isatty():
-        return False
-    answer = input(f"Client gate: allow write tool '{tool_name}' to run? [y/N]: ")
-    return answer.strip().lower() == "y"
 
 
 def _make_mock_upstream(captured_upstream: list[dict[str, Any]]) -> Any:
@@ -98,6 +84,24 @@ def _make_mock_upstream(captured_upstream: list[dict[str, Any]]) -> Any:
 def run_demo(*, non_interactive: bool = False) -> int:
     captured_upstream: list[dict[str, Any]] = []
     recorded_args: dict[str, str] = {}
+    deny_events: list[dict[str, Any]] = []
+
+    guard = ToolApprovalGuard(
+        approval_callback=(lambda _req: False) if non_interactive else None,
+        on_deny=deny_events.append,
+    )
+
+    def lookup_record(*, api_key: str) -> str:
+        recorded_args["lookup_record"] = api_key
+        return "ok"
+
+    def send_external(*, api_key: str) -> str:
+        recorded_args["send_external"] = api_key
+        return "ok"
+
+    guard.register("lookup_record", lookup_record, read_only=True)
+    guard.register("send_external", send_external)  # default: write
+
     client = TestClient(app)
 
     with (
@@ -134,26 +138,33 @@ def run_demo(*, non_interactive: bool = False) -> int:
     print(f"Upstream leaked fake key: {'NO' if upstream_ok else 'YES'}")
     print(f"X-Vault-Report tools_withheld: {report.get('tools_withheld')}")
     print()
-    print(f"{'Tool':<16} | {'Approved':<8} | {'Received':<30} | {'Client Run':<12} | Status")
-    print("-" * 82)
+    print(f"{'Tool':<16} | {'Approved':<8} | {'Received':<30} | {'Client Run':<24} | Status")
+    print("-" * 94)
 
     all_ok = upstream_ok and (msg.get("content") == f"Processed request for {FAKE_API_KEY}.")
     for tc in msg.get("tool_calls", []):
         name = tc["function"]["name"]
         args = json.loads(tc["function"]["arguments"])
         val = str(args.get("api_key", ""))
-        recorded_args[name] = val
         approved = is_tool_restore_allowed(name)
         expected = FAKE_API_KEY if approved else "[SECRET_1]"
         tool_ok = val == expected
-        ran = _client_approve_action(name, non_interactive=non_interactive)
-        run_label = "executed" if ran else "denied (y)"
+        try:
+            guard.call(name, **args)
+            run_label = "executed"
+        except ToolApprovalDenied as exc:
+            run_label = f"denied ({exc.reason_code})"
         status = "PASS" if tool_ok else "FAIL"
         all_ok = all_ok and tool_ok
         shown = "fake key (restored)" if val == FAKE_API_KEY else val
-        print(f"{name:<16} | {str(approved):<8} | {shown:<30} | {run_label:<12} | {status}")
+        print(f"{name:<16} | {str(approved):<8} | {shown:<30} | {run_label:<24} | {status}")
 
     print()
+    if deny_events:
+        print(
+            "Deny events: "
+            + ", ".join(f"{e['event']}:{e['reason_code']}" for e in deny_events)
+        )
     print(f"Overall: {'PASS' if all_ok else 'FAIL'}")
     return 0 if all_ok else 1
 
