@@ -5,9 +5,35 @@ import re
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
+from vaultproxy.config import settings
 from vaultproxy.vault import RequestVault
 
 logger = logging.getLogger("vaultproxy.restore")
+
+
+def parse_tool_allowlist(raw: str) -> frozenset[str]:
+    """Parse comma-separated exact, case-sensitive tool names."""
+    if not raw or not raw.strip():
+        return frozenset()
+    return frozenset(item.strip() for item in raw.split(",") if item.strip())
+
+
+def is_tool_restore_allowed(tool_name: str | None) -> bool:
+    """Return True iff server tool policy permits restoring secrets into ``tool_name``.
+
+    Policy always comes from ``vaultproxy.config.settings`` (never from request
+    headers or body). Unknown, missing, differently-cased, or unexpected policy
+    values fail closed in ``allowlist`` mode.
+    """
+    policy = settings.VAULT_TOOL_POLICY.strip().lower()
+    if policy == "all":
+        return True
+    if policy != "allowlist":
+        return False
+    if not isinstance(tool_name, str) or not tool_name:
+        return False
+    allowlist = parse_tool_allowlist(settings.VAULT_TOOL_ALLOWLIST)
+    return tool_name in allowlist
 
 
 def restore_text(text: str, vault: RequestVault) -> str:
@@ -87,6 +113,111 @@ class StreamRestorer:
         return emitted
 
 
+_NON_TOOL_ITEM_TYPES: frozenset[str] = frozenset(
+    {
+        "message",
+        "output_text",
+        "text",
+        "reasoning",
+        "summary_text",
+        "thinking",
+        "redacted_thinking",
+        "refusal",
+        "image",
+        "image_url",
+        "input_text",
+        "input_image",
+        "input_file",
+        "input_audio",
+        "file",
+        "document",
+    }
+)
+_EXPLICIT_TOOL_CALL_TYPES: frozenset[str] = frozenset(
+    {
+        "function_call",
+        "custom_tool_call",
+        "computer_call",
+        "mcp_call",
+        "tool_use",
+        "server_tool_use",
+        "mcp_tool_use",
+        "code_interpreter_call",
+        "file_search_call",
+        "web_search_call",
+        "image_generation_call",
+        "local_shell_call",
+        "mcp_approval_request",
+    }
+)
+_TOOL_PAYLOAD_KEYS: tuple[str, ...] = (
+    "arguments",
+    "input",
+    "action",
+    "params",
+    "parameters",
+    "payload",
+    "command",
+    "code",
+    "custom",
+    "function",
+    "partial_json",
+)
+_SAFE_TC_META_KEYS: frozenset[str] = frozenset(
+    {"index", "id", "type", "name", "call_id", "status", "server_label"}
+)
+
+
+def _is_tool_call_item(node: Any, parent_key: str = "") -> bool:
+    """Return True when ``node`` looks like a model-emitted tool call (fail-closed)."""
+    if not isinstance(node, dict):
+        return False
+    if parent_key in ("tool_calls", "function_call"):
+        return True
+    raw_type = node.get("type")
+    if isinstance(raw_type, str) and raw_type:
+        tl = raw_type.lower()
+        if tl in _NON_TOOL_ITEM_TYPES or tl.endswith("_output"):
+            return False
+        if (
+            tl in _EXPLICIT_TOOL_CALL_TYPES
+            or tl.endswith(("_call", "_tool_use", "tool_call"))
+            or tl == "tool_call"
+        ):
+            return True
+        if parent_key in ("output", "content", "content_block") and any(
+            k in node for k in _TOOL_PAYLOAD_KEYS
+        ):
+            return True
+        return False
+    if parent_key == "output" and any(
+        k in node for k in ("arguments", "action", "custom", "function")
+    ):
+        return True
+    return False
+
+
+def _extract_tool_name(node: dict[str, Any]) -> str | None:
+    """Extract an exact tool name from a tool-call dict; ``computer_call`` always yields None."""
+    raw_type = node.get("type")
+    if isinstance(raw_type, str) and raw_type.lower() == "computer_call":
+        return None
+    direct = node.get("name")
+    if isinstance(direct, str) and direct:
+        return direct
+    for sub_key in ("function", "custom"):
+        sub = node.get(sub_key)
+        if isinstance(sub, dict):
+            sub_name = sub.get("name")
+            if isinstance(sub_name, str) and sub_name:
+                return sub_name
+    if isinstance(raw_type, str) and raw_type and isinstance(node.get(raw_type), dict):
+        typed_name = node[raw_type].get("name")
+        if isinstance(typed_name, str) and typed_name:
+            return typed_name
+    return None
+
+
 def _flush_restorer_events(
     restorers: dict[tuple[int, int, str], StreamRestorer],
     model_name: str,
@@ -103,6 +234,12 @@ def _flush_restorer_events(
             delta_dict = {
                 "tool_calls": [
                     {"index": tc_idx, "function": {"arguments": flushed_val}}
+                ]
+            }
+        elif field == "custom_input":
+            delta_dict = {
+                "tool_calls": [
+                    {"index": tc_idx, "custom": {"input": flushed_val}}
                 ]
             }
         elif field == "function_call_arguments":
@@ -127,9 +264,17 @@ def _flush_restorer_events(
 
 
 async def process_sse_stream(
-    upstream_resp: Any, client: Any, vault: RequestVault, model_name: str
+    upstream_resp: Any,
+    client: Any,
+    vault: RequestVault,
+    model_name: str,
+    *,
+    on_stats: Callable[[int], None] | None = None,
 ) -> AsyncGenerator[str, None]:
     restorers: dict[tuple[int, int, str], StreamRestorer] = {}
+    tool_names: dict[tuple[str, int, int], str] = {}
+    tool_decisions: dict[tuple[str, int, int], bool] = {}
+    withheld_keys: set[tuple[str, int, int]] = set()
     line_buffer = ""
 
     def get_restorer(
@@ -139,6 +284,25 @@ async def process_sse_stream(
         if key not in restorers:
             restorers[key] = StreamRestorer(vault, json_escape=json_escape)
         return restorers[key]
+
+    def _allow_stream_tool(
+        kind: str,
+        choice_idx: int,
+        tool_idx: int,
+        raw_name: str | None,
+        has_payload: bool,
+    ) -> bool:
+        tkey = (kind, choice_idx, tool_idx)
+        if tkey not in tool_decisions and isinstance(raw_name, str) and raw_name:
+            tool_names[tkey] = raw_name
+        if not has_payload:
+            return tool_decisions.get(tkey, False)
+        if tkey not in tool_decisions:
+            allowed = is_tool_restore_allowed(tool_names.get(tkey))
+            tool_decisions[tkey] = allowed
+            if not allowed:
+                withheld_keys.add(tkey)
+        return tool_decisions[tkey]
 
     def handle_data_payload(payload: str) -> list[str]:
         if payload == "[DONE]":
@@ -177,31 +341,66 @@ async def process_sse_stream(
                             continue
                         raw_tc_idx = tc.get("index", t_idx)
                         tc_idx = raw_tc_idx if isinstance(raw_tc_idx, int) else t_idx
+                        tc_name = _extract_tool_name(tc)
                         func = tc.get("function")
-                        if (
-                            isinstance(func, dict)
-                            and "arguments" in func
-                            and isinstance(func["arguments"], str)
-                        ):
-                            r = get_restorer(
-                                c_idx,
-                                tc_idx,
-                                "arguments",
-                                json_escape=True,
+                        custom = tc.get("custom")
+                        if isinstance(func, dict):
+                            raw_args = func.get("arguments")
+                            has_args = isinstance(raw_args, str) and bool(raw_args)
+                            allowed = _allow_stream_tool(
+                                "tc", c_idx, tc_idx, tc_name, has_args
                             )
-                            func["arguments"] = r.feed(func["arguments"])
+                            if allowed and has_args and isinstance(raw_args, str):
+                                r = get_restorer(
+                                    c_idx,
+                                    tc_idx,
+                                    "arguments",
+                                    json_escape=True,
+                                )
+                                func["arguments"] = r.feed(raw_args)
+                        elif isinstance(custom, dict):
+                            raw_inp = custom.get("input")
+                            has_inp = isinstance(raw_inp, str) and bool(raw_inp)
+                            allowed = _allow_stream_tool(
+                                "tc", c_idx, tc_idx, tc_name, has_inp
+                            )
+                            if allowed and has_inp and isinstance(raw_inp, str):
+                                r = get_restorer(
+                                    c_idx,
+                                    tc_idx,
+                                    "custom_input",
+                                    json_escape=False,
+                                )
+                                custom["input"] = r.feed(raw_inp)
+                        else:
+                            # Unknown/future tool_calls shape: fail closed on any non-meta payload.
+                            extra_keys = [
+                                k for k in tc if k not in _SAFE_TC_META_KEYS and bool(tc[k])
+                            ]
+                            allowed = _allow_stream_tool(
+                                "tc", c_idx, tc_idx, tc_name, bool(extra_keys)
+                            )
+                            if allowed:
+                                for k in extra_keys:
+                                    tc[k] = _restore_nested_strings(tc[k], vault, k)
                 if "function_call" in delta and isinstance(
                     delta["function_call"], dict
                 ):
                     fc = delta["function_call"]
-                    if "arguments" in fc and isinstance(fc["arguments"], str):
+                    fc_name = fc.get("name") if isinstance(fc.get("name"), str) else None
+                    raw_fc_args = fc.get("arguments")
+                    has_fc_args = isinstance(raw_fc_args, str) and bool(raw_fc_args)
+                    allowed = _allow_stream_tool(
+                        "fc", c_idx, 0, fc_name, has_fc_args
+                    )
+                    if allowed and has_fc_args and isinstance(raw_fc_args, str):
                         r = get_restorer(
                             c_idx,
                             0,
                             "function_call_arguments",
                             json_escape=True,
                         )
-                        fc["arguments"] = r.feed(fc["arguments"])
+                        fc["arguments"] = r.feed(raw_fc_args)
         return [f"data: {json.dumps(data_obj)}\n\n"]
 
     done_emitted = False
@@ -255,14 +454,24 @@ async def process_sse_stream(
     finally:
         for r in restorers.values():
             r.flush()
+        if on_stats is not None:
+            on_stats(len(withheld_keys))
         await upstream_resp.aclose()
 
 
 async def process_responses_sse_stream(
-    upstream_resp: Any, vault: RequestVault
+    upstream_resp: Any,
+    vault: RequestVault,
+    *,
+    on_stats: Callable[[int], None] | None = None,
 ) -> AsyncGenerator[str, None]:
     """Restore split ``[TYPE_N]`` placeholders across OpenAI ``/v1/responses`` SSE events."""
     restorers: dict[tuple[str, int, int, str], StreamRestorer] = {}
+    item_names_by_id: dict[str, str] = {}
+    item_names_by_idx: dict[int, str] = {}
+    item_decisions_by_id: dict[str, bool] = {}
+    item_decisions_by_idx: dict[int, bool] = {}
+    withheld_items: set[str] = set()
     line_buffer = ""
     pending_event_line: str | None = None
 
@@ -272,17 +481,66 @@ async def process_responses_sse_stream(
             restorers[key] = StreamRestorer(vault, json_escape=json_esc)
         return restorers[key]
 
+    def _lookup_locked(item_id: str, out_idx: int | None) -> bool | None:
+        id_dec = item_decisions_by_id.get(item_id) if item_id else None
+        idx_dec = item_decisions_by_idx.get(out_idx) if out_idx is not None else None
+        if id_dec is False or idx_dec is False:
+            return False
+        if id_dec is True or idx_dec is True:
+            return True
+        return None
+
+    def _decide_item(
+        item_id: str,
+        out_idx: int | None,
+        *,
+        name_hint: str | None = None,
+    ) -> bool:
+        locked = _lookup_locked(item_id, out_idx)
+        if locked is not None:
+            return locked
+        resolved_name: str | None = None
+        if isinstance(name_hint, str) and name_hint:
+            resolved_name = name_hint
+        elif item_id and item_id in item_names_by_id:
+            resolved_name = item_names_by_id[item_id]
+        elif out_idx is not None and out_idx in item_names_by_idx:
+            resolved_name = item_names_by_idx[out_idx]
+        allowed = is_tool_restore_allowed(resolved_name)
+        if item_id:
+            item_decisions_by_id[item_id] = allowed
+        if out_idx is not None:
+            item_decisions_by_idx[out_idx] = allowed
+        if not allowed:
+            withheld_items.add(item_id or f"idx:{out_idx}")
+        return allowed
+
+    def _record_item_name(item_id: str, out_idx: int | None, name: Any) -> None:
+        if not isinstance(name, str) or not name:
+            return
+        if _lookup_locked(item_id, out_idx) is not None:
+            return
+        if item_id:
+            item_names_by_id[item_id] = name
+        if out_idx is not None:
+            item_names_by_idx[out_idx] = name
+
     def _flush_all_events() -> list[str]:
         out: list[str] = []
         for (item_id, out_idx, c_idx, field), r in restorers.items():
             leftover = r.flush()
             if not leftover:
                 continue
-            ev_type = (
-                "response.function_call_arguments.delta"
-                if field == "arguments"
-                else "response.output_text.delta"
-            )
+            if field == "arguments":
+                ev_type = "response.function_call_arguments.delta"
+            elif field == "mcp_arguments":
+                ev_type = "response.mcp_call_arguments.delta"
+            elif field == "custom_input":
+                ev_type = "response.custom_tool_call_input.delta"
+            elif field.startswith("ev:"):
+                ev_type = field[3:]
+            else:
+                ev_type = "response.output_text.delta"
             payload = {
                 "type": ev_type,
                 "item_id": item_id,
@@ -318,26 +576,92 @@ async def process_responses_sse_stream(
             return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
         ev_type = str(obj.get("type", ""))
-        item_id = str(obj.get("item_id", ""))
-        out_idx = int(obj.get("output_index", 0)) if isinstance(obj.get("output_index", 0), int) else 0
-        c_idx = int(obj.get("content_index", 0)) if isinstance(obj.get("content_index", 0), int) else 0
+        item_id = str(obj.get("item_id", "")) if obj.get("item_id") is not None else ""
+        raw_out_idx = obj.get("output_index", 0)
+        out_idx = raw_out_idx if isinstance(raw_out_idx, int) else 0
+        raw_c_idx = obj.get("content_index", 0)
+        c_idx = raw_c_idx if isinstance(raw_c_idx, int) else 0
 
+        if ev_type == "response.output_item.added":
+            item = obj.get("item")
+            if isinstance(item, dict) and _is_tool_call_item(item, parent_key="output"):
+                added_id = str(item.get("id") or item_id or "")
+                added_name = _extract_tool_name(item)
+                _record_item_name(added_id, out_idx, added_name)
+                has_payload = (
+                    str(item.get("type", "")).lower() == "computer_call"
+                    or any(bool(item.get(k)) for k in _TOOL_PAYLOAD_KEYS if k in item)
+                )
+                if has_payload:
+                    if _decide_item(added_id, out_idx, name_hint=added_name):
+                        obj["item"] = _restore_nested_strings(item, vault)
+            return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "response.output_text.delta" and isinstance(obj.get("delta"), str):
             obj["delta"] = get_r(item_id, out_idx, c_idx, "text", False).feed(obj["delta"])
             return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "response.function_call_arguments.delta" and isinstance(obj.get("delta"), str):
-            obj["delta"] = get_r(item_id, out_idx, c_idx, "arguments", True).feed(obj["delta"])
+            if obj["delta"] and _decide_item(item_id, out_idx):
+                obj["delta"] = get_r(item_id, out_idx, c_idx, "arguments", True).feed(obj["delta"])
             return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
-        if ev_type in ("response.output_text.done", "response.function_call_arguments.done"):
+        if ev_type == "response.mcp_call_arguments.delta" and isinstance(obj.get("delta"), str):
+            if obj["delta"] and _decide_item(item_id, out_idx):
+                obj["delta"] = get_r(item_id, out_idx, c_idx, "mcp_arguments", True).feed(obj["delta"])
+            return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
+        if ev_type == "response.custom_tool_call_input.delta" and isinstance(obj.get("delta"), str):
+            if obj["delta"] and _decide_item(item_id, out_idx):
+                obj["delta"] = get_r(item_id, out_idx, c_idx, "custom_input", False).feed(obj["delta"])
+            return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
+        if (
+            ev_type.endswith(".delta")
+            and ("_call" in ev_type or "tool" in ev_type)
+            and isinstance(obj.get("delta"), str)
+        ):
+            if obj["delta"] and _decide_item(item_id, out_idx):
+                obj["delta"] = get_r(item_id, out_idx, c_idx, f"ev:{ev_type}", False).feed(
+                    obj["delta"]
+                )
+            return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
+        if ev_type == "response.output_text.done":
             flushed = _flush_all_events()
             if isinstance(obj.get("text"), str):
                 obj["text"] = restore_text(obj["text"], vault)
-            if isinstance(obj.get("arguments"), str):
-                obj["arguments"] = restore_json_text(obj["arguments"], vault)
+            return [*flushed, _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
+        if ev_type in (
+            "response.function_call_arguments.done",
+            "response.mcp_call_arguments.done",
+        ):
+            flushed = _flush_all_events()
+            if isinstance(obj.get("arguments"), str) and obj["arguments"]:
+                if _decide_item(item_id, out_idx):
+                    obj["arguments"] = restore_json_text(obj["arguments"], vault)
+            return [*flushed, _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
+        if ev_type == "response.custom_tool_call_input.done":
+            flushed = _flush_all_events()
+            if isinstance(obj.get("input"), str) and obj["input"]:
+                if _decide_item(item_id, out_idx):
+                    obj["input"] = restore_text(obj["input"], vault)
+            return [*flushed, _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
+        if ev_type.endswith(".done") and ev_type not in (
+            "response.output_item.done",
+            "response.content_part.done",
+        ) and ("_call" in ev_type or "tool" in ev_type):
+            flushed = _flush_all_events()
+            if _decide_item(item_id, out_idx):
+                obj = _restore_nested_strings(obj, vault)
             return [*flushed, _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "response.completed" or ev_type.endswith(".done"):
             flushed = _flush_all_events()
-            return [*flushed, _emit(f"data: {json.dumps(_restore_nested_strings(obj, vault))}\n\n", ev_prefix)]
+            restored_obj, _ = _restore_nested_strings_gated(
+                obj,
+                vault,
+                tool_decisions_by_id=item_decisions_by_id,
+                tool_decisions_by_idx=item_decisions_by_idx,
+                tool_names_by_id=item_names_by_id,
+                tool_names_by_idx=item_names_by_idx,
+                out_idx_hint=out_idx if ev_type == "response.output_item.done" else None,
+                withheld_ids=withheld_items,
+            )
+            return [*flushed, _emit(f"data: {json.dumps(restored_obj)}\n\n", ev_prefix)]
         return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
     utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -363,14 +687,21 @@ async def process_responses_sse_stream(
     finally:
         for r in restorers.values():
             r.flush()
+        if on_stats is not None:
+            on_stats(len(withheld_items))
         await upstream_resp.aclose()
 
 
 async def process_anthropic_sse_stream(
-    upstream_resp: Any, vault: RequestVault
+    upstream_resp: Any,
+    vault: RequestVault,
+    *,
+    on_stats: Callable[[int], None] | None = None,
 ) -> AsyncGenerator[str, None]:
     """Restore split ``[TYPE_N]`` placeholders across Anthropic ``/v1/messages`` SSE events."""
     restorers: dict[tuple[int, str], StreamRestorer] = {}
+    block_decisions: dict[int, bool] = {}
+    withheld_blocks: set[int] = set()
     line_buffer = ""
     pending_event_line: str | None = None
 
@@ -420,14 +751,45 @@ async def process_anthropic_sse_stream(
             return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
         ev_type = str(obj.get("type", ""))
-        idx = int(obj.get("index", 0)) if isinstance(obj.get("index", 0), int) else 0
+        raw_idx = obj.get("index", 0)
+        idx = raw_idx if isinstance(raw_idx, int) else 0
 
+        if ev_type == "content_block_start":
+            cb = obj.get("content_block")
+            if isinstance(cb, dict) and _is_tool_call_item(cb, parent_key="content_block"):
+                if idx not in block_decisions:
+                    cb_name = _extract_tool_name(cb)
+                    allowed = is_tool_restore_allowed(cb_name)
+                    block_decisions[idx] = allowed
+                    if not allowed:
+                        withheld_blocks.add(idx)
+                if block_decisions[idx]:
+                    obj["content_block"] = _restore_nested_strings(cb, vault)
+            return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "content_block_delta" and isinstance(obj.get("delta"), dict):
             delta = obj["delta"]
-            if delta.get("type") == "text_delta" and isinstance(delta.get("text"), str):
-                delta["text"] = get_r(idx, "text", False).feed(delta["text"])
-            elif delta.get("type") == "input_json_delta" and isinstance(delta.get("partial_json"), str):
-                delta["partial_json"] = get_r(idx, "input_json", True).feed(delta["partial_json"])
+            d_type = delta.get("type")
+            if d_type == "text_delta" and isinstance(delta.get("text"), str):
+                if block_decisions.get(idx) is not False:
+                    delta["text"] = get_r(idx, "text", False).feed(delta["text"])
+            elif d_type in ("thinking_delta", "signature_delta", "citations_delta"):
+                pass
+            elif d_type == "input_json_delta" and isinstance(delta.get("partial_json"), str):
+                if delta["partial_json"]:
+                    if idx not in block_decisions:
+                        block_decisions[idx] = False
+                        withheld_blocks.add(idx)
+                    if block_decisions[idx]:
+                        delta["partial_json"] = get_r(idx, "input_json", True).feed(
+                            delta["partial_json"]
+                        )
+            else:
+                # Unknown future delta type: fail closed unless block is explicitly approved.
+                if idx not in block_decisions:
+                    block_decisions[idx] = False
+                    withheld_blocks.add(idx)
+                if block_decisions[idx]:
+                    obj["delta"] = _restore_nested_strings(delta, vault)
             return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "content_block_stop":
             return [*_flush_index(idx), _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
@@ -458,7 +820,118 @@ async def process_anthropic_sse_stream(
     finally:
         for r in restorers.values():
             r.flush()
+        if on_stats is not None:
+            on_stats(len(withheld_blocks))
         await upstream_resp.aclose()
+
+
+def _restore_nested_strings_gated(
+    obj: Any,
+    vault: RequestVault,
+    parent_key: str = "",
+    *,
+    json_content_strings: bool = False,
+    tool_decisions_by_id: dict[str, bool] | None = None,
+    tool_decisions_by_idx: dict[int, bool] | None = None,
+    tool_names_by_id: dict[str, str] | None = None,
+    tool_names_by_idx: dict[int, str] | None = None,
+    out_idx_hint: int | None = None,
+    withheld_ids: set[str] | None = None,
+    withheld_count: list[int] | None = None,
+) -> tuple[Any, int]:
+    """Restore JSON structures while enforcing ``is_tool_restore_allowed`` on tool arguments."""
+    counter = withheld_count if withheld_count is not None else [0]
+
+    def _gate_decision(
+        item_name: Any, item_id: str = "", idx_hint: int | None = None
+    ) -> bool:
+        id_dec = (
+            tool_decisions_by_id.get(item_id)
+            if tool_decisions_by_id is not None and item_id
+            else None
+        )
+        idx_dec = (
+            tool_decisions_by_idx.get(idx_hint)
+            if tool_decisions_by_idx is not None and idx_hint is not None
+            else None
+        )
+        if id_dec is False or idx_dec is False:
+            if withheld_ids is not None:
+                withheld_ids.add(item_id or f"idx:{idx_hint}")
+            return False
+        if id_dec is True or idx_dec is True:
+            return True
+
+        resolved_name: str | None = item_name if isinstance(item_name, str) and item_name else None
+        if resolved_name is None and tool_names_by_id is not None and item_id:
+            resolved_name = tool_names_by_id.get(item_id)
+        if resolved_name is None and tool_names_by_idx is not None and idx_hint is not None:
+            resolved_name = tool_names_by_idx.get(idx_hint)
+        allowed = is_tool_restore_allowed(resolved_name)
+        if tool_decisions_by_id is not None and item_id:
+            tool_decisions_by_id[item_id] = allowed
+        if tool_decisions_by_idx is not None and idx_hint is not None:
+            tool_decisions_by_idx[idx_hint] = allowed
+        if not allowed:
+            if withheld_ids is not None:
+                withheld_ids.add(item_id or f"idx:{idx_hint}")
+            else:
+                counter[0] += 1
+        return allowed
+
+    def _walk(
+        node: Any, pkey: str, idx_hint: int | None, inside_approved_tool: bool = False
+    ) -> Any:
+        if isinstance(node, dict):
+            node_type = node.get("type")
+            if node_type in ("thinking", "redacted_thinking"):
+                return node
+
+            is_tool = not inside_approved_tool and _is_tool_call_item(node, pkey)
+            if is_tool:
+                item_id = str(node.get("id") or "")
+                item_name = _extract_tool_name(node)
+                if not _gate_decision(item_name, item_id=item_id, idx_hint=idx_hint):
+                    # Fail closed: keep the entire denied tool-call item verbatim.
+                    return node
+                inside_approved_tool = True
+
+            out: dict[Any, Any] = {}
+            for k, v in node.items():
+                new_k = restore_text(k, vault) if isinstance(k, str) else k
+                child_idx = idx_hint if k == "item" else None
+                out[new_k] = _walk(v, k, child_idx, inside_approved_tool)
+            return out
+        if isinstance(node, list):
+            return [
+                _walk(
+                    item,
+                    pkey,
+                    i if pkey == "output" else None,
+                    inside_approved_tool,
+                )
+                for i, item in enumerate(node)
+            ]
+        if isinstance(node, str):
+            if pkey in ("arguments", "partial_json"):
+                return restore_json_text(node, vault)
+            if (
+                json_content_strings
+                and pkey == "content"
+                and node.strip().startswith("{")
+                and node.strip().endswith("}")
+            ):
+                try:
+                    json.loads(node)
+                    return restore_json_text(node, vault)
+                except (json.JSONDecodeError, ValueError):
+                    pass
+            return restore_text(node, vault)
+        return node
+
+    restored = _walk(obj, parent_key, out_idx_hint, False)
+    total_withheld = len(withheld_ids) if withheld_ids is not None else counter[0]
+    return restored, total_withheld
 
 
 def _restore_nested_strings(obj: Any, vault: RequestVault, parent_key: str = "") -> Any:

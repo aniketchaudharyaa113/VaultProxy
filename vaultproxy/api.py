@@ -28,6 +28,7 @@ def mask(
     active_vault = vault if vault is not None else RequestVault()
     if not text:
         return text, active_vault
+    active_vault.reserve_existing_tokens(text)
     spans = merge_spans(run_rule_detectors(text, locales=locales))
     return active_vault.mask_text(text, spans), active_vault
 

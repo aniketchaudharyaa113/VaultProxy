@@ -62,6 +62,13 @@ jobs:
         run: |
           python bench/run.py
 
+      - name: Run Offline Tool Gate Demo (Deny-All)
+        env:
+          VAULT_TOOL_POLICY: allowlist
+          VAULT_TOOL_ALLOWLIST: ""
+        run: |
+          python examples/tool_gate_demo.py --non-interactive
+
   node-wrapper:
     name: Node.js CLI Wrapper Check (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
