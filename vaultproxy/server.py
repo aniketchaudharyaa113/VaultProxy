@@ -34,11 +34,10 @@ from vaultproxy.metrics import (
 )
 from vaultproxy.report import create_vault_report_header
 from vaultproxy.restore import (
+    _restore_nested_strings_gated,
     process_anthropic_sse_stream,
     process_responses_sse_stream,
     process_sse_stream,
-    restore_json_text,
-    restore_text,
 )
 from vaultproxy.vault import RequestVault
 from vaultproxy.vision import (
@@ -296,33 +295,17 @@ def clean_response_headers(upstream_headers: Any) -> dict[str, str]:
     }
 
 
+def restore_json_payload_gated(
+    obj: Any, vault: RequestVault, parent_key: str = ""
+) -> tuple[Any, int]:
+    return _restore_nested_strings_gated(
+        obj, vault, parent_key=parent_key, json_content_strings=True
+    )
+
+
 def restore_json_payload(obj: Any, vault: RequestVault, parent_key: str = "") -> Any:
-    if isinstance(obj, dict):
-        if obj.get("type") in ("thinking", "redacted_thinking"):
-            return obj
-        return {
-            (restore_text(k, vault) if isinstance(k, str) else k): restore_json_payload(
-                v, vault, k
-            )
-            for k, v in obj.items()
-        }
-    elif isinstance(obj, list):
-        return [restore_json_payload(item, vault, parent_key) for item in obj]
-    elif isinstance(obj, str):
-        if parent_key == "arguments":
-            return restore_json_text(obj, vault)
-        if (
-            parent_key == "content"
-            and obj.strip().startswith("{")
-            and obj.strip().endswith("}")
-        ):
-            try:
-                json.loads(obj)
-                return restore_json_text(obj, vault)
-            except (json.JSONDecodeError, ValueError):
-                pass
-        return restore_text(obj, vault)
-    return obj
+    restored, _ = restore_json_payload_gated(obj, vault, parent_key=parent_key)
+    return restored
 
 
 async def _read_bounded_response(upstream_resp: httpx.Response, max_bytes: int) -> bytes:
@@ -765,11 +748,17 @@ async def chat_completions(request: Request) -> Response:
                     else "proxy-model"
                 )
 
+                stream_stats = {"tools_withheld": 0}
+
+                def _record_chat_stream_stats(count: int) -> None:
+                    stream_stats["tools_withheld"] = count
+
                 async def _finalize_chat_stream() -> None:
                     # Release synchronously first so cancellation during aclose
                     # can never leave the concurrency slot held.
                     sem.release()
                     ms = round((time.perf_counter() - t0) * 1000, 2)
+                    withheld = stream_stats["tools_withheld"]
                     logger.info(
                         json.dumps(
                             {
@@ -777,6 +766,7 @@ async def chat_completions(request: Request) -> Response:
                                 "status": status_code,
                                 "milliseconds": ms,
                                 "counts": counts,
+                                "tools_withheld": withheld,
                                 "degraded": degraded,
                                 "strict": settings.STRICT_MODE,
                             }
@@ -787,6 +777,7 @@ async def chat_completions(request: Request) -> Response:
                         sum(counts.values()),
                         degraded,
                         circuit_breaker.state,
+                        tools_withheld=withheld,
                     )
                     try:
                         await upstream_resp.aclose()
@@ -795,7 +786,11 @@ async def chat_completions(request: Request) -> Response:
 
                 async def sem_holding_stream() -> AsyncGenerator[str, None]:
                     async for chunk in process_sse_stream(
-                        upstream_resp, client, vault, model_name
+                        upstream_resp,
+                        client,
+                        vault,
+                        model_name,
+                        on_stats=_record_chat_stream_stats,
                     ):
                         yield chunk
 
@@ -815,7 +810,7 @@ async def chat_completions(request: Request) -> Response:
                 content = await _read_bounded_response(
                     upstream_resp, settings.MAX_RESPONSE_BYTES
                 )
-
+                tools_withheld_ns: int | None = None
                 try:
                     resp_json = json.loads(content.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -825,9 +820,19 @@ async def chat_completions(request: Request) -> Response:
                     )
                     restored_content = content
                 else:
-                    restored_json = restore_json_payload(resp_json, vault)
+                    restored_json, tools_withheld_ns = restore_json_payload_gated(
+                        resp_json, vault
+                    )
                     restored_content = json.dumps(restored_json).encode("utf-8")
 
+                resp_headers["x-vault-report"] = create_vault_report_header(
+                    masked_counts=vault.type_counts,
+                    degraded=degraded,
+                    gemma_used=gemma_used,
+                    slm_chunks=slm_chunks,
+                    vision=vision_report.to_dict() if vision_report is not None else None,
+                    tools_withheld=tools_withheld_ns,
+                )
                 res = Response(
                     content=restored_content,
                     status_code=upstream_resp.status_code,
@@ -852,6 +857,7 @@ async def chat_completions(request: Request) -> Response:
             ) from e
 
         ms = round((time.perf_counter() - t0) * 1000, 2)
+        ns_withheld = tools_withheld_ns or 0
         logger.info(
             json.dumps(
                 {
@@ -859,13 +865,18 @@ async def chat_completions(request: Request) -> Response:
                     "status": status_code,
                     "milliseconds": ms,
                     "counts": counts,
+                    "tools_withheld": ns_withheld,
                     "degraded": degraded,
                     "strict": settings.STRICT_MODE,
                 }
             )
         )
         record_request_metrics(
-            ms / 1000.0, sum(counts.values()), degraded, circuit_breaker.state
+            ms / 1000.0,
+            sum(counts.values()),
+            degraded,
+            circuit_breaker.state,
+            tools_withheld=ns_withheld,
         )
         return res
     finally:
@@ -1030,9 +1041,15 @@ async def _proxy_generic_llm_post(
                     else "proxy-model"
                 )
 
+                generic_stats = {"tools_withheld": 0}
+
+                def _record_generic_stream_stats(count: int) -> None:
+                    generic_stats["tools_withheld"] = count
+
                 async def _finalize_generic_stream() -> None:
                     sem.release()
                     ms = round((time.perf_counter() - t0) * 1000, 2)
+                    withheld = generic_stats["tools_withheld"]
                     logger.info(
                         json.dumps(
                             {
@@ -1040,6 +1057,7 @@ async def _proxy_generic_llm_post(
                                 "status": status_code,
                                 "milliseconds": ms,
                                 "counts": counts,
+                                "tools_withheld": withheld,
                                 "degraded": degraded,
                                 "strict": settings.STRICT_MODE,
                             }
@@ -1050,6 +1068,7 @@ async def _proxy_generic_llm_post(
                         sum(counts.values()),
                         degraded,
                         circuit_breaker.state,
+                        tools_withheld=withheld,
                     )
                     try:
                         await upstream_resp.aclose()
@@ -1058,11 +1077,21 @@ async def _proxy_generic_llm_post(
 
                 async def _stream_wrapper() -> AsyncGenerator[str, None]:
                     if stream_mode == "responses":
-                        gen = process_responses_sse_stream(upstream_resp, vault)
+                        gen = process_responses_sse_stream(
+                            upstream_resp, vault, on_stats=_record_generic_stream_stats
+                        )
                     elif stream_mode == "anthropic":
-                        gen = process_anthropic_sse_stream(upstream_resp, vault)
+                        gen = process_anthropic_sse_stream(
+                            upstream_resp, vault, on_stats=_record_generic_stream_stats
+                        )
                     else:
-                        gen = process_sse_stream(upstream_resp, client, vault, model_name)
+                        gen = process_sse_stream(
+                            upstream_resp,
+                            client,
+                            vault,
+                            model_name,
+                            on_stats=_record_generic_stream_stats,
+                        )
                     async for chunk in gen:
                         yield chunk
 
@@ -1078,18 +1107,46 @@ async def _proxy_generic_llm_post(
             content = await _read_bounded_response(
                 upstream_resp, settings.MAX_RESPONSE_BYTES
             )
+            tools_withheld_ns: int | None = None
             try:
                 resp_json = json.loads(content.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 restored_content = content
             else:
-                restored_content = json.dumps(
-                    restore_json_payload(resp_json, vault)
-                ).encode("utf-8")
+                restored_json, tools_withheld_ns = restore_json_payload_gated(
+                    resp_json, vault
+                )
+                restored_content = json.dumps(restored_json).encode("utf-8")
 
+            resp_headers["x-vault-report"] = create_vault_report_header(
+                masked_counts=vault.type_counts,
+                degraded=degraded,
+                gemma_used=gemma_used,
+                slm_chunks=slm_chunks,
+                vision=vision_report.to_dict() if vision_report is not None else None,
+                tools_withheld=tools_withheld_ns,
+            )
             ms = round((time.perf_counter() - t0) * 1000, 2)
+            ns_withheld = tools_withheld_ns or 0
+            logger.info(
+                json.dumps(
+                    {
+                        "request_id": req_id,
+                        "status": status_code,
+                        "milliseconds": ms,
+                        "counts": counts,
+                        "tools_withheld": ns_withheld,
+                        "degraded": degraded,
+                        "strict": settings.STRICT_MODE,
+                    }
+                )
+            )
             record_request_metrics(
-                ms / 1000.0, sum(counts.values()), degraded, circuit_breaker.state
+                ms / 1000.0,
+                sum(counts.values()),
+                degraded,
+                circuit_breaker.state,
+                tools_withheld=ns_withheld,
             )
             return Response(
                 content=restored_content,

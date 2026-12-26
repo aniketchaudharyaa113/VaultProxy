@@ -43,6 +43,11 @@ try:
         "vaultproxy_degraded_requests_total",
         "Total requests processed in degraded mode",
     )
+    TOOLS_WITHHELD_TOTAL: Any = _get_or_create(
+        Counter,
+        "vaultproxy_tools_withheld_total",
+        "Total tool calls whose arguments kept placeholders under VAULT_TOOL_POLICY",
+    )
     CIRCUIT_BREAKER_STATE: Any = _get_or_create(
         Gauge,
         "vaultproxy_circuit_breaker_state",
@@ -55,6 +60,7 @@ except ImportError:
     REQUEST_DURATION = None
     MASKED_ENTITIES_TOTAL = None
     DEGRADED_REQUESTS_TOTAL = None
+    TOOLS_WITHHELD_TOTAL = None
     CIRCUIT_BREAKER_STATE = None
 
     def generate_latest() -> bytes:
@@ -62,7 +68,11 @@ except ImportError:
 
 
 def record_request_metrics(
-    duration_seconds: float, entity_count: int, degraded: bool, cb_state: str
+    duration_seconds: float,
+    entity_count: int,
+    degraded: bool,
+    cb_state: str,
+    tools_withheld: int = 0,
 ) -> None:
     if not METRICS_AVAILABLE or REQUESTS_TOTAL is None:
         return
@@ -72,6 +82,8 @@ def record_request_metrics(
         MASKED_ENTITIES_TOTAL.inc(entity_count)
     if degraded:
         DEGRADED_REQUESTS_TOTAL.inc()
+    if tools_withheld > 0 and TOOLS_WITHHELD_TOTAL is not None:
+        TOOLS_WITHHELD_TOTAL.inc(tools_withheld)
 
     cb_val = 0
     if cb_state == "HALF_OPEN":
