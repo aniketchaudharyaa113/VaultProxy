@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 import traceback
-from typing import Any
+from typing import Any, Optional, Union
 from unittest.mock import patch
 
 import httpx
@@ -95,7 +95,7 @@ def test_terminal_prompt_denies_any_answer_other_than_yes(
     events: list[dict[str, Any]] = []
     guard = ToolApprovalGuard(on_deny=events.append)
 
-    def _write(**kw: Any) -> str:
+    def _write(**kw) -> str:
         nonlocal ran
         ran = True
         return "sent"
@@ -243,7 +243,7 @@ def test_argument_mutation_during_and_after_approval_uses_frozen_copy() -> None:
         payload["items"].append("mutated")
         return True
 
-    def _write(data: dict[str, Any]) -> str:
+    def _write(data: dict) -> str:
         seen_by_tool.append(data)
         return "ok"
 
@@ -268,7 +268,7 @@ def test_async_tools_async_callback_timeout_and_parallel_calls() -> None:
         guard = ToolApprovalGuard(approval_callback=_cb, approval_timeout_seconds=1.0)
 
         @guard.tool("async_write")
-        async def async_write(info: dict[str, Any]) -> str:
+        async def async_write(info: dict) -> str:
             await asyncio.sleep(0.01)
             executed.append(("async_write", info))
             return f"ran:{info['tag']}"
@@ -654,7 +654,7 @@ def test_unrepresentable_arguments_are_denied() -> None:
         callback_calls += 1
         return True
 
-    def _write(**_kw: Any) -> str:
+    def _write(**_kw) -> str:
         nonlocal ran
         ran = True
         return "ok"
@@ -857,3 +857,280 @@ def test_unsupported_tty_platform_fails_closed_without_spawning_reader(
         slave_in.close()
         os.close(slave_fd)
         os.close(master_fd)
+
+
+def test_argument_validation_signature_and_types_before_prompt() -> None:
+    prompts: list[ApprovalRequest] = []
+    events: list[dict[str, Any]] = []
+    executed: list[tuple[Any, ...]] = []
+
+    def _approve(req: ApprovalRequest) -> bool:
+        prompts.append(req)
+        return True
+
+    def _transfer(
+        recipient: str,
+        amount: int,
+        fee: float,
+        urgent: bool,
+        tags: list[str],
+        meta: dict[str, int],
+        note: Optional[str] = None,  # noqa: UP045
+        ref: Union[str, int] | None = None,  # noqa: UP007
+        extra=None,
+    ) -> str:
+        executed.append((recipient, amount, fee, urgent, tags, meta, note, ref, extra))
+        return "ok"
+
+    guard = ToolApprovalGuard(approval_callback=_approve, on_deny=events.append)
+    guard.register("transfer", _transfer)
+
+    # Valid call passes validation, prompts once, and runs.
+    assert (
+        guard.call(
+            "transfer",
+            "alice@example.com",
+            10,
+            1.5,
+            False,
+            ["a"],
+            {"k": 1},
+            None,
+            42,
+            {"anything": [1, 2]},
+        )
+        == "ok"
+    )
+    assert len(prompts) == 1
+    assert len(executed) == 1
+
+    prompts.clear()
+    events.clear()
+    executed.clear()
+
+    bad_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = [
+        # Missing required argument
+        (("alice@example.com",), {}),
+        # Unexpected keyword argument
+        (("alice@example.com", 10, 1.5, False, ["a"], {"k": 1}), {"bogus": 1}),
+        # Unexpected positional argument
+        (("alice@example.com", 10, 1.5, False, ["a"], {"k": 1}, None, None, None, "too_many"), {}),
+        # Wrong types
+        ((123, 10, 1.5, False, ["a"], {"k": 1}), {}),  # str
+        (("a@example.com", "10", 1.5, False, ["a"], {"k": 1}), {}),  # int
+        (("a@example.com", True, 1.5, False, ["a"], {"k": 1}), {}),  # bool must NOT count as int
+        (("a@example.com", False, 1.5, False, ["a"], {"k": 1}), {}),  # bool must NOT count as int
+        (("a@example.com", 10, 1, False, ["a"], {"k": 1}), {}),  # int is not float
+        (("a@example.com", 10, 1.5, 1, ["a"], {"k": 1}), {}),  # int is not bool
+        (("a@example.com", 10, 1.5, False, "a", {"k": 1}), {}),  # list
+        (("a@example.com", 10, 1.5, False, [1], {"k": 1}), {}),  # list[str]
+        (("a@example.com", 10, 1.5, False, ["a"], ["k"]), {}),  # dict
+        (("a@example.com", 10, 1.5, False, ["a"], {"k": "1"}), {}),  # dict[str, int]
+        (("a@example.com", 10, 1.5, False, ["a"], {"k": 1}, 99), {}),  # Optional[str]
+        (("a@example.com", 10, 1.5, False, ["a"], {"k": 1}, None, True), {}),  # Union[str, int] | None
+    ]
+
+    for args, kwargs in bad_calls:
+        with pytest.raises(ToolApprovalDenied) as exc_info:
+            guard.call("transfer", *args, **kwargs)
+        assert exc_info.value.reason_code == "invalid_arguments"
+
+    # Also verify async path rejects invalid arguments before prompting.
+    async def _async_transfer(amount: int) -> str:
+        executed.append((amount,))
+        return "ok"
+
+    guard.register("async_transfer", _async_transfer)
+    with pytest.raises(ToolApprovalDenied) as exc_async:
+        asyncio.run(guard.acall("async_transfer", True))
+    assert exc_async.value.reason_code == "invalid_arguments"
+
+    assert prompts == []
+    assert executed == []
+    assert len(events) == len(bad_calls) + 1
+    assert all(e["event"] == "tool_write_denied" and e["reason_code"] == "invalid_arguments" for e in events)
+
+
+def test_custom_validator_and_uncheckable_annotation_registration() -> None:
+    class _CustomType:
+        pass
+
+    guard = ToolApprovalGuard(approval_callback=lambda _r: True)
+
+    def _with_any(x: Any) -> str:
+        return "ok"
+
+    def _with_custom(x: _CustomType) -> str:
+        return "ok"
+
+    def _with_bytes(x: bytes) -> str:
+        return "ok"
+
+    def _with_set(x: set[int]) -> str:
+        return "ok"
+
+    def _with_list_custom(x: list[_CustomType]) -> str:
+        return "ok"
+
+    def _with_dict_any(x: dict[str, Any]) -> str:
+        return "ok"
+
+    for fn in (_with_any, _with_custom, _with_bytes, _with_set, _with_list_custom, _with_dict_any):
+        with pytest.raises(ValueError):
+            guard.register("bad", fn)
+
+    # Providing a custom validator permits uncheckable annotations at registration.
+    prompts: list[ApprovalRequest] = []
+    events: list[dict[str, Any]] = []
+    executed: list[int] = []
+    vguard = ToolApprovalGuard(
+        approval_callback=lambda req: (prompts.append(req), True)[1],
+        on_deny=events.append,
+    )
+
+    def _checked(amount: int, note: Any) -> str:
+        executed.append(amount)
+        return "ok"
+
+    vguard.register("v_false", _checked, validator=lambda _a, _k: False)
+    vguard.register("v_truthy", _checked, validator=lambda _a, _k: "yes")  # type: ignore[arg-type,return-value]
+    vguard.register(
+        "v_error",
+        _checked,
+        validator=lambda _a, _k: (_ for _ in ()).throw(RuntimeError("validator crash")),
+    )
+    vguard.register(
+        "v_ok",
+        _checked,
+        validator=lambda args, kwargs: (args[0] if args else kwargs["amount"]) > 0,
+    )
+
+    # Checkable parameter annotation is still enforced even with a validator.
+    with pytest.raises(ToolApprovalDenied) as e_type:
+        vguard.call("v_ok", True, "n")
+    assert e_type.value.reason_code == "invalid_arguments"
+
+    with pytest.raises(ToolApprovalDenied) as e_false:
+        vguard.call("v_false", 5, "n")
+    assert e_false.value.reason_code == "validation_failed"
+
+    with pytest.raises(ToolApprovalDenied) as e_truthy:
+        vguard.call("v_truthy", 5, "n")
+    assert e_truthy.value.reason_code == "invalid_validator_result"
+
+    with pytest.raises(ToolApprovalDenied) as e_err:
+        vguard.call("v_error", 5, "n")
+    assert e_err.value.reason_code == "validator_error"
+
+    with pytest.raises(ToolApprovalDenied) as e_neg:
+        vguard.call("v_ok", -1, "n")
+    assert e_neg.value.reason_code == "validation_failed"
+
+    assert prompts == []
+    assert executed == []
+    assert vguard.call("v_ok", 5, "n") == "ok"
+    assert len(prompts) == 1
+    assert executed == [5]
+
+
+def test_non_string_tool_names_denied_with_event_not_type_error() -> None:
+    events: list[dict[str, Any]] = []
+    guard = ToolApprovalGuard(approval_callback=lambda _r: True, on_deny=events.append)
+    guard.register("lookup_record", lambda record_id: record_id, read_only=True)
+
+    bad_names: list[Any] = [
+        ["lookup_record"],
+        {"name": "lookup_record"},
+        123,
+        3.14,
+        True,
+        None,
+        "",
+    ]
+
+    for bad in bad_names:
+        with pytest.raises(ToolApprovalDenied) as exc_sync:
+            guard.call(bad, record_id="r1")
+        assert exc_sync.value.reason_code == "invalid_tool_name"
+
+        with pytest.raises(ToolApprovalDenied) as exc_async:
+            asyncio.run(guard.acall(bad, record_id="r1"))
+        assert exc_async.value.reason_code == "invalid_tool_name"
+
+    assert len(events) == len(bad_names) * 2
+    assert all(
+        e["event"] == "tool_write_denied"
+        and e["reason_code"] == "invalid_tool_name"
+        and e["tool_name"] is None
+        for e in events
+    )
+
+
+def test_async_execution_timeout_reports_outcome_unknown_and_never_retries() -> None:
+    from vaultproxy.approval import ToolExecutionTimeout
+
+    events: list[dict[str, Any]] = []
+    caller_thread = threading.current_thread()
+    sync_threads: list[threading.Thread] = []
+
+    guard = ToolApprovalGuard(
+        approval_callback=lambda _r: True,
+        execution_timeout_seconds=0.05,
+        on_deny=events.append,
+    )
+
+    # Sync tool must NOT accept per-tool execution_timeout_seconds.
+    with pytest.raises(ValueError):
+        guard.register("bad_sync", lambda: "ok", execution_timeout_seconds=0.1)
+
+    # Guard-level execution_timeout_seconds must NOT put sync tools on another thread.
+    guard.register(
+        "sync_tool",
+        lambda: (sync_threads.append(threading.current_thread()), "sync-ok")[1],
+        read_only=True,
+    )
+    assert guard.call("sync_tool") == "sync-ok"
+    assert sync_threads == [caller_thread]
+
+    async def _run() -> None:
+        calls_normal = 0
+        calls_stubborn = 0
+
+        async def _slow_async() -> str:
+            nonlocal calls_normal
+            calls_normal += 1
+            await asyncio.sleep(5.0)
+            return "done"
+
+        async def _ignore_cancel() -> str:
+            nonlocal calls_stubborn
+            calls_stubborn += 1
+            try:
+                await asyncio.sleep(5.0)
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.5)
+            return "finished-anyway"
+
+        guard.register("slow_async", _slow_async)
+        guard.register("ignore_cancel", _ignore_cancel, execution_timeout_seconds=0.05)
+
+        t0 = time.monotonic()
+        with pytest.raises(ToolExecutionTimeout) as e1:
+            await guard.acall("slow_async")
+        assert time.monotonic() - t0 < 0.5
+        assert "outcome unknown" in str(e1.value).lower()
+        assert e1.value.outcome == "unknown"
+        assert calls_normal == 1
+
+        # Tool that catches and ignores CancelledError must NOT hang the caller.
+        t1 = time.monotonic()
+        with pytest.raises(ToolExecutionTimeout) as e2:
+            await guard.acall("ignore_cancel")
+        assert time.monotonic() - t1 < 0.35
+        assert "outcome unknown" in str(e2.value).lower()
+        assert e2.value.outcome == "unknown"
+        assert calls_stubborn == 1
+
+    asyncio.run(_run())
+    assert [e["event"] for e in events] == ["tool_execution_timeout", "tool_execution_timeout"]
+    assert all(e["reason_code"] == "outcome_unknown" for e in events)

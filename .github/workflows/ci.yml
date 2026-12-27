@@ -69,6 +69,10 @@ jobs:
         run: |
           python examples/tool_gate_demo.py --non-interactive
 
+      - name: Run Offline Failure Cases Reproducibility Suite
+        run: |
+          python examples/failure_cases.py
+
   node-wrapper:
     name: Node.js CLI Wrapper Check (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest

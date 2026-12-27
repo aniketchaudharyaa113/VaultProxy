@@ -410,8 +410,33 @@ except ToolApprovalDenied as exc:
 - **Prompt timeouts & platforms:** on POSIX terminals (Linux/macOS), timed terminal prompts use `select` + `termios.tcflush` so no reader thread lingers after a timeout and late input is discarded before the next prompt. Platforms without interruptible TTY support (such as Windows) fail closed with `terminal_unsupported`.
 - Structured JSON warning events (`time`, `event`, `reason_code`, sanitized `tool_name`, `counts` — never raw values, prompt previews, arguments, prompts, or file names) are emitted to the `vaultproxy.notify` logger and optional in-process callback when a write is denied (`tool_write_denied`), the allowlist withholds values (`tool_values_withheld`), or content is blocked as uninspectable (`content_blocked_uninspectable`).
 
+- **Argument validation & async execution timeout:** before prompting, `ToolApprovalGuard` binds the call to the tool signature and type-checks `str`, `int` (`bool` rejected), `float`, `bool`, `list`, `dict`, and `Optional`/`Union` forms; invalid calls deny with `invalid_arguments` (never prompted or run), and uncheckable annotations fail at registration unless a custom `validator` is supplied (validator errors or non-`True` results deny). Non-string or empty tool names deny with `invalid_tool_name` instead of raising `TypeError`. Async tools accept an optional `execution_timeout_seconds` (guard-level or per-tool); timeouts emit `tool_execution_timeout` (`outcome_unknown`) and raise `ToolExecutionTimeout` without retrying, including for tools that ignore `CancelledError`.
+- **Reproducible failure cases** (offline, fake data, mock model, Linux PTY for late-yes test):
+
+```bash
+python examples/failure_cases.py
+```
+
+| Case | Expected | Actual | Result |
+| :--- | :--- | :--- | :--- |
+| `broken_json` | secret withheld, JSON rejected, not run | `status=200 secret_hidden=True json_error=True ran=False` | PASS |
+| `missing_field` | `denied(invalid_arguments)`, no prompt/run | `denied(invalid_arguments) prompted=False ran=False event=True` | PASS |
+| `wrong_type` | `denied(invalid_arguments)` for bool-as-int | `denied(invalid_arguments) prompted=False ran=False event=True` | PASS |
+| `non_object_arguments` | list args rejected, secret withheld | `status=200 is_dict=False secret_hidden=True ran=False` | PASS |
+| `unregistered_name` | `denied(unregistered_tool)` | `denied(unregistered_tool) events=1` | PASS |
+| `misspelled_name` | `denied(unregistered_tool)` | `denied(unregistered_tool) events=1` | PASS |
+| `non_string_name` | 4x `denied(invalid_tool_name)`, no `TypeError` | `4x ['invalid_tool_name'] events=4` | PASS |
+| `slow_approval_late_yes` | call1 timeout, late yes discarded, call2 prompted | `call1=timeout late_yes_discarded=True call2=denied(denied_by_user) executed=0` | PASS |
+| `hanging_upstream_non_streaming` | HTTP 503 fail-closed | `HTTP 503` | PASS |
+| `hanging_upstream_streaming` | SSE `stream_error(ReadTimeout)`, no leak | `status=200 stream_error=True` | PASS |
+| `unapproved_tool_placeholders` | approved=restored, unapproved=`[SECRET_1]` | `approved_restored=True unapproved=[SECRET_1]` | PASS |
+| `safe_request_unchanged` | prompt unchanged, `masked={}` | `unchanged=True masked={}` | PASS |
+
 - **Limits:**
-  - only tools wrapped by the guard need approval; a direct call bypasses it;
+  - only tools wrapped by the guard need approval; tools called outside the guard are unprotected;
+  - unannotated parameters are unchecked;
+  - sync tools have no execution timeout (they must set their own);
+  - tests use a mock model, not live LLM providers;
   - the proxy does not enforce approval;
   - a value the detectors miss raises no notification and still reaches the model;
   - this log is not a tamper-proof audit log.
