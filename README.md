@@ -516,7 +516,11 @@ Additional packs (`us`, `uk`, `ca`, `au`, `sg`, `br`, `es`, `cn`, `eu`, `global`
 
 ## Test Results
 
-> All numbers below come from **small synthetic datasets with mocked providers**, not real-world traffic or live vendor APIs.
+> All numbers below come from **small synthetic datasets with mocked providers**, not real-world traffic (except the single small live Gemini check immediately below).
+
+### Live provider check
+
+On 28 December 2026, `scripts/real_model_check.py` passed 4/4 (normal, streaming, tool call, PDF) with fake data against Gemini's OpenAI-compatible endpoint, model `gemini-3.5-flash-lite`. This is a single small run. The PDF check only confirms HTTP 200 and no leftover placeholders.
 
 ### Safety Evidence
 
