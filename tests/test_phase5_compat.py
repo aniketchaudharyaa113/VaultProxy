@@ -223,6 +223,163 @@ def test_production_route_filter_permits_new_routes() -> None:
             assert client.post(path, json={}).status_code == 401
 
 
+def test_route_scoped_client_auth_headers_constant_time_and_never_forwarded(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client_token = "vault_client_secret_token_for_auth_tests_987654"
+    wrong_token = "vault_client_WRONG_token_for_auth_tests_000000"
+    captured_headers: list[dict[str, str]] = []
+
+    async def _send(req: httpx.Request, **kwargs: object) -> httpx.Response:
+        captured_headers.append({k.lower(): v for k, v in req.headers.items()})
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            content=json.dumps(
+                {
+                    "id": "msg-1",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}}],
+                    "content": [{"type": "text", "text": "ok"}],
+                }
+            ).encode("utf-8"),
+        )
+
+    client = TestClient(app)
+    with (
+        caplog.at_level("DEBUG"),
+        patch.object(settings, "VAULT_AUTH_TOKEN", client_token),
+        patch.object(settings, "UPSTREAM_API_KEY", ""),
+        patch.object(settings, "GEMMA_BACKEND", "off"),
+        patch("httpx.AsyncClient.send", side_effect=_send),
+    ):
+        # /v1/messages accepts x-api-key and Bearer, rejects api-key / wrong / missing / conflicting Bearer
+        assert (
+            client.post(
+                "/v1/messages",
+                headers={"x-api-key": client_token},
+                json={"model": "claude-3-5-sonnet-20241022", "messages": [{"role": "user", "content": "hi"}]},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                "/v1/messages",
+                headers={"Authorization": f"Bearer {client_token}"},
+                json={"model": "claude-3-5-sonnet-20241022", "messages": [{"role": "user", "content": "hi"}]},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                "/v1/messages",
+                headers={"x-api-key": wrong_token},
+                json={"model": "claude-3-5-sonnet-20241022", "messages": [{"role": "user", "content": "hi"}]},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/v1/messages",
+                headers={"api-key": client_token},
+                json={"model": "claude-3-5-sonnet-20241022", "messages": [{"role": "user", "content": "hi"}]},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/v1/messages",
+                headers={"Authorization": f"Bearer {wrong_token}", "x-api-key": client_token},
+                json={"model": "claude-3-5-sonnet-20241022", "messages": [{"role": "user", "content": "hi"}]},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/v1/messages",
+                json={"model": "claude-3-5-sonnet-20241022", "messages": [{"role": "user", "content": "hi"}]},
+            ).status_code
+            == 401
+        )
+
+        # Azure route accepts api-key and Bearer, rejects x-api-key / wrong / missing / conflicting Bearer
+        azure_path = "/openai/deployments/gpt4o-deploy/chat/completions?api-version=2024-06-01"
+        assert (
+            client.post(
+                azure_path,
+                headers={"api-key": client_token},
+                json={"messages": [{"role": "user", "content": "hi"}]},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                azure_path,
+                headers={"Authorization": f"Bearer {client_token}"},
+                json={"messages": [{"role": "user", "content": "hi"}]},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                azure_path,
+                headers={"api-key": wrong_token},
+                json={"messages": [{"role": "user", "content": "hi"}]},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                azure_path,
+                headers={"x-api-key": client_token},
+                json={"messages": [{"role": "user", "content": "hi"}]},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                azure_path,
+                headers={"Authorization": f"Bearer {wrong_token}", "api-key": client_token},
+                json={"messages": [{"role": "user", "content": "hi"}]},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                azure_path,
+                json={"messages": [{"role": "user", "content": "hi"}]},
+            ).status_code
+            == 401
+        )
+
+        # OpenAI routes accept Bearer only, never x-api-key or api-key
+        for path in ("/v1/chat/completions", "/v1/responses"):
+            assert (
+                client.post(
+                    path,
+                    headers={"x-api-key": client_token},
+                    json={"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]},
+                ).status_code
+                == 401
+            )
+            assert (
+                client.post(
+                    path,
+                    headers={"api-key": client_token},
+                    json={"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]},
+                ).status_code
+                == 401
+            )
+
+    assert len(captured_headers) == 4
+    for hdrs in captured_headers:
+        assert client_token not in json.dumps(hdrs)
+        assert "x-api-key" not in hdrs
+        assert "api-key" not in hdrs
+        assert "authorization" not in hdrs
+    assert client_token not in caplog.text
+    assert wrong_token not in caplog.text
+
+
 def test_presidio_backend_optional_and_strict_fail_closed() -> None:
     # Off by default -> returns []
     assert run_presidio_detectors("Alice Test lives in Seattle") == []

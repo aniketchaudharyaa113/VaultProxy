@@ -898,7 +898,16 @@ async def _proxy_generic_llm_post(
     t0 = time.perf_counter()
     req_id = str(uuid.uuid4())
 
-    if settings.VAULT_AUTH_TOKEN and not is_authenticated_request(request):
+    extra_auth_header = (
+        "x-api-key"
+        if auth_style == "anthropic"
+        else "api-key"
+        if auth_style == "azure"
+        else None
+    )
+    if settings.VAULT_AUTH_TOKEN and not is_authenticated_request(
+        request, extra_header=extra_auth_header
+    ):
         return _auth_error_response()
 
     sem = get_concurrency_semaphore()

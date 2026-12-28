@@ -12,17 +12,26 @@ router = APIRouter()
 LAST_MASKED_REQUEST: dict[str, Any] = {}
 
 
-def is_authenticated_request(request: Request) -> bool:
+def is_authenticated_request(
+    request: Request,
+    *,
+    extra_header: str | None = None,
+) -> bool:
     if not settings.VAULT_AUTH_TOKEN:
         return True
+    expected = settings.VAULT_AUTH_TOKEN.encode("utf-8")
     auth_header = request.headers.get("authorization")
-    if not auth_header:
-        return False
-    parts = auth_header.split(maxsplit=1)
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        return False
-    token = parts[1].strip()
-    return hmac.compare_digest(token.encode("utf-8"), settings.VAULT_AUTH_TOKEN.encode("utf-8"))
+    if auth_header is not None:
+        parts = auth_header.split(maxsplit=1)
+        if len(parts) != 2 or parts[0].lower() != "bearer":
+            return False
+        token = parts[1].strip()
+        return hmac.compare_digest(token.encode("utf-8"), expected)
+    if extra_header is not None:
+        alt_header = request.headers.get(extra_header)
+        if alt_header is not None:
+            return hmac.compare_digest(alt_header.strip().encode("utf-8"), expected)
+    return False
 
 
 @router.get("/health")

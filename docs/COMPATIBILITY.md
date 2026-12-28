@@ -224,13 +224,18 @@ print(llm.invoke("Customer phone is 9876543210").content)
 
 VaultProxy handles requests with or without the `/v1` prefix:
 
-| Endpoint | Method | Supported Headers |
-| :--- | :--- | :--- |
-| `/v1/chat/completions` or `/chat/completions` | POST | `Authorization`, `Content-Type: application/json` |
-| `/v1/embeddings` or `/embeddings` | POST | `Authorization`, `Content-Type: application/json` |
-| `/v1/models` or `/models` | GET | `Authorization` |
-| `/healthz` | GET | None (Health probe) |
-| `/readyz` | GET | `Authorization` (optional in dev, diagnostic in prod) |
+| Endpoint | Method | Supported Client Auth Headers | Status |
+| :--- | :--- | :--- | :--- |
+| `/v1/chat/completions` or `/chat/completions` | POST | `Authorization: Bearer` | Supported |
+| `/v1/responses` or `/responses` | POST | `Authorization: Bearer` | Supported (tested with mocks) |
+| `/v1/messages` | POST | `Authorization: Bearer` or `x-api-key` | Supported (tested with mocks) |
+| `/openai/deployments/{deployment}/chat/completions` | POST | `Authorization: Bearer` or `api-key` | Supported (tested with mocks) |
+| `/v1/embeddings` or `/embeddings` | POST | `Authorization: Bearer` | Supported |
+| `/v1/models` or `/models` | GET | `Authorization: Bearer` | Supported |
+| `/healthz` | GET | None (Health probe) | Supported |
+| `/readyz` | GET | `Authorization: Bearer` (optional in dev, diagnostic in prod) | Supported |
+
+When `VAULT_AUTH_TOKEN` is configured, each route validates the client token using constant-time comparison (`hmac.compare_digest`). `x-api-key` is accepted **only** on `/v1/messages`, and `api-key` is accepted **only** on `/openai/deployments/{deployment}/chat/completions`; neither client token header is ever forwarded upstream or logged. If `Authorization` is present, it must match `Bearer <VAULT_AUTH_TOKEN>` (a conflicting wrong `Authorization` header is rejected even if `x-api-key` or `api-key` matches). Upstream credentials are attached separately from `UPSTREAM_API_KEY`.
 
 ---
 
@@ -252,13 +257,14 @@ vaultproxy run --print-sdk-snippet curl
 
 ---
 
-## Unsupported Native Provider APIs (Honest Status)
+## Native Provider API Status (Honest Status)
 
-VaultProxy speaks the OpenAI-compatible `/v1/chat/completions`, `/v1/embeddings`, and `/v1/models` contract only. Native Azure OpenAI and Anthropic APIs are **not supported directly** because their wire contracts differ:
+VaultProxy provides pass-through routes for OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and Azure OpenAI deployment chat completions. It does **not** translate between vendor schemas — your client speaks the target provider's schema to VaultProxy, and VaultProxy masks/restores in place before forwarding upstream:
 
-| Provider API | Why It Differs | Recommended Gateway Pattern |
+| Provider API | Route & Upstream Behavior | Verification Status |
 | :--- | :--- | :--- |
-| **Azure OpenAI** | Uses deployment-scoped paths (`/openai/deployments/{deployment}/chat/completions?api-version=...`) and sends auth via the `api-key` header instead of `Authorization: Bearer`. | Place an OpenAI-compatible gateway (such as LiteLLM) between VaultProxy and Azure OpenAI, then set VaultProxy's `UPSTREAM_BASE_URL` to that gateway. |
-| **Anthropic native (`/v1/messages`)** | Uses `/v1/messages`, `x-api-key` and `anthropic-version` headers, top-level `system` string, and `content[]` block schemas that differ from OpenAI `messages[]` / SSE chunk deltas. | Run an OpenAI-compatible translation gateway (such as LiteLLM) behind VaultProxy so apps talk OpenAI HTTP to VaultProxy and the gateway translates upstream to Anthropic. |
+| **OpenAI Responses** | `/v1/responses` (or `/responses`) with instruction injection into `instructions` and SSE/JSON restore. Client authenticates with `Authorization: Bearer <VAULT_AUTH_TOKEN>`. | Tested with mocked upstreams, not live OpenAI API. |
+| **Anthropic native (`/v1/messages`)** | `/v1/messages` with instruction injection into top-level `system`, client-supplied `thinking` fail-closed inspection, untouched upstream `thinking` blocks, and SSE/JSON restore. Client authenticates with `Authorization: Bearer` or `x-api-key`; upstream receives `UPSTREAM_API_KEY` as `x-api-key`. | Tested with mocked upstreams, not live Anthropic API. |
+| **Azure OpenAI** | `/openai/deployments/{deployment}/chat/completions` preserving query params (such as `api-version`). Client authenticates with `Authorization: Bearer` or `api-key`; upstream receives `UPSTREAM_API_KEY` as `api-key`. | Tested with mocked upstreams, not live Azure OpenAI API. |
 
-This avoids duplicating fragile, provider-specific streaming parsers inside VaultProxy's core proxy while keeping local masking and restoration identical across providers.
+To verify against a live vendor key on your own machine, run `scripts/real_model_check.py` (see the script docstring for env vars). If you need schema translation between vendors (for example calling an Anthropic endpoint from an OpenAI SDK), place a translation gateway such as LiteLLM behind VaultProxy.
