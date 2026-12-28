@@ -11,6 +11,16 @@ Example (fake data):
 
 > **Pre-release (`0.3.5`).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it does not make a deployment compliant. Not published on PyPI or npm yet (install from GitHub). There is no browser or editor extension.
 
+**Three-command quick start** (Python 3.11–3.12 for `[vision,pdf]`; text-only works on 3.11+):
+
+```bash
+pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
+vaultproxy init
+vaultproxy check "PAN ABCPB1234F, email alice@example.com"
+```
+
+Then edit `.env` with `UPSTREAM_BASE_URL` and `UPSTREAM_API_KEY` and start the proxy with `vaultproxy run`. (For Arch/PEP 668 or Python 3.13/3.14 systems, see [Requirements and Install](#requirements-and-install).)
+
 ## Contents
 
 - [The Problem](#the-problem)
