@@ -188,7 +188,7 @@ Then close and reopen your terminal and try `vaultproxy version` again.
 To install directly from the GitHub repository source instead:
 
 ```bash
-uv pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
+uv tool install --force --python 3.12 "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
 ```
 
 *(For text-only without images or PDFs, drop `[vision,pdf]`.)*
@@ -210,8 +210,14 @@ Then install the package:
 
 ```bash
 uv pip install "vaultproxy[vision,pdf]"
-# Or, with pip inside the activated virtual environment:
-pip install "vaultproxy[vision,pdf]"
+```
+
+If you prefer standard `pip` instead of `uv`, create the virtual environment with `python3.12 -m venv` (because `uv venv` does not include `pip`), activate it as shown above, and install with `python -m pip`:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate   # fish: source .venv/bin/activate.fish | Win PS: .venv\Scripts\Activate.ps1
+python -m pip install "vaultproxy[vision,pdf]"
 ```
 
 *(For core text-only use on Python 3.11+, drop `[vision,pdf]`.)*
