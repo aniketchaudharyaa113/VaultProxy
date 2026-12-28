@@ -9,7 +9,7 @@ Example (fake data):
 - **AI provider receives:** `My PAN is [PAN_1] and email is [EMAIL_1].`
 - **Your app receives back:** `My PAN is ABCPB1234F and email is alice@example.com.`
 
-> **Pre-release (`0.3.5`).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it does not make a deployment compliant. Not published on PyPI or npm yet (install from GitHub). There is no browser or editor extension.
+> **Pre-release (`0.3.5`).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it does not make a deployment compliant. There is no browser or editor extension.
 
 **Three-command quick start** (Python 3.11–3.12 for `[vision,pdf]`; text-only works on 3.11+):
 
@@ -178,7 +178,7 @@ Activate it for your shell:
 - **Windows (PowerShell):** `.venv\Scripts\Activate.ps1`
 - **Windows (cmd):** `.venv\Scripts\activate.bat`
 
-Install VaultProxy directly from GitHub (with image and PDF support):
+Install VaultProxy directly from GitHub (with image and PDF support; always installs from the repository source):
 
 ```bash
 uv pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
@@ -192,9 +192,9 @@ The demo uses a **bundled mock upstream server** (`demo/mock_upstream.py`) that 
 
 ### Watch the Demo
 
-[![VaultProxy Workbench demo preview — themes, image masking, PDF redaction, and live text proxy](docs/videos/vaultproxy-demo-preview.gif)](docs/videos/vaultproxy-demo.mp4)
+[![VaultProxy Workbench demo preview — themes, image masking, PDF redaction, and live text proxy](https://raw.githubusercontent.com/aniketchaudharyaa113/VaultProxy/main/docs/videos/vaultproxy-demo-preview.gif)](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/videos/vaultproxy-demo.mp4)
 
-**[Watch / download the full demo video (MP4, 2:01, 4.2 MB, silent)](docs/videos/vaultproxy-demo.mp4)** — recorded locally against the mock upstream (not a real AI) using synthetic/mock test documents only:
+**[Watch / download the full demo video (MP4, 2:01, 4.2 MB, silent)](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/videos/vaultproxy-demo.mp4)** — recorded locally against the mock upstream (not a real AI) using synthetic/mock test documents only:
 - `0:00` — Workbench UI and theme switcher (`Espresso` → `Forest`)
 - `0:14` — Image masking on a synthetic PAN mockup (`[PAN_1]`, `[NAME_1]`, `[NAME_2]`, `[DOB_1]`, `[SIGNATURE_1]`, `[QR_1]`, `[EMAIL_1]`)
 - `0:45` — Scanned mock verification PDF redaction and flattened redacted PDF download (`213 KB`)
@@ -280,9 +280,9 @@ python -c "from PIL import Image; Image.open('demo/vision_samples/01_sample_bank
 
 Before/after outputs produced on the bundled synthetic `SAMPLE` PNGs (fake data only):
 
-![Antardhan Vision bank statement redaction before and after](docs/images/demo-bank-statement-redaction.png)
+![Antardhan Vision bank statement redaction before and after](https://raw.githubusercontent.com/aniketchaudharyaa113/VaultProxy/main/docs/images/demo-bank-statement-redaction.png)
 
-![Antardhan Vision QR and prompt injection redaction before and after](docs/images/demo-qr-injection-redaction.png)
+![Antardhan Vision QR and prompt injection redaction before and after](https://raw.githubusercontent.com/aniketchaudharyaa113/VaultProxy/main/docs/images/demo-qr-injection-redaction.png)
 
 ## Use It With Your Own App
 
@@ -329,7 +329,7 @@ Ready-to-run client scripts using fake data live in `examples/`:
 - `bash examples/curl.sh` (non-streaming + SSE streaming restore)
 - `node examples/node_fetch.mjs` (Node.js 18+ native `fetch`)
 - `python examples/python_openai_sdk.py` (requires `pip install openai`)
-- [examples/python_langchain.py](examples/python_langchain.py)
+- [examples/python_langchain.py](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/examples/python_langchain.py)
 
 To verify against the mock upstream (`DEMO_MODE=true`), send a real `curl` request and inspect both `X-Vault-Report` and `/demo/last`:
 
@@ -460,18 +460,18 @@ Default is `in,global`. Set `VAULT_LOCALES=in,global,us,eu` or `VAULT_LOCALES=al
 
 Detectors are declarative `DetectorSpec` instances (`vaultproxy/detectors/base.py`): `name`, `locale`, `regex`, optional `validator` (checksum/structure), optional `context_words` + `context_window`, `confidence`, or a custom `detect_fn(text) -> list[Span]`.
 
-VaultProxy automatically discovers third-party packages registered under the **`vaultproxy.detectors`** entry-point group (`vaultproxy/detectors/registry.py`). See the complete runnable example in [examples/plugins/acme_employee_id/](examples/plugins/acme_employee_id/) and the step-by-step guide in [docs/developers/write-your-own-detector.md](docs/developers/write-your-own-detector.md).
+VaultProxy automatically discovers third-party packages registered under the **`vaultproxy.detectors`** entry-point group (`vaultproxy/detectors/registry.py`). See the complete runnable example in [examples/plugins/acme_employee_id/](https://github.com/aniketchaudharyaa113/VaultProxy/tree/main/examples/plugins/acme_employee_id) and the step-by-step guide in [docs/developers/write-your-own-detector.md](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/developers/write-your-own-detector.md).
 
 ### Developer Documentation
 
-- [Developer Docs Index](docs/developers/README.md)
-- [5-Minute Quickstart](docs/developers/quickstart.md)
-- [Architecture](docs/developers/architecture.md)
-- [API Reference](docs/developers/api-reference.md)
-- [Write Your Own Detector](docs/developers/write-your-own-detector.md)
-- [Good First Issues: Add a Country](docs/developers/good-first-issues.md)
-- [Troubleshooting](docs/developers/troubleshooting.md)
-- [Threat Model](docs/THREAT_MODEL.md) · [Configuration Guide](docs/CONFIG.md) · [Compatibility Guide](docs/COMPATIBILITY.md) · [Vision Guide](docs/VISION.md) · [Packaging Notes](docs/PACKAGING.md)
+- [Developer Docs Index](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/developers/README.md)
+- [5-Minute Quickstart](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/developers/quickstart.md)
+- [Architecture](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/developers/architecture.md)
+- [API Reference](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/developers/api-reference.md)
+- [Write Your Own Detector](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/developers/write-your-own-detector.md)
+- [Good First Issues: Add a Country](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/developers/good-first-issues.md)
+- [Troubleshooting](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/developers/troubleshooting.md)
+- [Threat Model](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/THREAT_MODEL.md) · [Configuration Guide](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/CONFIG.md) · [Compatibility Guide](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/COMPATIBILITY.md) · [Vision Guide](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/VISION.md) · [Packaging Notes](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/PACKAGING.md)
 
 ## Docker
 
@@ -546,11 +546,11 @@ Verified results from tests actually run on `feat/tool-gate` (synthetic fake dat
 
 Summary: **6/6 PASS** (`STRICT_MODE=true`, `NON_TEXT_POLICY=block`, `GEMMA_BACKEND=off`, fake data only).
 
-- **Route x content-type x mode leak matrix** ([`docs/LEAK_MATRIX.md`](docs/LEAK_MATRIX.md)): **96/96 PASS** across `chat`, `responses`, `messages`, and `azure` x 8 content types (`text`, `image`, `pdf`, `text_file`, `binary_file`, `audio`, `tool_result`, `unknown_type`) x `default`/`strict`/`production` with `VISION_ENABLED=true`.
-- **Chat channel x entity leak matrix** ([`docs/LEAK_MATRIX.md`](docs/LEAK_MATRIX.md)): **124 PASS, 0 MISS, 2 N/A** on synthetic data (covers images on `chat` only).
+- **Route x content-type x mode leak matrix** ([`docs/LEAK_MATRIX.md`](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/LEAK_MATRIX.md)): **96/96 PASS** across `chat`, `responses`, `messages`, and `azure` x 8 content types (`text`, `image`, `pdf`, `text_file`, `binary_file`, `audio`, `tool_result`, `unknown_type`) x `default`/`strict`/`production` with `VISION_ENABLED=true`.
+- **Chat channel x entity leak matrix** ([`docs/LEAK_MATRIX.md`](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/LEAK_MATRIX.md)): **124 PASS, 0 MISS, 2 N/A** on synthetic data (covers images on `chat` only).
 - **Text rules benchmarks** (`bench/run.py`, synthetic datasets): Generated (`N=40`) 100.00% F1 (`0.17 ms`); Held-Out v1 (`N=5`, too small to generalize) 100.00% F1 (`0.08 ms`); Challenging v2 (`N=40`) 100.00% F1 (`0.07 ms`); Extended v3 (`N=26`) 100.00% F1 (`0.05 ms`).
-- **Worldwide packs** ([`bench/WORLDWIDE_RESULTS.md`](bench/WORLDWIDE_RESULTS.md)): 52 synthetic positives, 44 hard negatives.
-- **Vision benchmarks**: upright synthetic `SAMPLE` docs ([`bench/VISION_RESULTS.md`](bench/VISION_RESULTS.md), `N=30`) and degraded images ([`bench/VISION_DEGRADED_RESULTS.md`](bench/VISION_DEGRADED_RESULTS.md), `N=30`).
+- **Worldwide packs** ([`bench/WORLDWIDE_RESULTS.md`](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/bench/WORLDWIDE_RESULTS.md)): 52 synthetic positives, 44 hard negatives.
+- **Vision benchmarks**: upright synthetic `SAMPLE` docs ([`bench/VISION_RESULTS.md`](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/bench/VISION_RESULTS.md), `N=30`) and degraded images ([`bench/VISION_DEGRADED_RESULTS.md`](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/bench/VISION_DEGRADED_RESULTS.md), `N=30`).
 
 Reproduce from a clone:
 
@@ -577,7 +577,7 @@ PYTHONPATH=. python tests/test_leak_scenarios.py
 - **PDF label redaction scope:** on real proxy API routes, selectable PDF text layers run rule detectors + optional Gemma SLM (label-based `NAME`/`DOB`/`ADDRESS` text-layer redaction and flattened downloadable PDFs are enabled only in `/demo/vision-run`).
 - **Images off by default:** `VISION_ENABLED` defaults to `false`; in non-strict development `allow` mode, legacy `image_url` parts pass through with only `X-Vault-Warning` (`NON_TEXT_POLICY=block` / production blocks them).
 - **Face redaction off by default:** `VISION_REDACT_FACES=false` because headless OpenCV 5 omits Haar cascade XML (`VAULT_FACE_CASCADE_PATH` required to enable).
-- **Not published on PyPI or npm:** packaging recipes under `packaging/` are experimental/unpublished templates (see [docs/PACKAGING.md](docs/PACKAGING.md)).
+- **Experimental packaging templates & no npm package:** recipes under `packaging/` (Homebrew, Arch, Debian, Fedora, Windows, and npm wrapper) are experimental templates rather than published OS/npm registry packages (see [docs/PACKAGING.md](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/PACKAGING.md)).
 - **New routes not tested live:** `/v1/responses`, Anthropic `/v1/messages`, and Azure OpenAI routes are tested with mocked upstreams, not live vendor APIs. Presidio and Gemma SLM inference are not exercised in CI.
 - **Plain HTTP transport:** binds `127.0.0.1`; terminate TLS at a reverse proxy before exposing on a network.
 
@@ -635,4 +635,4 @@ PYTHONPATH=. python tests/test_leak_scenarios.py
 
 ## 7. License & Security
 
-[LICENSE](LICENSE) · [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md)
+[LICENSE](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/LICENSE) · [SECURITY.md](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/SECURITY.md) · [CONTRIBUTING.md](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/CONTRIBUTING.md) · [CHANGELOG.md](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/CHANGELOG.md)
