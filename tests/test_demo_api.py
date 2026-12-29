@@ -194,10 +194,25 @@ def test_demo_console_dom_ids_integrity():
     from pathlib import Path
 
     html = Path("demo/console/index.html").read_text(encoding="utf-8")
-    js = Path("demo/console/app.js").read_text(encoding="utf-8")
+    js = "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted(Path("demo/console").glob("*.js"))
+    )
     html_ids = set(re.findall(r'id="([^"]+)"', html))
     js_ids = set(re.findall(r'getElementById\("([^"]+)"\)', js))
     assert not (js_ids - html_ids)
+
+
+def test_demo_console_status_polling_single_flight_and_backoff():
+    from pathlib import Path
+
+    app_js = Path("demo/console/app.js").read_text(encoding="utf-8")
+    assert "statusInFlight" in app_js
+    assert "STATUS_POLL_BASE_MS = 4000" in app_js
+    assert "STATUS_POLL_MAX_MS" in app_js
+    assert "setInterval(" not in app_js
+    assert "setTimeout(" in app_js
+    assert "statusFailures" in app_js
+    assert "idleBackoffSteps" in app_js
 
 
 def test_demo_assets_included_in_wheel_build(tmp_path):
@@ -221,7 +236,8 @@ def test_demo_assets_included_in_wheel_build(tmp_path):
     with zipfile.ZipFile(wheels[0]) as zf:
         names = set(zf.namelist())
     assert any(n.endswith("demo/console/index.html") for n in names), "demo/console/index.html missing from wheel"
-    assert any(n.endswith("demo/console/app.js") for n in names), "demo/console/app.js missing from wheel"
+    for js_name in ("utils.js", "vision.js", "text_workspace.js", "secondary.js", "benchmarks.js", "app.js"):
+        assert any(n.endswith(f"demo/console/{js_name}") for n in names), f"demo/console/{js_name} missing from wheel"
     assert any(n.endswith("demo/console/style.css") for n in names), "demo/console/style.css missing from wheel"
     assert any(n.endswith("demo/vision_samples/01_sample_bank_statement.png") for n in names), "vision samples missing from wheel"
 
@@ -364,7 +380,9 @@ def test_demo_vision_run_redacts_labeled_dob_when_enabled():
 def test_demo_reocr_label_clarifies_detected_items_only():
     from pathlib import Path
 
-    js = Path("demo/console/app.js").read_text(encoding="utf-8")
+    js = "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted(Path("demo/console").glob("*.js"))
+    )
     html = Path("demo/console/index.html").read_text(encoding="utf-8")
     assert "detected items only" in js
     assert "detected items only" in html

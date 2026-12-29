@@ -82,6 +82,11 @@ include = ["vaultproxy*"]
 "share/vaultproxy/demo" = ["demo/index.html"]
 "share/vaultproxy/demo/console" = [
     "demo/console/index.html",
+    "demo/console/utils.js",
+    "demo/console/vision.js",
+    "demo/console/text_workspace.js",
+    "demo/console/secondary.js",
+    "demo/console/benchmarks.js",
     "demo/console/app.js",
     "demo/console/style.css",
 ]

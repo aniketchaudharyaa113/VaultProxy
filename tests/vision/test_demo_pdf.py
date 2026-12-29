@@ -515,7 +515,9 @@ def test_demo_vision_run_pdf_vision_off_blocked():
 
 def test_demo_console_accepts_pdf_uploads():
     html = Path("demo/console/index.html").read_text(encoding="utf-8")
-    js = Path("demo/console/app.js").read_text(encoding="utf-8")
+    js = "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted(Path("demo/console").glob("*.js"))
+    )
     assert "application/pdf" in html
     assert ".pdf" in html
     assert "application/pdf" in js
