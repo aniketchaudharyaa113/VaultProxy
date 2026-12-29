@@ -6,6 +6,7 @@ All notable changes to VaultProxy will be documented in this file.
 
 ### Breaking Changes & Security Fixes
 - **Removed `GEMMA_BACKEND=gemini` (Task 1.7)**: The remote Gemini SLM NER backend sent unmasked text to Google before masking and has been removed. Only `off` and local `ollama` are accepted for `GEMMA_BACKEND`. `GEMINI_API_KEY` is retained on `Settings` as a deprecated, unused field for env compatibility. **Migration:** switch `GEMMA_BACKEND=ollama` (with local Ollama running) or `GEMMA_BACKEND=off`. Using Gemini as an ordinary upstream LLM provider (`UPSTREAM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai` + `UPSTREAM_API_KEY`) continues to work with masked traffic.
+- **`VAULT_TOOL_POLICY` now defaults to `allowlist` in `production` (Task 1.10)**: When unset (empty string), `VAULT_TOOL_POLICY` resolves to `allowlist` under `VAULT_PROFILE=production` and `all` (with a startup warning) under `VAULT_PROFILE=development`. **Migration:** production deployments that require restoring real values into specific tool calls must set `VAULT_TOOL_ALLOWLIST=tool_a,tool_b` (or explicitly opt into `VAULT_TOOL_POLICY=all`).
 
 ## [0.3.5] - 2026-12-23
 

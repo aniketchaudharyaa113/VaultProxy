@@ -39,8 +39,11 @@ By default (`PASS_THROUGH_CLIENT_AUTH=false`), client `Authorization` and `x-api
 - `VAULT_DENYLIST_EXACT` (default `""`): Comma-separated exact literal strings always masked as `DENYLIST` tokens.
 
 ## Per-Tool Restore Gate
-By default VaultProxy restores masked placeholders into every tool call returned by the model. To restrict which tools can receive real values, enable the opt-in server-side gate:
-- `VAULT_TOOL_POLICY` (default `all`): `all` restores into every tool call; `allowlist` restores only into tools listed in `VAULT_TOOL_ALLOWLIST`. Any other value is rejected at startup.
+The server-side tool restore gate controls which tool calls can receive restored real values:
+- `VAULT_TOOL_POLICY` (default `""`, which resolves by profile):
+  - In `VAULT_PROFILE=production`: defaults to `allowlist` (real values are withheld from every tool not listed in `VAULT_TOOL_ALLOWLIST`).
+  - In `VAULT_PROFILE=development`: defaults to `all` and logs a startup warning reminding you to switch to `allowlist`.
+  - Any value other than `""`, `all`, or `allowlist` is rejected at startup.
 - `VAULT_TOOL_ALLOWLIST` (default `""`): Comma-separated tool names, matched **exactly and case-sensitively**. In `allowlist` mode an empty list denies every tool.
 
 Request headers and body fields cannot override `VAULT_TOOL_POLICY` or `VAULT_TOOL_ALLOWLIST`. In `allowlist` mode:

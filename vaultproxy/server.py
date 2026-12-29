@@ -62,6 +62,12 @@ async def startup_event() -> None:
         else f"rules + {settings.GEMMA_MODEL}"
     )
     logger.info(f"Protection: {protection_str}")
+    if settings.effective_tool_policy == "all":
+        logger.warning(
+            "VAULT_TOOL_POLICY=all is active: masked values will be restored into any tool call. "
+            "Set VAULT_TOOL_POLICY=allowlist and VAULT_TOOL_ALLOWLIST=<tools> to restrict tool restores "
+            "(default in VAULT_PROFILE=production)."
+        )
     logger.info(
         f"VaultProxy starting up. Profile: {settings.VAULT_PROFILE}. "
         "Maximum SLM input size: 24,000 chars (4 chunks x 6,000 chars with 300-char overlap). "

@@ -70,8 +70,8 @@ class Settings(BaseSettings):
     VAULT_ALLOWLIST_EXACT: str = ""
     VAULT_DENYLIST_EXACT: str = ""
 
-    # Per-tool restore gate (default 'all' restores into all tool calls)
-    VAULT_TOOL_POLICY: str = "all"
+    # Per-tool restore gate (empty defaults by profile: 'allowlist' in production, 'all' in development)
+    VAULT_TOOL_POLICY: str = ""
     VAULT_TOOL_ALLOWLIST: str = ""
 
     # Optional Presidio detector backend (default OFF; requires [presidio] extra)
@@ -189,6 +189,8 @@ class Settings(BaseSettings):
     @field_validator("VAULT_TOOL_POLICY")
     @classmethod
     def validate_vault_tool_policy(cls, v: str) -> str:
+        if not v or not v.strip():
+            return ""
         valid_policies = {"all", "allowlist"}
         v_lower = v.strip().lower()
         if v_lower not in valid_policies:
@@ -197,6 +199,12 @@ class Settings(BaseSettings):
                 f"Invalid VAULT_TOOL_POLICY '{v}'. Allowed values are: {allowed}."
             )
         return v_lower
+
+    @property
+    def effective_tool_policy(self) -> str:
+        if self.VAULT_TOOL_POLICY:
+            return self.VAULT_TOOL_POLICY.strip().lower()
+        return "allowlist" if self.VAULT_PROFILE.lower() == "production" else "all"
 
     @field_validator("VISION_MAX_IMAGE_BYTES")
     @classmethod

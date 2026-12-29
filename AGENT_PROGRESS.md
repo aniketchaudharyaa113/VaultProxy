@@ -44,9 +44,9 @@ Slowest tests (top 10):
 | 1.6 Agent content blocks | DONE | ef50d10 | 104/104 pass; ruff/mypy ok | Anthropic server/MCP & OpenAI Responses items supported; opaque fields protected |
 | 1.7 Remote SLM leak | DONE | debd5f5 | 62/62 pass; ruff/mypy ok | Removed `GEMMA_BACKEND=gemini`; Gemini upstream works; docs/CHANGELOG updated |
 | 1.8 Client authentication | DONE | 2506660 | 22/22 pass; ruff/mypy ok | Opt-in `PASS_THROUGH_CLIENT_AUTH` + dedicated `VAULT_AUTH_HEADER` |
-| 1.9 Gateway compatibility | DONE | committing | 9/9 pass; ruff/mypy ok | Query-string forwarding on all routes + `/v1/messages/count_tokens` |
-| 1.10 Tool restore default | IN_PROGRESS | - | - | Updating `VAULT_TOOL_POLICY` to default to `allowlist` in prod, `all` + warning in dev |
-| 1.11 Smaller defects | PENDING | - | - | Reproduced: `StreamRestorer` 24-char cap breaks 32-char token; `init` writes `gemma2:2b` vs `gemma4:e2b` |
+| 1.9 Gateway compatibility | DONE | 8ea7b48 | 9/9 pass; ruff/mypy ok | Query-string forwarding on all routes + `/v1/messages/count_tokens` |
+| 1.10 Tool restore default | DONE | committing | 110/110 pass; ruff/mypy ok | Empty `VAULT_TOOL_POLICY` -> `allowlist` in prod, `all` + warning in dev; documented |
+| 1.11 Smaller defects | IN_PROGRESS | - | - | Writing tests for dynamic `StreamRestorer` hold length and `init` `GEMMA_MODEL` |
 | 2. Better detection | PENDING | - | - | - |
 | 3. Easy to use | PENDING | - | - | - |
 | 4. Structure and speed | PENDING | - | - | - |

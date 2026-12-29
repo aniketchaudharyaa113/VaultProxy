@@ -41,7 +41,7 @@ def is_tool_restore_allowed(tool_name: str | None) -> bool:
     headers or body). Unknown, missing, differently-cased, or unexpected policy
     values fail closed in ``allowlist`` mode.
     """
-    policy = settings.VAULT_TOOL_POLICY.strip().lower()
+    policy = settings.effective_tool_policy
     if policy == "all":
         return True
     if policy != "allowlist":
