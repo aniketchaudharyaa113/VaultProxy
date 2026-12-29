@@ -739,6 +739,9 @@ PYTHONPATH=. python tests/test_leak_scenarios.py
 | `VAULT_DENYLIST_EXACT` | `""` | Comma-separated exact strings always masked as `DENYLIST` |
 | `VAULT_TOOL_POLICY` | `""` | Tool-call restore gate (`all` or `allowlist`; empty defaults to `allowlist` in `production`, `all` with warning in `development`) |
 | `VAULT_TOOL_ALLOWLIST` | `""` | Comma-separated exact, case-sensitive tool names allowed to receive restored values |
+| `VAULT_DESTINATION_POLICY` | `""` | Opt-in destination allowlist gate for tool calls / agent actions (`""` / `off` or `allowlist`) |
+| `VAULT_TRUSTED_DESTINATIONS_FILE` | `""` | Path to JSON file defining trusted destinations (`exact` or `prefix`, case-sensitive, no normalization) |
+| `VAULT_TRUSTED_DESTINATIONS_JSON` | `""` | Inline JSON trusted-destination allowlist override (same schema as file) |
 
 </details>
 

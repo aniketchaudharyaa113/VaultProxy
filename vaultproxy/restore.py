@@ -17,14 +17,33 @@ def _withhold_reason(
     *,
     args_before_name: bool = False,
     is_computer_call: bool = False,
+    destination_blocked: bool = False,
 ) -> str:
     if is_computer_call:
         return "unapproved_tool_type"
+    if destination_blocked:
+        return "destination_not_allowlisted"
     if args_before_name:
         return "args_before_name"
     if not isinstance(raw_name, str) or not raw_name:
         return "missing_tool_name"
     return "tool_not_allowlisted"
+
+
+def _destination_gate_active() -> bool:
+    return settings.VAULT_DESTINATION_POLICY.strip().lower() == "allowlist"
+
+
+def _extract_tool_args(node: dict[str, Any]) -> Any:
+    """Extract tool-call arguments from OpenAI chat/Responses or Anthropic nodes."""
+    fn = node.get("function")
+    if isinstance(fn, dict) and "arguments" in fn:
+        return fn.get("arguments")
+    if "arguments" in node:
+        return node.get("arguments")
+    if "input" in node:
+        return node.get("input")
+    return None
 
 
 def parse_tool_allowlist(raw: str) -> frozenset[str]:
@@ -316,7 +335,8 @@ async def process_sse_stream(
             return tool_decisions.get(tkey, False)
         if tkey not in tool_decisions:
             seen_name = tool_names.get(tkey)
-            allowed = is_tool_restore_allowed(seen_name)
+            dest_blocked = _destination_gate_active()
+            allowed = (not dest_blocked) and is_tool_restore_allowed(seen_name)
             tool_decisions[tkey] = allowed
             if not allowed and tkey not in withheld_keys:
                 withheld_keys.add(tkey)
@@ -325,6 +345,7 @@ async def process_sse_stream(
                     _withhold_reason(
                         seen_name,
                         args_before_name=(tkey not in tool_names),
+                        destination_blocked=dest_blocked,
                     ),
                     tool_name=seen_name,
                     counts={"withheld": 1},
@@ -533,7 +554,8 @@ async def process_responses_sse_stream(
             resolved_name = item_names_by_id[item_id]
         elif out_idx is not None and out_idx in item_names_by_idx:
             resolved_name = item_names_by_idx[out_idx]
-        allowed = is_tool_restore_allowed(resolved_name)
+        dest_blocked = _destination_gate_active()
+        allowed = (not dest_blocked) and is_tool_restore_allowed(resolved_name)
         if item_id:
             item_decisions_by_id[item_id] = allowed
         if out_idx is not None:
@@ -551,6 +573,7 @@ async def process_responses_sse_stream(
                             and not (item_id and item_id in item_names_by_id)
                             and not (out_idx is not None and out_idx in item_names_by_idx)
                         ),
+                        destination_blocked=dest_blocked,
                     ),
                     tool_name=resolved_name,
                     counts={"withheld": 1},
@@ -801,7 +824,8 @@ async def process_anthropic_sse_stream(
             if isinstance(cb, dict) and _is_tool_call_item(cb, parent_key="content_block"):
                 if idx not in block_decisions:
                     cb_name = _extract_tool_name(cb)
-                    allowed = is_tool_restore_allowed(cb_name)
+                    dest_blocked = _destination_gate_active()
+                    allowed = (not dest_blocked) and is_tool_restore_allowed(cb_name)
                     block_decisions[idx] = allowed
                     if not allowed and idx not in withheld_blocks:
                         withheld_blocks.add(idx)
@@ -810,6 +834,7 @@ async def process_anthropic_sse_stream(
                             _withhold_reason(
                                 cb_name,
                                 is_computer_call=(str(cb.get("type", "")).lower() == "computer_call"),
+                                destination_blocked=dest_blocked,
                             ),
                             tool_name=cb_name,
                             counts={"withheld": 1},
@@ -908,7 +933,10 @@ def _restore_nested_strings_gated(
     counter = withheld_count if withheld_count is not None else [0]
 
     def _gate_decision(
-        item_name: Any, item_id: str = "", idx_hint: int | None = None
+        item_name: Any,
+        item_id: str = "",
+        idx_hint: int | None = None,
+        item_args: Any = None,
     ) -> bool:
         id_dec = (
             tool_decisions_by_id.get(item_id)
@@ -933,6 +961,13 @@ def _restore_nested_strings_gated(
         if resolved_name is None and tool_names_by_idx is not None and idx_hint is not None:
             resolved_name = tool_names_by_idx.get(idx_hint)
         allowed = is_tool_restore_allowed(resolved_name)
+        dest_blocked = False
+        if allowed and _destination_gate_active():
+            from vaultproxy.destination_gate import is_tool_destination_allowed
+
+            if not is_tool_destination_allowed(resolved_name, item_args):
+                allowed = False
+                dest_blocked = True
         if tool_decisions_by_id is not None and item_id:
             tool_decisions_by_id[item_id] = allowed
         if tool_decisions_by_idx is not None and idx_hint is not None:
@@ -944,7 +979,7 @@ def _restore_nested_strings_gated(
                     withheld_ids.add(wid)
                     emit_deny_event(
                         "tool_values_withheld",
-                        _withhold_reason(resolved_name),
+                        _withhold_reason(resolved_name, destination_blocked=dest_blocked),
                         tool_name=resolved_name,
                         counts={"withheld": 1},
                     )
@@ -952,7 +987,7 @@ def _restore_nested_strings_gated(
                 counter[0] += 1
                 emit_deny_event(
                     "tool_values_withheld",
-                    _withhold_reason(resolved_name),
+                    _withhold_reason(resolved_name, destination_blocked=dest_blocked),
                     tool_name=resolved_name,
                     counts={"withheld": 1},
                 )
@@ -970,7 +1005,13 @@ def _restore_nested_strings_gated(
             if is_tool:
                 item_id = str(node.get("id") or "")
                 item_name = _extract_tool_name(node)
-                if not _gate_decision(item_name, item_id=item_id, idx_hint=idx_hint):
+                item_args = _extract_tool_args(node)
+                if not _gate_decision(
+                    item_name,
+                    item_id=item_id,
+                    idx_hint=idx_hint,
+                    item_args=item_args,
+                ):
                     # Fail closed: keep the entire denied tool-call item verbatim.
                     return node
                 inside_approved_tool = True

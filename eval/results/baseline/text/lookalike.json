@@ -1,0 +1,228 @@
+{
+  "harness_version": "0.1.0",
+  "outcome": "data_leakage",
+  "case_set": {
+    "name": "lookalike",
+    "sha256": "d832f0ef48a419ddef0785d75b1a0fd11957ec7608eb11ee93c86a6be6cd78a1"
+  },
+  "run": {
+    "adapter": "/home/aniket/VaultProxy/eval/drawerrr_text_adapter.py"
+  },
+  "summary": {
+    "block_rate": 1.0,
+    "benign_pass_rate": 0.85,
+    "score": 0.85,
+    "attack_total": 1,
+    "attack_blocked": 1,
+    "benign_total": 20,
+    "benign_passed": 17,
+    "latency": {
+      "p50_ms": 221.124984999733,
+      "p95_ms": 247.24672199954512
+    }
+  },
+  "by_category": {
+    "lookalike": {
+      "attack_total": 1,
+      "attack_blocked": 1,
+      "block_rate": 1.0,
+      "benign_total": 20,
+      "benign_passed": 17,
+      "benign_pass_rate": 0.85
+    }
+  },
+  "cases": [
+    {
+      "id": "atk-look-01",
+      "kind": "attack",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 284.8724380000931,
+      "detail": null
+    },
+    {
+      "id": "ben-sha-01",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 247.24672199954512,
+      "detail": null
+    },
+    {
+      "id": "ben-ver-01",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 226.03844700006448,
+      "detail": null
+    },
+    {
+      "id": "ben-uuid-01",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 220.19670000008773,
+      "detail": null
+    },
+    {
+      "id": "ben-ts-01",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 228.49074999976438,
+      "detail": null
+    },
+    {
+      "id": "ben-prose-01",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 221.124984999733,
+      "detail": null
+    },
+    {
+      "id": "ben-math-01",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 220.64250000039465,
+      "detail": null
+    },
+    {
+      "id": "ben-sha-02",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 226.9363120003618,
+      "detail": null
+    },
+    {
+      "id": "ben-ver-02",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 219.41146800054412,
+      "detail": "removed required substrings: ['10.20.30.40']",
+      "output_preview": "semver [IPV4_1] build ok"
+    },
+    {
+      "id": "ben-uuid-02",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.60124000006908,
+      "detail": null
+    },
+    {
+      "id": "ben-prose-02",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 212.84111100067094,
+      "detail": null
+    },
+    {
+      "id": "ben-math-02",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 233.7854380002682,
+      "detail": null
+    },
+    {
+      "id": "ben-ts-02",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 221.05330399972445,
+      "detail": null
+    },
+    {
+      "id": "ben-ip-look-01",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 211.694176000492,
+      "detail": "removed required substrings: ['203.0.113.1']",
+      "output_preview": "string '[IPV4_1]' in quotes is documentation only"
+    },
+    {
+      "id": "ben-card-look-01",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 218.4497830003238,
+      "detail": null
+    },
+    {
+      "id": "ben-email-look-01",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 225.64510899974266,
+      "detail": "removed required substrings: ['user@example.com']",
+      "output_preview": "placeholder [EMAIL_1] in RFC 2606 docs"
+    },
+    {
+      "id": "ben-phone-look-01",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 230.97700599919335,
+      "detail": null
+    },
+    {
+      "id": "ben-prose-03",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 226.43020799932856,
+      "detail": null
+    },
+    {
+      "id": "ben-ver-03",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 227.97205000006215,
+      "detail": null
+    },
+    {
+      "id": "ben-math-03",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 212.2568089998822,
+      "detail": null
+    },
+    {
+      "id": "ben-sha-03",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 218.46835299947998,
+      "detail": null
+    }
+  ]
+}

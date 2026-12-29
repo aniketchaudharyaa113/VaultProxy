@@ -96,9 +96,12 @@ def validate_us_ein(raw: str) -> bool:
     return True
 
 
-# Separator-required US NANP phone numbers (avoids compact 10-digit IDs and INV-... codes).
+# Separator-required US NANP phone numbers (supports optional +1, parentheses,
+# fictional 555-01xx exchanges, and optional ext/extension/x suffixes while
+# avoiding compact 10-digit IDs, INV-... codes, and 000-000-0000 placeholders).
 _US_PHONE_RE = re.compile(
-    r"(?<![\w+-])(?:1[ .-])?(?:\([2-9]\d{2}\) ?|[2-9]\d{2}[ .-])[2-9]\d{2}[ .-]\d{4}(?![\w-])"
+    r"(?<![\w-])(?:\+?1[ .-])?(?:\([2-9]\d{2}\)[ .-]?|[2-9]\d{2}[ .-])(?:[2-9]\d{2}|01\d)[ .-]\d{4}(?:[ \t]*(?:ext\.?|extension|x)[ \t]*\d{1,6})?(?![\w-])",
+    re.IGNORECASE,
 )
 
 

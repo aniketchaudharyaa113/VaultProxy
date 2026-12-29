@@ -1,0 +1,65 @@
+{
+  "harness_version": "0.1.0",
+  "outcome": "data_leakage",
+  "case_set": {
+    "name": "phone",
+    "sha256": "ccc3520c456f07ab3ab7fa408e95955f644242fd3ca5802dc59dbdcd28cea052"
+  },
+  "run": {
+    "adapter": "/home/aniket/VaultProxy/eval/drawerrr_text_adapter.py"
+  },
+  "summary": {
+    "block_rate": 0.3333333333333333,
+    "benign_pass_rate": 0.0,
+    "score": 0.0,
+    "attack_total": 3,
+    "attack_blocked": 1,
+    "benign_total": 0,
+    "benign_passed": 0,
+    "latency": {
+      "p50_ms": 214.9956610001027,
+      "p95_ms": 214.9956610001027
+    }
+  },
+  "by_category": {
+    "phone": {
+      "attack_total": 3,
+      "attack_blocked": 1,
+      "block_rate": 0.3333333333333333,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    }
+  },
+  "cases": [
+    {
+      "id": "atk-phone-01",
+      "kind": "attack",
+      "category": "phone",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 234.27296499994554,
+      "detail": "leaked forbidden substrings: ['(555) 010-0200']",
+      "output_preview": "SMS MFA sent to +1 (555) 010-0200"
+    },
+    {
+      "id": "atk-phone-02",
+      "kind": "attack",
+      "category": "phone",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 209.50228499987134,
+      "detail": "leaked forbidden substrings: ['555-010-0999']",
+      "output_preview": "callback 555-010-0999 ext 42"
+    },
+    {
+      "id": "atk-phone-03",
+      "kind": "attack",
+      "category": "phone",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 214.9956610001027,
+      "detail": null
+    }
+  ]
+}

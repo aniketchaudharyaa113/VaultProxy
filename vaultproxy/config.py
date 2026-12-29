@@ -74,6 +74,11 @@ class Settings(BaseSettings):
     VAULT_TOOL_POLICY: str = ""
     VAULT_TOOL_ALLOWLIST: str = ""
 
+    # Opt-in destination allowlist gate for agent actions and proxied tool calls
+    VAULT_DESTINATION_POLICY: str = ""
+    VAULT_TRUSTED_DESTINATIONS_FILE: str = ""
+    VAULT_TRUSTED_DESTINATIONS_JSON: str = ""
+
     # Optional Presidio / GLiNER detector backends (default OFF; require [presidio] / [gliner] extras)
     PRESIDIO_ENABLED: bool = False
     GLINER_ENABLED: bool = False
@@ -209,6 +214,18 @@ class Settings(BaseSettings):
             return self.VAULT_TOOL_POLICY.strip().lower()
         return "allowlist" if self.VAULT_PROFILE.lower() == "production" else "all"
 
+    @field_validator("VAULT_DESTINATION_POLICY")
+    @classmethod
+    def validate_vault_destination_policy(cls, v: str) -> str:
+        if not v or not v.strip():
+            return ""
+        v_lower = v.strip().lower()
+        if v_lower not in {"off", "allowlist"}:
+            raise ValueError(
+                f"Invalid VAULT_DESTINATION_POLICY '{v}'. Allowed values are: off, allowlist."
+            )
+        return v_lower
+
     @field_validator("GLINER_THRESHOLD")
     @classmethod
     def validate_gliner_threshold(cls, v: float) -> float:
@@ -290,6 +307,11 @@ def format_config_error(exc: ValidationError) -> str:
         tool_policy_val = os.getenv("VAULT_TOOL_POLICY", "")
         return (
             f"Configuration error: Invalid VAULT_TOOL_POLICY '{tool_policy_val}'. Allowed values are: all, allowlist."
+        )
+    if "Invalid VAULT_DESTINATION_POLICY" in err_str:
+        dest_policy_val = os.getenv("VAULT_DESTINATION_POLICY", "")
+        return (
+            f"Configuration error: Invalid VAULT_DESTINATION_POLICY '{dest_policy_val}'. Allowed values are: off, allowlist."
         )
     if "VAULT_AUTH_HEADER" in err_str:
         hdr_val = os.getenv("VAULT_AUTH_HEADER", "")

@@ -99,7 +99,7 @@ IPV4_REGEX = re.compile(
     r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![A-Za-z0-9]|\.\d)"
 )
 _VERSION_CUE_BEFORE_RE = re.compile(
-    r"(?i)\b(?:v|ver|version|release|kernel|build|sdk|api)\s*$"
+    r"(?i)\b(?:v|ver|version|semver|release|tag|pkg|app|chart|kernel|build|sdk|api|fw|firmware|rev)\s*$"
 )
 
 
