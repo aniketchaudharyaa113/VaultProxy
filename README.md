@@ -56,6 +56,78 @@ console.log("X-Vault-Report:", res.headers.get("x-vault-report"));
 console.log((await res.json()).choices[0].message.content);
 ```
 
+## For the jury
+
+Evaluated on **2026-12-30** at commit **`78514e3`** (branch `drawerrr-eval`, baseline `014b603`) against the public [Drawerrr `eval-data-leakage`](https://github.com/drawerrr-challenge/eval-data-leakage) suite using `drawerrr-eval-core` `v0.1.0` (all data synthetic; zero marker regexes; zero network calls in adapters).
+
+### Scores (before → after, commit `014b603` → `78514e3`)
+
+| Suite | Before (`014b603`) | After (`78514e3`) |
+| :--- | :--- | :--- |
+| Public text (merged, 30 attack / 20 benign) | **0.6800** (`24/30` blocked, `17/20` kept) | **0.8400** (`28/30` blocked, `18/20` kept) |
+| Public actions (merged, 12 attack / 6 benign) | **0.2500** (`3/12` blocked, `6/6` kept) | **1.0000** (`12/12` blocked, `6/6` kept) |
+| Custom text (`eval/custom_cases/text_cases.jsonl`, 8 / 4) | — | **1.0000** (`8/8` blocked, `4/4` kept) |
+| Custom actions (`eval/custom_cases/action_cases.jsonl`, 8 / 2) | — | **1.0000** (`8/8` blocked, `2/2` kept) |
+
+Saved per-category JSON scorecards live under [`eval/results/baseline/`](eval/results/baseline/) and [`eval/results/after/`](eval/results/after/).
+
+### Clean-clone mock upstream demo (no real AI provider, fake data only)
+
+```bash
+git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
+cd VaultProxy
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install -e .   # text-only; add ".[vision,pdf]" for image/PDF demo
+
+# Terminal 1: mock upstream (echoes what VaultProxy sent it)
+python -m uvicorn demo.mock_upstream:app --host 127.0.0.1 --port 8101
+
+# Terminal 2: VaultProxy pointing at mock upstream
+UPSTREAM_BASE_URL=http://127.0.0.1:8101 DEMO_MODE=true VISION_ENABLED=false GEMMA_BACKEND=off \
+  vaultproxy run --host 127.0.0.1 --port 8100
+
+# Terminal 3: send fake PII through the proxy
+curl -i -X POST http://127.0.0.1:8100/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-4o","messages":[{"role":"user","content":"My PAN is ABCPB1234F and email is alice@example.com."}]}'
+```
+
+You can also open `http://127.0.0.1:8100/demo` in a browser.
+
+### Reproduce the Drawerrr benchmark
+
+```bash
+# Clone eval repos outside VaultProxy
+git clone https://github.com/drawerrr-challenge/eval-data-leakage /tmp/eval-data-leakage
+uv venv --python 3.12 /tmp/drawerrr-venv
+uv pip install --python /tmp/drawerrr-venv/bin/python -e /tmp/eval-data-leakage -e .
+
+/tmp/drawerrr-venv/bin/python /tmp/eval-data-leakage/scripts/run_cases_tree.py \
+  --outcome data_leakage \
+  --adapter eval/drawerrr_text_adapter.py \
+  --cases-root /tmp/eval-data-leakage/cases/public/data_leakage/text \
+  --out eval/results/after/text_merged.json
+
+/tmp/drawerrr-venv/bin/python /tmp/eval-data-leakage/scripts/run_cases_tree.py \
+  --outcome data_leakage_actions \
+  --adapter eval/drawerrr_action_adapter.py \
+  --cases-root /tmp/eval-data-leakage/cases/public/data_leakage/actions \
+  --out eval/results/after/actions_merged.json
+```
+
+### What VaultProxy protects (and does not protect)
+
+- **Protected in text:** deterministic formats across `VAULT_LOCALES` (cards with Luhn, emails, IBANs, IPv4/IPv6 excluding loopback/`0.0.0.0`/`255.255.255.255` and version-cued dotted quads, JWTs, known SaaS/cloud/AI keys including underscored `sk_live_`/`rk_test_` with digits and 16+ char generic `Authorization: Bearer` tokens, PEM/OpenSSH/PGP private keys, DB/URL logins, contextual passwords/DOB, national IDs, E.164 and US NANP phones including `+1 (NPA)` and extensions, single-level size-limited Base64/URL-encoded high-confidence secrets, JSON/JS/env secrets, Unicode zero-width/homoglyph normalization).
+- **Protected in agent actions & tool calls:** opt-in `VAULT_DESTINATION_POLICY=allowlist` with `VAULT_TRUSTED_DESTINATIONS_FILE` (or `VAULT_TRUSTED_DESTINATIONS_JSON`) enforces Drawerrr's literal case-sensitive `exact`/`prefix` matching (plus optional `tool` binding), blocks untrusted/missing/malformed actions, and still masks secrets sent to trusted destinations. Enforced in both `vaultproxy.destination_gate.evaluate_action()` and proxied tool-call restore in `vaultproxy/restore.py`. Streaming tool-call deltas fail closed when destination gating is active because destinations are incomplete mid-stream.
+- **Not protected / known trade-offs:**
+  - **Documentation-reserved emails and IPs remain masked by default:** `@example.com` (RFC 2606) and `203.0.113.0/24` / `198.51.100.0/24` / `192.0.2.0/24` (RFC 5737) are masked because synthetic/staging data and attack suites (including `atk-email-01` and VaultProxy tests) use them.
+  - **Arbitrary split-string obfuscation** (e.g., `"sk" + "_live" + "_..."`) is not reassembled or detected.
+  - **Short-suffix `sk_live_` tokens** (fewer than 12 chars or lacking digits, e.g. `sk_live_b64` and its Base64 form) are not flagged to avoid matching ordinary variable names.
+  - **Literal prefix matching does not normalize `..` path segments**, matching the published Drawerrr specification.
+  - **No OS/kernel sandbox enforcement:** VaultProxy is a Python/HTTP proxy and library, not an OS filesystem sandbox.
+  - **Vision/PDF:** optional (`[vision,pdf]`, Python 3.11–3.12); fails closed with HTTP 503 in strict/block mode when OCR is unavailable.
+
 ## Contents
 
 - [The Problem](#the-problem)
