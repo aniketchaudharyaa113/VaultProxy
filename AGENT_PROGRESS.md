@@ -1,0 +1,54 @@
+# VaultProxy Hardening Progress
+
+Branch: `hardening` (branched from `f950d15`, based on `v0.3.5` + 2 README install commits)
+Pre-existing unstaged change left untouched: `docker-compose.yml` (bracket whitespace formatting).
+
+## Environment
+- Python: `.venv/bin/python` (3.12.14 via `uv`)
+- Extras installed: `.[dev]` (includes `[vision]`, pytest 9.2.0, ruff 0.17.8, mypy 2.5.0)
+- System libraries: `libzbar0` / `zbarimg` present; `tesseract` binary not installed on host.
+- `openai` package not installed (1 skipped test in `tests/test_phase2_contracts.py:380`).
+
+## Phase 0: Baseline
+| Check | Status | Result |
+| :--- | :--- | :--- |
+| `ruff check .` | DONE | All checks passed (exit 0) |
+| `mypy vaultproxy` | DONE | Success: no issues found in 59 source files |
+| `pytest --durations=25 --no-cov` | DONE | 847 passed, 1 skipped, 1 warning in 416.79s (6m56s) |
+| CLI startup (`vaultproxy --help`) | DONE | min 0.388s, median 0.727s (runs: 0.388, 0.727, 0.968) |
+| Rule detection 1 KB | DONE | 57.69 ms cold (1.19 ms warm avg of 10) |
+| Rule detection 100 KB | DONE | 163.24 ms cold (104.64 ms warm avg of 3) |
+| Rule detection `"a." * 16000` (32 KB) | DONE | 7.151 s (`in:UPI_ID` 7.082 s, `global:EMAIL` 1.311 s, `global:SECRET` 0.013 s) |
+
+Slowest tests (top 10):
+1. `16.89s` `tests/vision/test_qr_scan.py::test_demo_vision_run_blocks_or_blackouts_undecodable_qr`
+2. `9.90s` `tests/vision/test_qr_scan.py::test_demo_vision_run_redacts_and_restricts_qr`
+3. `8.85s` `tests/test_demo_api.py::test_demo_vision_samples_and_run`
+4. `8.26s` `tests/vision/test_verify.py::test_verify_errors_and_leaks_fail_closed_in_strict_mode`
+5. `6.49s` `tests/test_content_inspector_matrix.py::test_route_content_mode_matrix[default-image-chat]`
+6. `6.09s` `tests/vision/test_finish_fixes.py::test_rotated_images_90_180_270_ocrd_and_masked[180]`
+7. `6.05s` `tests/vision/test_demo_pdf.py::test_demo_vision_run_multipage_mixed_pdf`
+8. `5.89s` `tests/vision/test_finish_fixes.py::test_rotated_images_90_180_270_ocrd_and_masked[90]`
+9. `5.85s` `tests/vision/test_finish_fixes.py::test_rotated_images_90_180_270_ocrd_and_masked[270]`
+10. `5.81s` `tests/vision/test_demo_pdf.py::test_demo_vision_run_text_pdf_returns_redacted_visual_and_downloadable_pdf`
+
+## Task Tracker
+| Task | Status | Commit | Test Result | Open Questions / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| 0. Baseline | DONE | pending | ruff/mypy/847 pytest pass | Repro confirmed all 11 Phase 1 findings |
+| 1.1 Secrets in JSON and code | IN_PROGRESS | - | - | Reproduced: tool JSON `{"password": ...}` and `const apiKey = "..."` leaked |
+| 1.2 Code false positives | PENDING | - | - | Reproduced: `key = item.id`, `pwd = os.getcwd()`, `token = tokenizer.encode(text)`, `key=lambda s: s.start` masked |
+| 1.3 Ignored CLI flags | PENDING | - | - | Reproduced: `cli.py` sets `os.environ` after importing `settings` |
+| 1.4 Scanner coverage | PENDING | - | - | Reproduced: 0 files scanned / PASS on `app.py` |
+| 1.5 ReDoS | PENDING | - | - | Reproduced: 7.151s on `"a." * 16000` (`in:UPI_ID` 7.082s, `global:EMAIL` 1.311s) |
+| 1.6 Agent content blocks | PENDING | - | - | Reproduced: `server_tool_use` and `web_search_tool_result` omitted/blocked |
+| 1.7 Remote SLM leak | PENDING | - | - | Reproduced: `GEMMA_BACKEND=gemini` accepted |
+| 1.8 Client authentication | PENDING | - | - | Reproduced: `authorization`/`x-api-key` not in allowlist |
+| 1.9 Gateway compatibility | PENDING | - | - | Reproduced: `/v1/messages/count_tokens` missing |
+| 1.10 Tool restore default | PENDING | - | - | Reproduced: production defaults to `VAULT_TOOL_POLICY=all` |
+| 1.11 Smaller defects | PENDING | - | - | Reproduced: `StreamRestorer` 24-char cap breaks 32-char token; `init` writes `gemma2:2b` vs `gemma4:e2b` |
+| 2. Better detection | PENDING | - | - | - |
+| 3. Easy to use | PENDING | - | - | - |
+| 4. Structure and speed | PENDING | - | - | - |
+| 5. Worldwide | PENDING | - | - | - |
+| 6. Clean up | PENDING | - | - | - |
