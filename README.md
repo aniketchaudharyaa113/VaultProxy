@@ -160,31 +160,108 @@ VaultProxy/
 
 ## Requirements and Install
 
-Run all commands in your **terminal shell**, not inside the Python REPL (`>>>`).
+Run all install commands in your **terminal shell**, not inside Python (`>>>`). If you see a `SyntaxError` after typing `pip` or `uv`, type `exit()` first to leave Python and run the command in your terminal.
 
-- **Python 3.12** is required for `[vision]`, `[pdf]`, and `[dev]` extras (Python 3.11–3.12 supported) because `rapidocr-onnxruntime>=1.3.0` only supports `<3.13` and `pillow>=13.0.0` requires `>=3.11` (core text-only VaultProxy supports Python 3.11+).
-- **[uv](https://docs.astral.sh/uv/)** is the recommended installer (it automatically fetches Python 3.12 and avoids system `pip` blocks on Arch Linux / PEP 668 systems).
-- Optional OS packages: `libzbar0` (for faster QR/barcode decoding; OpenCV fallback still runs for QRs if missing), `tesseract-ocr` (only if `VISION_OCR_BACKEND=tesseract`), and `poppler-utils` (only if `pypdfium2` is missing).
+### 1. Requirements
 
-Create a Python 3.12 virtual environment and activate it:
+- **Core (text only):** Python **3.11 or newer**.
+- **Images and PDFs (`vision,pdf`):** Python **3.11 or 3.12** (required because `rapidocr-onnxruntime>=1.3.0` only supports Python `<3.13` and `pillow>=13.0.0` requires `>=3.11`).
+- **Optional OS packages:** `libzbar0` (faster QR/barcode decoding; OpenCV fallback still runs for QRs if missing), `tesseract-ocr` (only if `VISION_OCR_BACKEND=tesseract`), and `poppler-utils` (only if `pypdfium2` is missing).
+
+### 2. Run the command line tool (recommended)
+
+Install [uv](https://docs.astral.sh/uv/) if you do not already have it, then install VaultProxy as an isolated command line tool:
+
+```bash
+uv tool install --python 3.12 "vaultproxy[vision,pdf]"
+vaultproxy version
+```
+
+`vaultproxy version` should print `vaultproxy 0.3.5`. If your terminal says `vaultproxy: command not found`, run:
+
+```bash
+uv tool update-shell
+```
+
+Then close and reopen your terminal and try `vaultproxy version` again.
+
+To install directly from the GitHub repository source instead:
+
+```bash
+uv tool install --force --python 3.12 "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
+```
+
+*(For text-only without images or PDFs, drop `[vision,pdf]`.)*
+
+### 3. Use it in Python code
+
+Create a virtual environment, activate it, and install VaultProxy inside it:
 
 ```bash
 uv venv --python 3.12 .venv
 ```
 
-Activate it for your shell:
+Activate the virtual environment for your shell:
 - **bash / zsh (Linux, macOS):** `source .venv/bin/activate`
 - **fish (Linux, macOS):** `source .venv/bin/activate.fish`
 - **Windows (PowerShell):** `.venv\Scripts\Activate.ps1`
-- **Windows (cmd):** `.venv\Scripts\activate.bat`
 
-Install VaultProxy directly from GitHub (with image and PDF support; always installs from the repository source):
+Then install the package:
 
 ```bash
-uv pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
+uv pip install "vaultproxy[vision,pdf]"
 ```
 
-*(For text-only without images/PDFs, drop `[vision,pdf]`.)*
+If you prefer standard `pip` instead of `uv`, create the virtual environment with `python3.12 -m venv` (because `uv venv` does not include `pip`), activate it as shown above, and install with `python -m pip`:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate   # fish: source .venv/bin/activate.fish | Win PS: .venv\Scripts\Activate.ps1
+python -m pip install "vaultproxy[vision,pdf]"
+```
+
+*(For core text-only use on Python 3.11+, drop `[vision,pdf]`.)*
+
+### 4. Arch Linux
+
+Arch Linux manages system Python packages through `pacman`, so running `pip install` globally triggers an `error: externally-managed-environment` message. That guard protects your operating system packages from being overwritten. Install `uv` with `pacman` and use `uv tool` instead (and remember to run commands in your terminal shell, not inside Python):
+
+```bash
+sudo pacman -S uv
+uv tool install --python 3.12 "vaultproxy[vision,pdf]"
+```
+
+### 5. Windows
+
+> **Not yet tested on Windows.** Also, the built-in terminal approval prompt in `ToolApprovalGuard` denies write calls on Windows (`terminal_unsupported`) unless you supply a custom `approval_callback`.
+
+In PowerShell or Command Prompt (using the Python launcher for Python 3.12):
+
+```powershell
+py -3.12 -m venv vp
+vp\Scripts\pip install "vaultproxy[vision,pdf]"
+vp\Scripts\vaultproxy check "PAN ABCPB1234F"
+```
+
+### 6. Quick check
+
+Run a local dry run (no API key or running server needed):
+
+```bash
+vaultproxy check "PAN ABCPB1234F"
+```
+
+Expected output:
+
+```text
+=== VaultProxy Check (Dry Run) ===
+Detected entities (1 total): PAN: 1
+
+--- Masked Output ---
+PAN [PAN_1]
+```
+
+Note: `vaultproxy check --file <path>` reads **text files only, not PDFs**. For PDFs, enable `VISION_ENABLED=true` and send the PDF through the proxy or the `/demo` Antardhan Vision tab below.
 
 ## Try the Demo
 
