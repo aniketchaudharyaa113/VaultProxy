@@ -80,6 +80,25 @@ async def readyz(request: Request) -> dict[str, Any]:
     }
 
 
+@router.get("/stats")
+async def get_stats(request: Request) -> dict[str, Any]:
+    """Return local masked entity counts by type (zero raw values)."""
+    if settings.VAULT_AUTH_TOKEN and not is_authenticated_request(request):
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "error": {
+                    "message": "Invalid API key provided.",
+                    "type": "invalid_request_error",
+                    "code": "invalid_api_key",
+                }
+            },
+        )
+    from vaultproxy.stats import snapshot
+
+    return snapshot()
+
+
 @router.get("/favicon.ico")
 async def favicon() -> Response:
     return Response(status_code=204)

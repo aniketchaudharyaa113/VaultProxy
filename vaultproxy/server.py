@@ -39,6 +39,7 @@ from vaultproxy.restore import (
     process_responses_sse_stream,
     process_sse_stream,
 )
+from vaultproxy.stats import record_masked_counts
 from vaultproxy.vault import RequestVault
 from vaultproxy.vision import (
     VisionClientError,
@@ -206,6 +207,7 @@ PRODUCTION_ALLOWED_ROUTES = {
     ("GET", "/healthz"),
     ("GET", "/readyz"),
     ("GET", "/metrics"),
+    ("GET", "/stats"),
 }
 
 
@@ -640,6 +642,7 @@ async def embeddings(request: Request) -> Response:
         record_request_metrics(
             ms / 1000.0, sum(counts.values()), degraded, circuit_breaker.state
         )
+        record_masked_counts(counts, degraded=degraded)
         return res
 
 
@@ -827,6 +830,9 @@ async def chat_completions(request: Request) -> Response:
                         circuit_breaker.state,
                         tools_withheld=withheld,
                     )
+                    record_masked_counts(
+                        counts, degraded=degraded, tools_withheld=withheld
+                    )
                     try:
                         await upstream_resp.aclose()
                     except Exception:
@@ -926,6 +932,7 @@ async def chat_completions(request: Request) -> Response:
             circuit_breaker.state,
             tools_withheld=ns_withheld,
         )
+        record_masked_counts(counts, degraded=degraded, tools_withheld=ns_withheld)
         return res
     finally:
         if slot_held:
@@ -1120,6 +1127,9 @@ async def _proxy_generic_llm_post(
                         circuit_breaker.state,
                         tools_withheld=withheld,
                     )
+                    record_masked_counts(
+                        counts, degraded=degraded, tools_withheld=withheld
+                    )
                     try:
                         await upstream_resp.aclose()
                     except Exception:
@@ -1198,6 +1208,7 @@ async def _proxy_generic_llm_post(
                 circuit_breaker.state,
                 tools_withheld=ns_withheld,
             )
+            record_masked_counts(counts, degraded=degraded, tools_withheld=ns_withheld)
             return Response(
                 content=restored_content,
                 status_code=upstream_resp.status_code,
