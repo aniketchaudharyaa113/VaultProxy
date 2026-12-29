@@ -11,15 +11,50 @@ Example (fake data):
 
 > **Pre-release (`0.3.5`).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it does not make a deployment compliant. There is no browser or editor extension.
 
-**Three-command quick start** (Python 3.11–3.12 for `[vision,pdf]`; text-only works on 3.11+):
+**Quick start** (Python 3.11+; optional `[vision,pdf]` requires Python 3.11–3.12 today):
 
 ```bash
-pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy"
-vaultproxy init
+pip install vaultproxy
+vaultproxy init --preset developer
 vaultproxy check "PAN ABCPB1234F, email alice@example.com"
 ```
 
-Then edit `.env` with `UPSTREAM_BASE_URL` and `UPSTREAM_API_KEY` and start the proxy with `vaultproxy run`. (For Arch/PEP 668 or Python 3.13/3.14 systems, see [Requirements and Install](#requirements-and-install).)
+Run the proxy with `vaultproxy run` (or wrap a coding agent directly with `vaultproxy wrap claude` / `vaultproxy wrap codex`), check health with `vaultproxy doctor --json`, and inspect counts-only stats with `vaultproxy stats`.
+
+**Python example** (fake data, against a running proxy on `127.0.0.1:8000`):
+
+```python
+import httpx
+
+resp = httpx.post(
+    "http://127.0.0.1:8000/v1/chat/completions",
+    headers={"Authorization": "Bearer <VAULT_AUTH_TOKEN from .env>"},
+    json={
+        "model": "gpt-4o",
+        "messages": [{"role": "user", "content": "Sample PAN ABCPB1234F"}],
+    },
+)
+print("X-Vault-Report:", resp.headers.get("x-vault-report"))
+print(resp.json()["choices"][0]["message"]["content"])
+```
+
+**JavaScript example** (Node.js 18+ `fetch`, fake data):
+
+```javascript
+const res = await fetch("http://127.0.0.1:8000/v1/chat/completions", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    Authorization: "Bearer <VAULT_AUTH_TOKEN from .env>",
+  },
+  body: JSON.stringify({
+    model: "gpt-4o",
+    messages: [{ role: "user", content: "Sample PAN ABCPB1234F" }],
+  }),
+});
+console.log("X-Vault-Report:", res.headers.get("x-vault-report"));
+console.log((await res.json()).choices[0].message.content);
+```
 
 ## Contents
 
@@ -103,9 +138,11 @@ flowchart TD
 | `/v1/chat/completions`, `/chat/completions` | `POST` | OpenAI Chat Completions proxy (streaming + non-streaming) |
 | `/v1/responses`, `/responses` | `POST` | OpenAI Responses API proxy (tested with mocks) |
 | `/v1/messages` | `POST` | Anthropic Messages API proxy (tested with mocks) |
+| `/v1/messages/count_tokens` | `POST` | Anthropic token-count proxy with the same masking |
 | `/openai/deployments/{deployment}/chat/completions` | `POST` | Azure OpenAI deployment pass-through (tested with mocks) |
 | `/v1/embeddings`, `/embeddings` | `POST` | OpenAI Embeddings pass-through |
 | `/v1/models`, `/models` | `GET` | Upstream models pass-through |
+| `/stats` | `GET` | Counts-only masked entity summary (no raw values; auth-gated) |
 | `/metrics` | `GET` | Operational metrics (requires auth in production) |
 | `/healthz` | `GET` | Liveness check |
 | `/readyz` | `GET` | Readiness check (minimal output when unauthenticated in production) |
@@ -377,7 +414,7 @@ Open the generated `.env` and set your real provider URL and key (never commit `
 UPSTREAM_BASE_URL=https://api.openai.com/v1
 UPSTREAM_API_KEY=sk-your-real-provider-key
 VISION_ENABLED=true
-VAULT_LOCALES=in,global
+VAULT_LOCALES=in,us,global
 ```
 
 Check your setup and run:

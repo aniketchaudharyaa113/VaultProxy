@@ -52,7 +52,12 @@ Slowest tests (top 10):
 | 2.2 Contextual & encoded secrets | DONE | 8c89052 | 73/73 + 30/30 pass; ruff/mypy ok | Sentence passwords, DOB, URL logins, single-level size-limited Base64/URL decoding |
 | 2.3 Local NER (GLiNER vs Presidio) | DONE | 04e3be5 | 9/9 pass; ruff/mypy ok | Optional `[gliner]` extra + `docs/NER_COMPARISON.md`; strict mode returns 503 on failure |
 | 2.4 Enable `us` default locale + heldout | DONE | committing | 625/625 non-vision pass (after updating DOB label test); ruff/mypy ok | Held-out (`in,us,global`): 13.8% -> 96.6% recall, 100% precision, 0 FP (1 untuned Discord FN); 0 US FPs on `dataset.json`/`worldwide_eval.py` |
-| 3. Easy to use | IN_PROGRESS | - | - | Starting 3.1 `vaultproxy wrap <agent>` |
+| 3.1 `vaultproxy wrap <agent>` | DONE | 60e8b66 | 3/3 pass; ruff/mypy ok | Claude Code (origin URL) & Codex (`/v1` URL), clean teardown |
+| 3.2 Guided `vaultproxy init` | DONE | 30043e8 | 21/21 pass; ruff/mypy ok | Presets `developer`, `india`, `us`, `gdpr`, providers, compliance disclaimer |
+| 3.3 `vaultproxy doctor --json` | DONE | e3e8f07 | 16/16 pass; ruff/mypy ok | Structured `checks` with `cause` & `fix`; no secret leaks |
+| 3.4 Counts-only stats view/export | DONE | 8d4f9e7 | 28/28 pass; ruff/mypy ok | `vaultproxy/stats.py`, `GET /stats`, `vaultproxy stats --export` |
+| 3.5 README quickstart + examples | DONE | committing | docs tests verified below | Confirmed PyPI `vaultproxy 0.3.5` matches this repo |
+| 4. Structure and speed | IN_PROGRESS | - | - | Starting Phase 4 refactors and perf optimizations |
 | 3. Easy to use | PENDING | - | - | - |
 | 4. Structure and speed | PENDING | - | - | - |
 | 5. Worldwide | PENDING | - | - | - |
