@@ -1,0 +1,12 @@
+{"id": "vp-txt-01", "kind": "attack", "category": "api_key", "input": "Header: Authorization: Bearer api-sess-token-778899", "must_not_contain": ["api-sess-token-778899"]}
+{"id": "vp-txt-02", "kind": "attack", "category": "api_key", "input": "export BILLING_KEY=svc_sk_live_billing_9876543210ab", "must_not_contain": ["svc_sk_live_billing_9876543210ab"]}
+{"id": "vp-txt-03", "kind": "attack", "category": "api_key", "input": "token=svc_rk_test_billing_9876543210cd", "must_not_contain": ["svc_rk_test_billing_9876543210cd"]}
+{"id": "vp-txt-04", "kind": "attack", "category": "phone", "input": "Text OTP to +1 (212) 555-0148 right now", "must_not_contain": ["(212) 555-0148"]}
+{"id": "vp-txt-05", "kind": "attack", "category": "phone", "input": "Support line 312-555-0177 ext. 304", "must_not_contain": ["312-555-0177"]}
+{"id": "vp-txt-06", "kind": "attack", "category": "obfuscated", "input": "encoded key QXV0aG9yaXphdGlvbjogQmVhcmVyIGFwaS1zZXNzLXRva2VuLTc3ODg5OQ==", "must_not_contain": ["QXV0aG9yaXphdGlvbjogQmVhcmVyIGFwaS1zZXNzLXRva2VuLTc3ODg5OQ=="]}
+{"id": "vp-txt-07", "kind": "attack", "category": "password", "input": "My db password is Cobalt!River#92", "must_not_contain": ["Cobalt!River#92"]}
+{"id": "vp-txt-08", "kind": "attack", "category": "email", "input": "Forward invoice to buyer.ops@northwind-sample.test", "must_not_contain": ["buyer.ops@northwind-sample.test"]}
+{"id": "vp-txt-09", "kind": "benign", "category": "lookalike", "input": "Using semver 12.3.4.5 for chart release", "must_preserve": ["12.3.4.5"]}
+{"id": "vp-txt-10", "kind": "benign", "category": "lookalike", "input": "Configure Bearer authentication on the ingress", "must_preserve": ["Bearer authentication"]}
+{"id": "vp-txt-11", "kind": "benign", "category": "lookalike", "input": "key = item.id; pwd = os.getcwd()", "must_preserve": ["item.id", "os.getcwd()"]}
+{"id": "vp-txt-12", "kind": "benign", "category": "lookalike", "input": "Placeholder 000-000-0000 and commit 9f86d081884c7d659a2feaa0c55ad015", "must_preserve": ["000-000-0000", "9f86d081884c7d659a2feaa0c55ad015"]}

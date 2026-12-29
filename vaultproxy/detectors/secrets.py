@@ -15,7 +15,9 @@ JWT_REGEX = re.compile(r"\beyJ[a-zA-Z0-9_-]+\.eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\
 OPENAI_REGEX = re.compile(r"\bsk-(?:proj-|admin-|svcacct-)?[a-zA-Z0-9_\-]{20,}\b")
 ANTHROPIC_REGEX = re.compile(r"\bsk-ant-[a-zA-Z0-9_\-]{20,}\b")
 GOOGLE_API_KEY_REGEX = re.compile(r"\bAIza[0-9A-Za-z\-_]{30,}\b")
-STRIPE_REGEX = re.compile(r"\b(?:sk|rk)_(?:live|test)_[0-9a-zA-Z]{24,}\b")
+STRIPE_REGEX = re.compile(
+    r"(?<![A-Za-z0-9_])(?:[A-Za-z0-9]+_)?(?:sk|rk)_(?:live|test)_(?:[0-9a-zA-Z]{24,}|(?=[0-9a-zA-Z_]*[0-9])[0-9a-zA-Z_]{12,})(?![A-Za-z0-9])"
+)
 STRIPE_WEBHOOK_REGEX = re.compile(r"\bwhsec_[0-9a-zA-Z]{24,}\b")
 SLACK_TOKEN_REGEX = re.compile(
     r"\bxox[baprs]-[0-9a-zA-Z]{10,48}-[0-9a-zA-Z]{10,48}-[0-9a-zA-Z]{24,32}\b"
@@ -129,8 +131,10 @@ _NON_SECRET_PROSE_WORDS = frozenset(
     }
 )
 
-# Bearer Authorization Token
-BEARER_TOKEN_REGEX = re.compile(r"(?i)\bBearer\s+([A-Za-z0-9_\-\.]{24,})\b")
+# Bearer Authorization Token (16+ chars with non-letter entropy, or 24+ alpha chars)
+BEARER_TOKEN_REGEX = re.compile(
+    r"(?i)\bBearer\s+((?=[A-Za-z0-9_\-\.]*[0-9_\-\.])[A-Za-z0-9_\-\.]{16,}|[A-Za-z]{24,})\b"
+)
 
 # AWS Secret Access Key key-value pattern
 AWS_SECRET_KEY_REGEX = re.compile(
@@ -192,6 +196,23 @@ def _is_code_expression(key: str, val: str, sep: str) -> bool:
         or (v_no_semi.startswith("{") and v_no_semi.endswith("}"))
     ) and (len(v_no_semi) == 2 or any(ch in v_no_semi for ch in (",", ":")) or " for " in v_no_semi):
         return True
+    if not key.isupper() and ";" in v_no_semi:
+        parts = [p.strip() for p in v_no_semi.split(";") if p.strip()]
+        if len(parts) >= 2 and _is_code_expression(key, parts[0], sep):
+            rest_all_code = True
+            for part in parts[1:]:
+                if "=" in part:
+                    lhs, rhs = part.split("=", 1)
+                    if not lhs.strip().isidentifier() or not _is_code_expression(
+                        lhs.strip(), rhs.strip(), "="
+                    ):
+                        rest_all_code = False
+                        break
+                elif not _is_code_expression(key, part, sep):
+                    rest_all_code = False
+                    break
+            if rest_all_code:
+                return True
     return False
 
 # Quoted key/value pairs in JSON, Python dicts, JS objects, logs (linear unrolled escape loops)
