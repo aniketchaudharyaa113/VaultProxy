@@ -1,6 +1,6 @@
 # VaultProxy Packaging & Distribution Guide (Experimental)
 
-> **Status:** All native OS/registry packaging recipes under `packaging/` (`arch`, `debian`, `fedora`, `homebrew`, `launchd`, `npm`, `systemd`, `windows`) are **experimental and unpublished**. They are retained because `tests/test_packaging.py` and the Node.js launcher CI check exercise them; only `pip install git+https://github.com/aniketchaudharyaa113/VaultProxy` and Docker are verified end-to-end.
+> **Status:** PyPI (`pip install vaultproxy`) and Docker are the supported packaging channels. Native OS/registry packaging recipes live under `contrib/packaging/` (`arch`, `debian`, `fedora`, `homebrew`, `launchd`, `npm`, `systemd`, `windows`) and are **community-supported templates** (not published to OS or npm registries).
 
 ---
 
@@ -31,9 +31,9 @@ The npm package is not yet published on npm (checked 23 Dec 2026). After install
 
 ```bash
 git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
-node VaultProxy/packaging/npm/bin/vaultproxy.js run
-node VaultProxy/packaging/npm/bin/vaultproxy.js check --file .env
-node VaultProxy/packaging/npm/bin/vaultproxy.js scan --fail-on-secrets
+node VaultProxy/contrib/packaging/npm/bin/vaultproxy.js run
+node VaultProxy/contrib/packaging/npm/bin/vaultproxy.js check --file .env
+node VaultProxy/contrib/packaging/npm/bin/vaultproxy.js scan --fail-on-secrets
 ```
 
 ---
@@ -41,13 +41,13 @@ node VaultProxy/packaging/npm/bin/vaultproxy.js scan --fail-on-secrets
 ## 2. macOS Packaging (Homebrew & Launchd)
 
 ### Homebrew Formula
-VaultProxy includes a local Homebrew formula template in [`packaging/homebrew/vaultproxy.rb`](../packaging/homebrew/vaultproxy.rb). No public Homebrew tap is published yet (checked 23 Dec 2026); on macOS, install via Option A (`pipx`, `uv`, or `pip` from GitHub).
+VaultProxy includes a local Homebrew formula template in [`contrib/packaging/homebrew/vaultproxy.rb`](../contrib/packaging/homebrew/vaultproxy.rb). No public Homebrew tap is published yet (checked 23 Dec 2026); on macOS, install via Option A (`pipx`, `uv`, or `pip` from GitHub).
 
 ### Launchd Daemon
-For production background execution on macOS without Homebrew, use the launchd plist configuration at [`packaging/launchd/com.vaultproxy.daemon.plist`](../packaging/launchd/com.vaultproxy.daemon.plist):
+For production background execution on macOS without Homebrew, use the launchd plist configuration at [`contrib/packaging/launchd/com.vaultproxy.daemon.plist`](../contrib/packaging/launchd/com.vaultproxy.daemon.plist):
 
 ```bash
-cp packaging/launchd/com.vaultproxy.daemon.plist ~/Library/LaunchAgents/
+cp contrib/packaging/launchd/com.vaultproxy.daemon.plist ~/Library/LaunchAgents/
 launchctl load ~/Library/LaunchAgents/com.vaultproxy.daemon.plist
 ```
 
@@ -56,22 +56,22 @@ launchctl load ~/Library/LaunchAgents/com.vaultproxy.daemon.plist
 ## 3. Windows Packaging (PowerShell, Batch & WinSW Service)
 
 ### PowerShell Automated Installer
-VaultProxy includes a Windows installer script in [`packaging/windows/install.ps1`](../packaging/windows/install.ps1):
+VaultProxy includes a Windows installer script in [`contrib/packaging/windows/install.ps1`](../contrib/packaging/windows/install.ps1):
 
 ```powershell
 # Run in PowerShell
-.\packaging\windows\install.ps1
+.\contrib\packaging\windows\install.ps1
 ```
 
 ### Windows Command Runner
-For Command Prompt (`cmd.exe`) users, [`packaging/windows/vaultproxy.cmd`](../packaging/windows/vaultproxy.cmd) automatically delegates to Python or the installed binary.
+For Command Prompt (`cmd.exe`) users, [`contrib/packaging/windows/vaultproxy.cmd`](../contrib/packaging/windows/vaultproxy.cmd) automatically delegates to Python or the installed binary.
 
 ### Native Windows Service (Enterprise & DevOps)
-To run VaultProxy as an unprivileged, automatic background service on Windows Server or workstations, use the WinSW definition in [`packaging/windows/winsw.xml`](../packaging/windows/winsw.xml):
+To run VaultProxy as an unprivileged, automatic background service on Windows Server or workstations, use the WinSW definition in [`contrib/packaging/windows/winsw.xml`](../contrib/packaging/windows/winsw.xml):
 
 ```powershell
 # Using WinSW (Windows Service Wrapper)
-winsw.exe install packaging\windows\winsw.xml
+winsw.exe install contrib\packaging\windows\winsw.xml
 winsw.exe start vaultproxy
 ```
 
@@ -80,29 +80,29 @@ winsw.exe start vaultproxy
 ## 4. Linux Distribution Packaging (Arch, Debian, Fedora)
 
 VaultProxy provides first-class native Linux packaging for primary distribution families:
-- **Arch Linux** (`pacman`, local PKGBUILD; not yet published on AUR): [`packaging/arch/PKGBUILD`](../packaging/arch/PKGBUILD)
-- **Debian / Ubuntu** (`apt` / `.deb`): [`packaging/debian/`](../packaging/debian/)
-- **Fedora / RHEL / CentOS** (`dnf` / `.rpm`): [`packaging/fedora/vaultproxy.spec`](../packaging/fedora/vaultproxy.spec)
+- **Arch Linux** (`pacman`, local PKGBUILD; not yet published on AUR): [`contrib/packaging/arch/PKGBUILD`](../contrib/packaging/arch/PKGBUILD)
+- **Debian / Ubuntu** (`apt` / `.deb`): [`contrib/packaging/debian/`](../contrib/packaging/debian/)
+- **Fedora / RHEL / CentOS** (`dnf` / `.rpm`): [`contrib/packaging/fedora/vaultproxy.spec`](../contrib/packaging/fedora/vaultproxy.spec)
 
 ### Debian & Ubuntu (.deb)
 ```bash
-python3 packaging/build_deb.py
+python3 contrib/packaging/build_deb.py
 sudo apt install -y ./dist/vaultproxy_0.3.5_all.deb
 ```
 
 ### Fedora, RHEL & CentOS (.rpm)
 ```bash
-python3 packaging/build_rpm.py
+python3 contrib/packaging/build_rpm.py
 sudo dnf install -y dist/rpmbuild/RPMS/noarch/vaultproxy-0.3.5-1*.rpm
 ```
 
 ### Arch Linux (local PKGBUILD)
 ```bash
-cd packaging/arch && makepkg -si
+cd contrib/packaging/arch && makepkg -si
 ```
 
 ### Linux Systemd Service Sandbox
-All Linux packages install the systemd unit [`packaging/systemd/vaultproxy.service`](../packaging/systemd/vaultproxy.service) with full privilege isolation (`User=vaultproxy`, `ProtectSystem=full`, `ProtectHome=true`, `NoNewPrivileges=true`).
+All Linux packages install the systemd unit [`contrib/packaging/systemd/vaultproxy.service`](../contrib/packaging/systemd/vaultproxy.service) with full privilege isolation (`User=vaultproxy`, `ProtectSystem=full`, `ProtectHome=true`, `NoNewPrivileges=true`).
 
 ```bash
 sudo systemctl enable --now vaultproxy

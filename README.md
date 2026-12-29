@@ -681,7 +681,7 @@ PYTHONPATH=. python tests/test_leak_scenarios.py
 - **PDF label redaction scope:** on real proxy API routes, selectable PDF text layers run rule detectors + optional Gemma SLM (label-based `NAME`/`DOB`/`ADDRESS` text-layer redaction and flattened downloadable PDFs are enabled only in `/demo/vision-run`).
 - **Images off by default:** `VISION_ENABLED` defaults to `false`; in non-strict development `allow` mode, legacy `image_url` parts pass through with only `X-Vault-Warning` (`NON_TEXT_POLICY=block` / production blocks them).
 - **Face redaction off by default:** `VISION_REDACT_FACES=false` because headless OpenCV 5 omits Haar cascade XML (`VAULT_FACE_CASCADE_PATH` required to enable).
-- **Experimental packaging templates & no npm package:** recipes under `packaging/` (Homebrew, Arch, Debian, Fedora, Windows, and npm wrapper) are experimental templates rather than published OS/npm registry packages (see [docs/PACKAGING.md](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/PACKAGING.md)).
+- **Community-supported packaging templates & no npm package:** PyPI and Docker are the supported packaging channels. Recipes under `contrib/packaging/` (Homebrew, Arch, Debian, Fedora, Windows, and npm wrapper) are community-supported templates rather than published OS/npm registry packages (see [contrib/README.md](contrib/README.md) and [docs/PACKAGING.md](docs/PACKAGING.md)).
 - **New routes not tested live:** `/v1/responses`, Anthropic `/v1/messages`, and Azure OpenAI routes are tested with mocked upstreams, not live vendor APIs. Presidio and Gemma SLM inference are not exercised in CI.
 - **Plain HTTP transport:** binds `127.0.0.1`; terminate TLS at a reverse proxy before exposing on a network.
 

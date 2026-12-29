@@ -188,6 +188,6 @@ jobs:
 
       - name: Verify Node.js Binary Launcher
         run: |
-          node packaging/npm/bin/vaultproxy.js version
-          node packaging/npm/bin/vaultproxy.js check "API_KEY=sk-proj-abc123def456ghi789jkl012mno345pqr"
-          node packaging/npm/bin/vaultproxy.js scan packaging
+          node contrib/packaging/npm/bin/vaultproxy.js version
+          node contrib/packaging/npm/bin/vaultproxy.js check "API_KEY=sk-proj-abc123def456ghi789jkl012mno345pqr"
+          node contrib/packaging/npm/bin/vaultproxy.js scan contrib/packaging
