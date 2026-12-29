@@ -1,4 +1,5 @@
 import os
+import warnings
 from urllib.parse import urlparse
 
 from pydantic import ValidationError, field_validator, model_validator
@@ -321,15 +322,31 @@ def load_settings(*, _env_file: str | None = ".env") -> tuple[Settings | None, s
         return None, format_config_error(exc)
 
 
+class _InvalidSettings(Settings):
+    """Sentinel stored in ``settings`` when initial env validation fails.
+
+    Prevents silent fallback to unauthenticated development defaults while
+    keeping ``import vaultproxy.config`` free of ``sys.exit()``.
+    """
+
+    def __getattribute__(self, name: str) -> object:
+        if name.startswith("_") or name in {"model_fields", "__class__", "__dict__"}:
+            return object.__getattribute__(self, name)
+        err = object.__getattribute__(self, "__dict__").get("_config_error")
+        if isinstance(err, str):
+            raise RuntimeError(err)
+        return object.__getattribute__(self, name)
+
+
 config_error: str | None = None
 _loaded_settings, _loaded_error = load_settings()
 if _loaded_settings is not None:
     settings: Settings = _loaded_settings
 else:
-    config_error = _loaded_error
-    # Fall back to validated defaults so importing config never exits unexpectedly;
-    # CLI and server entry points check `config_error` and exit cleanly.
-    settings = Settings.model_construct()
+    config_error = _loaded_error or "Configuration error."
+    warnings.warn(config_error, RuntimeWarning, stacklevel=2)
+    settings = _InvalidSettings.model_construct()
+    object.__getattribute__(settings, "__dict__")["_config_error"] = config_error
 
 
 def reload_settings() -> Settings:
@@ -344,6 +361,8 @@ def reload_settings() -> Settings:
         config_error = err or "Configuration error."
         raise ValueError(config_error)
     config_error = None
+    settings_dict = object.__getattribute__(settings, "__dict__")
+    settings_dict.pop("_config_error", None)
     for field_name in Settings.model_fields:
         setattr(settings, field_name, getattr(fresh, field_name))
     return settings
