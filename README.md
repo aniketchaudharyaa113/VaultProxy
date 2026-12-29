@@ -705,6 +705,9 @@ PYTHONPATH=. python tests/test_leak_scenarios.py
 | `VISION_MAX_IMAGE_BYTES` | `5242880` | Maximum decoded image size in bytes (5MB) |
 | `VAULT_LOCALES` | `in,global` | Comma-separated detector locale packs (or `all`) |
 | `PRESIDIO_ENABLED` | `False` | Enable optional Microsoft Presidio detector backend |
+| `GLINER_ENABLED` | `False` | Enable optional local GLiNER name/address detector backend |
+| `GLINER_MODEL` | `urchade/gliner_multi-v2.1` | Hugging Face / local model ID for optional GLiNER backend |
+| `GLINER_THRESHOLD` | `0.5` | Confidence threshold `(0.0, 1.0]` for optional GLiNER spans |
 | `VAULT_ALLOWLIST_EXACT` | `""` | Comma-separated exact strings excluded from rule masking |
 | `VAULT_DENYLIST_EXACT` | `""` | Comma-separated exact strings always masked as `DENYLIST` |
 | `VAULT_TOOL_POLICY` | `""` | Tool-call restore gate (`all` or `allowlist`; empty defaults to `allowlist` in `production`, `all` with warning in `development`) |

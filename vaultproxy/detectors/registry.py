@@ -180,4 +180,12 @@ def run_rule_detectors(text: str, *, locales: str | None = None) -> list[Span]:
                 continue
             spans.append(p_span)
 
+    if settings.GLINER_ENABLED:
+        from vaultproxy.detectors.gliner_backend import run_gliner_detectors
+
+        for g_span in run_gliner_detectors(text):
+            if allowlist and text[g_span.start : g_span.end] in allowlist:
+                continue
+            spans.append(g_span)
+
     return spans

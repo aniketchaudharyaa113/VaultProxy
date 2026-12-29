@@ -53,6 +53,9 @@ pdf = [
 presidio = [
     "presidio-analyzer>=2.2.0",
 ]
+gliner = [
+    "gliner>=0.2.0",
+]
 # Requires Python 3.11-3.12 because it includes rapidocr-onnxruntime>=1.3.0.
 dev = [
     "pypdf>=4.0.0",

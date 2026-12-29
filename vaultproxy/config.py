@@ -74,8 +74,11 @@ class Settings(BaseSettings):
     VAULT_TOOL_POLICY: str = ""
     VAULT_TOOL_ALLOWLIST: str = ""
 
-    # Optional Presidio detector backend (default OFF; requires [presidio] extra)
+    # Optional Presidio / GLiNER detector backends (default OFF; require [presidio] / [gliner] extras)
     PRESIDIO_ENABLED: bool = False
+    GLINER_ENABLED: bool = False
+    GLINER_MODEL: str = "urchade/gliner_multi-v2.1"
+    GLINER_THRESHOLD: float = 0.5
 
     # Antardhan Vision Masking (default OFF)
     VISION_ENABLED: bool = False
@@ -205,6 +208,13 @@ class Settings(BaseSettings):
         if self.VAULT_TOOL_POLICY:
             return self.VAULT_TOOL_POLICY.strip().lower()
         return "allowlist" if self.VAULT_PROFILE.lower() == "production" else "all"
+
+    @field_validator("GLINER_THRESHOLD")
+    @classmethod
+    def validate_gliner_threshold(cls, v: float) -> float:
+        if not (0.0 < v <= 1.0):
+            raise ValueError("GLINER_THRESHOLD must be in (0.0, 1.0].")
+        return v
 
     @field_validator("VISION_MAX_IMAGE_BYTES")
     @classmethod
