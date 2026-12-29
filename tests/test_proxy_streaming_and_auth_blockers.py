@@ -127,7 +127,7 @@ def test_b3_build_upstream_url(base_url, endpoint, expected):
 def test_b4_concurrency_limit_held_during_stream():
     """B4: Concurrency semaphore slot must be unconditionally released when the
     streaming generator finishes (whether it completes normally or the client
-    disconnects).  The real-server tests in test_phase1a_extra.py verify 429-
+    disconnects).  The real-server tests in test_proxy_concurrency_and_auth_routes.py verify 429-
     during / 200-after end-to-end; this unit test checks the counter directly.
     """
     import vaultproxy.server as srv
