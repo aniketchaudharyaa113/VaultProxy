@@ -1,5 +1,4 @@
 import os
-import sys
 from urllib.parse import urlparse
 
 from pydantic import ValidationError, field_validator, model_validator
@@ -262,62 +261,75 @@ class Settings(BaseSettings):
         return self
 
 
-try:
-    settings = Settings()
-except ValidationError as exc:
+def format_config_error(exc: ValidationError) -> str:
+    """Format a Pydantic ``ValidationError`` into a single-line actionable error message."""
     err_str = str(exc)
     if "GEMMA_BACKEND='gemini' has been removed" in err_str:
-        sys.stderr.write(
+        return (
             "Configuration error: GEMMA_BACKEND='gemini' has been removed because it sent unmasked text to Google. "
             "Fix: set GEMMA_BACKEND=ollama (local) or GEMMA_BACKEND=off. "
-            "To use Gemini as your LLM provider, set UPSTREAM_BASE_URL to Gemini's OpenAI-compatible endpoint.\n"
+            "To use Gemini as your LLM provider, set UPSTREAM_BASE_URL to Gemini's OpenAI-compatible endpoint."
         )
-        sys.exit(1)
     if "Invalid GEMMA_BACKEND" in err_str:
         backend_val = os.getenv("GEMMA_BACKEND", "")
-        sys.stderr.write(
-            f"Configuration error: Invalid GEMMA_BACKEND '{backend_val}'. Allowed values are: off, ollama.\n"
+        return (
+            f"Configuration error: Invalid GEMMA_BACKEND '{backend_val}'. Allowed values are: off, ollama."
         )
-        sys.exit(1)
     if "Invalid VISION_OCR_BACKEND" in err_str:
         ocr_val = os.getenv("VISION_OCR_BACKEND", "")
-        sys.stderr.write(
-            f"Configuration error: Invalid VISION_OCR_BACKEND '{ocr_val}'. Allowed values are: auto, easyocr, rapidocr, tesseract.\n"
+        return (
+            f"Configuration error: Invalid VISION_OCR_BACKEND '{ocr_val}'. Allowed values are: auto, easyocr, rapidocr, tesseract."
         )
-        sys.exit(1)
     if "Invalid VISION_QR_POLICY" in err_str:
         qr_val = os.getenv("VISION_QR_POLICY", "")
-        sys.stderr.write(
-            f"Configuration error: Invalid VISION_QR_POLICY '{qr_val}'. Allowed values are: block, block_suspicious, redact.\n"
+        return (
+            f"Configuration error: Invalid VISION_QR_POLICY '{qr_val}'. Allowed values are: block, block_suspicious, redact."
         )
-        sys.exit(1)
     if "Invalid VAULT_TOOL_POLICY" in err_str:
         tool_policy_val = os.getenv("VAULT_TOOL_POLICY", "")
-        sys.stderr.write(
-            f"Configuration error: Invalid VAULT_TOOL_POLICY '{tool_policy_val}'. Allowed values are: all, allowlist.\n"
+        return (
+            f"Configuration error: Invalid VAULT_TOOL_POLICY '{tool_policy_val}'. Allowed values are: all, allowlist."
         )
-        sys.exit(1)
     if "VAULT_AUTH_HEADER" in err_str:
         hdr_val = os.getenv("VAULT_AUTH_HEADER", "")
-        sys.stderr.write(
+        return (
             f"Configuration error: Invalid VAULT_AUTH_HEADER '{hdr_val}'. "
-            "Choose a dedicated header such as 'x-vault-auth-token' (cannot be authorization, x-api-key, or api-key).\n"
+            "Choose a dedicated header such as 'x-vault-auth-token' (cannot be authorization, x-api-key, or api-key)."
         )
-        sys.exit(1)
     if "VAULT_AUTH_TOKEN" in err_str:
-        sys.stderr.write(
+        return (
             "Configuration error: VAULT_AUTH_TOKEN is required in production profile and must be at least 24 characters long. "
-            "Fix: run 'vaultproxy init' or set a strong VAULT_AUTH_TOKEN (>=24 chars) in your environment.\n"
+            "Fix: run 'vaultproxy init' or set a strong VAULT_AUTH_TOKEN (>=24 chars) in your environment."
         )
-        sys.exit(1)
     if "DEMO_MODE=true is refused" in err_str:
-        sys.stderr.write(
+        return (
             "Configuration error: DEMO_MODE=true is refused when VAULT_PROFILE=production. "
-            "Fix: set DEMO_MODE=false (or switch VAULT_PROFILE=development for local demos).\n"
+            "Fix: set DEMO_MODE=false (or switch VAULT_PROFILE=development for local demos)."
         )
-        sys.exit(1)
-    sys.stderr.write(f"Configuration error: {err_str}\n")
-    sys.exit(1)
+    return f"Configuration error: {err_str}"
+
+
+def load_settings(*, _env_file: str | None = ".env") -> tuple[Settings | None, str | None]:
+    """Load and validate ``Settings``, returning ``(settings, None)`` or ``(None, error_message)``.
+
+    Never calls ``sys.exit()`` so library callers, CLI entry points, and servers
+    decide how to handle configuration errors.
+    """
+    try:
+        return Settings(_env_file=_env_file), None  # type: ignore[call-arg]
+    except ValidationError as exc:
+        return None, format_config_error(exc)
+
+
+config_error: str | None = None
+_loaded_settings, _loaded_error = load_settings()
+if _loaded_settings is not None:
+    settings: Settings = _loaded_settings
+else:
+    config_error = _loaded_error
+    # Fall back to validated defaults so importing config never exits unexpectedly;
+    # CLI and server entry points check `config_error` and exit cleanly.
+    settings = Settings.model_construct()
 
 
 def reload_settings() -> Settings:
@@ -326,7 +338,12 @@ def reload_settings() -> Settings:
     Preserves the singleton object identity so modules that executed
     ``from vaultproxy.config import settings`` observe updated values.
     """
-    fresh = Settings()
+    global config_error
+    fresh, err = load_settings()
+    if err is not None or fresh is None:
+        config_error = err or "Configuration error."
+        raise ValueError(config_error)
+    config_error = None
     for field_name in Settings.model_fields:
         setattr(settings, field_name, getattr(fresh, field_name))
     return settings

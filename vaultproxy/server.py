@@ -13,7 +13,11 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from vaultproxy.config import build_upstream_url, settings
+from vaultproxy.config import build_upstream_url, config_error, settings
+
+if config_error is not None:
+    sys.stderr.write(f"{config_error}\n")
+    raise SystemExit(1)
 from vaultproxy.content_inspector import (
     UninspectableContentError,
     inspect_request_content,

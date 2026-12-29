@@ -67,7 +67,7 @@ def test_startup_rejects_invalid_tool_policy_cleanly() -> None:
     env = os.environ.copy()
     env["VAULT_TOOL_POLICY"] = "bogus"
     proc = subprocess.run(
-        [sys.executable, "-c", "import vaultproxy.config"],
+        [sys.executable, "-m", "vaultproxy", "doctor"],
         env=env,
         capture_output=True,
         text=True,

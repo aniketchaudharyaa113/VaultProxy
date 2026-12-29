@@ -1138,7 +1138,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 1
 
     if args.upstream or args.strict:
-        reload_settings()
+        try:
+            reload_settings()
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
 
     try:
         uvicorn.run(
@@ -1264,6 +1268,12 @@ def main(argv: list[str] | None = None) -> int:
     if not args.command:
         parser.print_help()
         return 0
+
+    import vaultproxy.config as _cfg
+
+    if _cfg.config_error is not None and args.command not in ("version", "init"):
+        print(_cfg.config_error, file=sys.stderr)
+        return 1
 
     if args.command == "version":
         return cmd_version()

@@ -40,10 +40,16 @@ def test_b14_invalid_gemma_backend_no_traceback():
     """Starting with an unknown or removed GEMMA_BACKEND prints readable error without traceback."""
     cmd = [
         sys.executable,
-        "-c",
-        "import os; os.environ['GEMMA_BACKEND'] = 'invalid_backend'; import vaultproxy.config",
+        "-m",
+        "vaultproxy",
+        "doctor",
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    res = subprocess.run(
+        cmd,
+        env={**__import__("os").environ, "GEMMA_BACKEND": "invalid_backend"},
+        capture_output=True,
+        text=True,
+    )
     assert res.returncode != 0
     assert "Traceback" not in (res.stdout + res.stderr)
     output = res.stdout + res.stderr
@@ -52,12 +58,12 @@ def test_b14_invalid_gemma_backend_no_traceback():
         assert allowed in output
     assert "gemini" not in output.lower()
 
-    cmd_gem = [
-        sys.executable,
-        "-c",
-        "import os; os.environ['GEMMA_BACKEND'] = 'gemini'; import vaultproxy.config",
-    ]
-    res_gem = subprocess.run(cmd_gem, capture_output=True, text=True)
+    res_gem = subprocess.run(
+        cmd,
+        env={**__import__("os").environ, "GEMMA_BACKEND": "gemini"},
+        capture_output=True,
+        text=True,
+    )
     assert res_gem.returncode != 0
     gem_out = res_gem.stdout + res_gem.stderr
     assert "Traceback" not in gem_out
