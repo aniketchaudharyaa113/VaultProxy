@@ -39,9 +39,9 @@ Slowest tests (top 10):
 | 1.1 Secrets in JSON and code | DONE | c887f16 | 5/5 new + 58 related pass; ruff/mypy ok | Uses `sensitive_value_span`, schema-skip, quoted k/v, JS `const`/`let`/`var` |
 | 1.2 Code false positives | DONE | 4ad8ce1 | 59/59 pass; ruff/mypy ok | Skips unquoted code expressions; keeps quoted literals, `.env`, known tokens |
 | 1.3 Ignored CLI flags | DONE | 9d24563 | 25/25 pass; ruff/mypy ok | Added `reload_settings()` updating singleton in place + env for workers |
-| 1.4 Scanner coverage | DONE | committing | 32/32 pass; ruff/mypy ok | Added 15 source/text exts, binary skip, `.vaultproxyignore`, skipped report, 0-file warn |
-| 1.5 ReDoS | IN_PROGRESS | - | - | Writing 256 KB adversarial suite across all detectors |
-| 1.6 Agent content blocks | PENDING | - | - | Reproduced: `server_tool_use` and `web_search_tool_result` omitted/blocked |
+| 1.4 Scanner coverage | DONE | 82126bd | 32/32 pass; ruff/mypy ok | Added 15 source/text exts, binary skip, `.vaultproxyignore`, skipped report, 0-file warn |
+| 1.5 ReDoS | DONE | committing | 41/41 pass; ruff/mypy ok | `a.*16000`: 7.151s -> 32.57ms; 256 KB adversarial all <330ms; PEM scan made linear |
+| 1.6 Agent content blocks | IN_PROGRESS | - | - | Verifying exact Anthropic & OpenAI block types and opaque/encrypted fields |
 | 1.7 Remote SLM leak | PENDING | - | - | Reproduced: `GEMMA_BACKEND=gemini` accepted |
 | 1.8 Client authentication | PENDING | - | - | Reproduced: `authorization`/`x-api-key` not in allowlist |
 | 1.9 Gateway compatibility | PENDING | - | - | Reproduced: `/v1/messages/count_tokens` missing |

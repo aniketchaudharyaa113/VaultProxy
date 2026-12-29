@@ -9,7 +9,7 @@ UPI_HANDLES = (
     r"|jupiteraxis|freecharge|postbank|waaxis|wahdfcbank|waicici|wasbi"
 )
 UPI_REGEX = re.compile(
-    rf"\b[a-zA-Z0-9._-]+@({UPI_HANDLES})(?!\.[a-zA-Z0-9])\b",
+    rf"(?<![a-zA-Z0-9._-])[a-zA-Z0-9._-]+@({UPI_HANDLES})(?!\.[a-zA-Z0-9])\b",
     re.IGNORECASE,
 )
 

@@ -47,16 +47,22 @@ AZURE_CONN_STRING_REGEX = re.compile(
 )
 
 # Infrastructure & Private Keys
+_PEM_BEGIN_RE = re.compile(
+    r"-----BEGIN ((?:[A-Z0-9_\- ]+ )?PRIVATE KEY(?: BLOCK)?)-----"
+)
+_PEM_END_RE = re.compile(
+    r"-----END ((?:[A-Z0-9_\- ]+ )?PRIVATE KEY(?: BLOCK)?)-----"
+)
 PRIVATE_KEY_REGEX = re.compile(
     r"-----BEGIN (?:[A-Z0-9_\- ]+ )?PRIVATE KEY(?: BLOCK)?-----"
-    r"[\s\S]*?"
+    r"(?:(?!-----BEGIN )[\s\S])*?"
     r"-----END (?:[A-Z0-9_\- ]+ )?PRIVATE KEY(?: BLOCK)?-----"
 )
 OPENSSH_KEY_REGEX = re.compile(
-    r"-----BEGIN OPENSSH PRIVATE KEY-----[\s\S]*?-----END OPENSSH PRIVATE KEY-----"
+    r"-----BEGIN OPENSSH PRIVATE KEY-----(?:(?!-----BEGIN )[\s\S])*?-----END OPENSSH PRIVATE KEY-----"
 )
 PGP_PRIVATE_KEY_REGEX = re.compile(
-    r"-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?-----END PGP PRIVATE KEY BLOCK-----"
+    r"-----BEGIN PGP PRIVATE KEY BLOCK-----(?:(?!-----BEGIN )[\s\S])*?-----END PGP PRIVATE KEY BLOCK-----"
 )
 
 # Database & Cache Connection Strings
@@ -474,6 +480,32 @@ def _detect_quoted_and_js_secrets(text: str) -> list[Span]:
     return spans
 
 
+def _detect_pem_private_keys(text: str) -> list[Span]:
+    """Detect PEM/OpenSSH/PGP private key blocks in guaranteed linear time."""
+    if "-----BEGIN " not in text or "-----END " not in text:
+        return []
+    spans: list[Span] = []
+    pos = 0
+    while True:
+        m_begin = _PEM_BEGIN_RE.search(text, pos)
+        if m_begin is None:
+            break
+        m_end = _PEM_END_RE.search(text, m_begin.end())
+        if m_end is None:
+            break
+        spans.append(
+            Span(
+                start=m_begin.start(),
+                end=m_end.end(),
+                type="SECRET",
+                source="rule",
+                score=1.0,
+            )
+        )
+        pos = m_end.end()
+    return spans
+
+
 def detect_secrets(text: str) -> list[Span]:
     """Run all secrets detectors on text: tokens, keys, certs, DB URIs, and
     .env lines."""
@@ -508,9 +540,6 @@ def detect_secrets(text: str) -> list[Span]:
         GROQ_API_KEY_REGEX,
         XAI_API_KEY_REGEX,
         AZURE_CONN_STRING_REGEX,
-        PRIVATE_KEY_REGEX,
-        OPENSSH_KEY_REGEX,
-        PGP_PRIVATE_KEY_REGEX,
         CONNECTION_STRING_REGEX,
     )
 
@@ -525,6 +554,8 @@ def detect_secrets(text: str) -> list[Span]:
                     score=1.0,
                 )
             )
+
+    spans.extend(_detect_pem_private_keys(text))
 
     # 2. Bearer Authorization Tokens (mask token part only)
     for match in BEARER_TOKEN_REGEX.finditer(text):
