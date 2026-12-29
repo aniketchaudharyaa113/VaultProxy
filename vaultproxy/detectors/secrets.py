@@ -75,8 +75,60 @@ AWS_SECRET_KEY_REGEX = re.compile(
 
 # Environment Variable & DevOps Config Key-Value Line Pattern
 ENV_LINE_REGEX = re.compile(
-    r"(?m)^(?P<prefix>[ \t]*(?:export[ \t]+|ENV[ \t]+)?(?P<key>[A-Za-z_][A-Za-z0-9_]*)[ \t]*[:=][ \t]*)(?P<val>[^\r\n]*)"
+    r"(?m)^(?P<prefix>[ \t]*(?:export[ \t]+|ENV[ \t]+)?(?P<key>[A-Za-z_][A-Za-z0-9_]*)[ \t]*(?P<sep>[:=])[ \t]*)(?P<val>[^\r\n]*)"
 )
+
+_CODE_KEYWORD_PREFIX_RE = re.compile(
+    r"^(?:lambda\s+|await\s+|async\s+|new\s+|typeof\s+|function\s+|yield\s+|return\s+|not\s+|if\s+|"
+    r"(?:self|this|super|cls|os|sys|process|request|req|response|res|ssl)\.)"
+)
+_CALL_EXPR_RE = re.compile(
+    r"^[A-Za-z_$][A-Za-z0-9_$.]*\([^\r\n]*\)(?:\.[A-Za-z_$][A-Za-z0-9_$]*\([^\r\n]*\))*;?$"
+)
+_SUBSCRIPT_EXPR_RE = re.compile(
+    r"^[A-Za-z_$][A-Za-z0-9_$.]*\[[^\r\n]*\](?:\.[A-Za-z_$][A-Za-z0-9_$.[\]]*)*;?$"
+)
+_DOTTED_ATTR_RE = re.compile(
+    r"^(?:[A-Za-z_$][A-Za-z0-9_$]*\.)+[A-Za-z_$][A-Za-z0-9_$]*;?$"
+)
+_OPERATOR_EXPR_RE = re.compile(
+    r"(?:\s+(?:or|and|if|else|\?\?|\|\||&&|=>|\+|-|\*|/)\s+)"
+)
+_TYPE_ANNOTATION_RE = re.compile(
+    r"^(?:(?:Optional|Union|List|Dict|Tuple|Set|Sequence|Mapping|Iterable|Callable|Literal|Annotated|list|dict|tuple|set|frozenset)\[[^\r\n]+\]"
+    r"|str|int|float|bool|bytes|bytearray|object|Any|None|string|number|boolean|unknown|never|void|bigint|symbol)"
+    r"(?:\s*\|\s*(?:None|str|int|float|bool|bytes|Any|null|undefined|string|number))?\s*,?$"
+)
+
+
+def _is_code_expression(key: str, val: str, sep: str) -> bool:
+    """Return True if an unquoted assignment RHS is clearly a code expression."""
+    v = val.strip()
+    if not v:
+        return False
+    v_no_semi = v[:-1].rstrip() if v.endswith(";") else v
+    if not v_no_semi:
+        return False
+
+    if _CODE_KEYWORD_PREFIX_RE.match(v_no_semi):
+        return True
+    if _CALL_EXPR_RE.match(v):
+        return True
+    if _SUBSCRIPT_EXPR_RE.match(v):
+        return True
+    if not key.isupper() and _DOTTED_ATTR_RE.match(v):
+        return True
+    if sep == ":" and _TYPE_ANNOTATION_RE.match(v_no_semi):
+        return True
+    if _OPERATOR_EXPR_RE.search(v_no_semi):
+        return True
+    if (
+        (v_no_semi.startswith("(") and v_no_semi.endswith(")"))
+        or (v_no_semi.startswith("[") and v_no_semi.endswith("]"))
+        or (v_no_semi.startswith("{") and v_no_semi.endswith("}"))
+    ) and (len(v_no_semi) == 2 or any(ch in v_no_semi for ch in (",", ":")) or " for " in v_no_semi):
+        return True
+    return False
 
 # Quoted key/value pairs in JSON, Python dicts, JS objects, logs (linear unrolled escape loops)
 QUOTED_KV_DOUBLE_REGEX = re.compile(
@@ -358,16 +410,19 @@ def _detect_env_line_secrets(text: str) -> list[Span]:
             bearer_offset = len("bearer ")
             val_clean = val_clean[bearer_offset:]
 
-        if val_clean.strip().lower() not in TRIVIAL_CONFIG_VALUES:
-            spans.append(
-                Span(
-                    start=val_start_in_text + leading_ws + bearer_offset,
-                    end=val_start_in_text + leading_ws + bearer_offset + len(val_clean),
-                    type="SECRET",
-                    source="rule",
-                    score=1.0,
-                )
+        if val_clean.strip().lower() in TRIVIAL_CONFIG_VALUES:
+            continue
+        if bearer_offset == 0 and _is_code_expression(key, val_clean, match.group("sep")):
+            continue
+        spans.append(
+            Span(
+                start=val_start_in_text + leading_ws + bearer_offset,
+                end=val_start_in_text + leading_ws + bearer_offset + len(val_clean),
+                type="SECRET",
+                source="rule",
+                score=1.0,
             )
+        )
 
     return spans
 
