@@ -104,8 +104,9 @@ class StreamRestorer:
         if last_bracket != -1:
             closing_bracket = self.buffer.find("]", last_bracket)
             if closing_bracket == -1:
+                max_hold = max((len(t) for t in self.vault.token_to_value), default=0)
                 held_len = len(self.buffer) - last_bracket
-                if held_len <= 24:
+                if held_len <= max_hold:
                     to_process = self.buffer[:last_bracket]
                     self.buffer = self.buffer[last_bracket:]
                     emitted = self._restore(to_process)
