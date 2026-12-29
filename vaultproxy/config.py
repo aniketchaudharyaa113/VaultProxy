@@ -87,6 +87,7 @@ class Settings(BaseSettings):
     VAULT_TRUSTED_DESTINATIONS_FILE: str = ""
     VAULT_TRUSTED_DESTINATIONS_JSON: str = ""
     VAULT_DESTINATION_RESTORE_TRUSTED: bool = False
+    VAULT_DESTINATION_STRICT_ARGS: bool = False
 
     # Optional Presidio / GLiNER detector backends (default OFF; require [presidio] / [gliner] extras)
     PRESIDIO_ENABLED: bool = False
