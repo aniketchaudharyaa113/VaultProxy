@@ -38,9 +38,9 @@ Slowest tests (top 10):
 | 0. Baseline | DONE | pending | ruff/mypy/847 pytest pass | Repro confirmed all 11 Phase 1 findings |
 | 1.1 Secrets in JSON and code | DONE | c887f16 | 5/5 new + 58 related pass; ruff/mypy ok | Uses `sensitive_value_span`, schema-skip, quoted k/v, JS `const`/`let`/`var` |
 | 1.2 Code false positives | DONE | 4ad8ce1 | 59/59 pass; ruff/mypy ok | Skips unquoted code expressions; keeps quoted literals, `.env`, known tokens |
-| 1.3 Ignored CLI flags | DONE | committing | 25/25 pass; ruff/mypy ok | Added `reload_settings()` updating singleton in place + env for workers |
-| 1.4 Scanner coverage | IN_PROGRESS | - | - | Writing tests for source types, binaries, `.vaultproxyignore`, skipped, zero-file warn |
-| 1.5 ReDoS | PENDING | - | - | Reproduced: 7.151s on `"a." * 16000` (`in:UPI_ID` 7.082s, `global:EMAIL` 1.311s) |
+| 1.3 Ignored CLI flags | DONE | 9d24563 | 25/25 pass; ruff/mypy ok | Added `reload_settings()` updating singleton in place + env for workers |
+| 1.4 Scanner coverage | DONE | committing | 32/32 pass; ruff/mypy ok | Added 15 source/text exts, binary skip, `.vaultproxyignore`, skipped report, 0-file warn |
+| 1.5 ReDoS | IN_PROGRESS | - | - | Writing 256 KB adversarial suite across all detectors |
 | 1.6 Agent content blocks | PENDING | - | - | Reproduced: `server_tool_use` and `web_search_tool_result` omitted/blocked |
 | 1.7 Remote SLM leak | PENDING | - | - | Reproduced: `GEMMA_BACKEND=gemini` accepted |
 | 1.8 Client authentication | PENDING | - | - | Reproduced: `authorization`/`x-api-key` not in allowlist |

@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import fnmatch
 import os
 import secrets
 import socket
@@ -354,13 +355,64 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_ignore_patterns(ignore_file: Path) -> list[str]:
+    if not ignore_file.is_file():
+        return []
+    patterns: list[str] = []
+    try:
+        for raw_line in ignore_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            patterns.append(line)
+    except OSError:
+        return []
+    return patterns
+
+
+def _match_ignore_pattern(rel_posix: str, is_dir: bool, pattern: str) -> bool:
+    dir_only = pattern.endswith("/")
+    pat = pattern.rstrip("/")
+    if not pat:
+        return False
+    if dir_only and not is_dir:
+        # Also ignore files nested underneath an ignored directory pattern.
+        parts = rel_posix.split("/")[:-1]
+        return any(
+            fnmatch.fnmatch(seg, pat) or fnmatch.fnmatch("/".join(parts[: i + 1]), pat)
+            for i, seg in enumerate(parts)
+        )
+    rel_norm = rel_posix.lstrip("./")
+    basename = rel_norm.rsplit("/", 1)[-1]
+    pat_norm = pat.lstrip("/")
+    if "/" in pat_norm:
+        return fnmatch.fnmatch(rel_norm, pat_norm)
+    return fnmatch.fnmatch(basename, pat_norm)
+
+
+def _is_ignored_path(rel_posix: str, is_dir: bool, patterns: list[str]) -> bool:
+    ignored = False
+    for pat in patterns:
+        negated = pat.startswith("!")
+        body = pat[1:] if negated else pat
+        if body and _match_ignore_pattern(rel_posix, is_dir, body):
+            ignored = not negated
+    return ignored
+
+
+def _is_binary_bytes(sample: bytes) -> bool:
+    return b"\x00" in sample
+
+
 def cmd_scan(args: argparse.Namespace) -> int:
     raw_paths = getattr(args, "paths", None)
     if not raw_paths:
         raw_paths = [getattr(args, "path", ".")]
 
     files_to_scan: list[Path] = []
+    skipped_files: list[dict[str, str]] = []
     seen_files: set[Path] = set()
+    max_scan_bytes = 1048576
 
     ignore_dirs = {
         ".git",
@@ -390,8 +442,25 @@ def cmd_scan(args: argparse.Namespace) -> int:
         ".sh",
         ".bash",
         ".zsh",
+        ".py",
+        ".js",
+        ".ts",
+        ".jsx",
+        ".tsx",
+        ".go",
+        ".java",
+        ".rb",
+        ".php",
+        ".rs",
+        ".cs",
+        ".md",
+        ".csv",
+        ".sql",
+        ".log",
     )
     scan_filenames = {"Dockerfile", "docker-compose.yml", "Podfile"}
+
+    cwd_patterns = _load_ignore_patterns(Path.cwd() / ".vaultproxyignore")
 
     for p_str in raw_paths:
         scan_target = Path(p_str)
@@ -400,41 +469,90 @@ def cmd_scan(args: argparse.Namespace) -> int:
             return 1
 
         if scan_target.is_file():
+            try:
+                rel_posix = scan_target.resolve().relative_to(Path.cwd().resolve()).as_posix()
+            except ValueError:
+                rel_posix = scan_target.name
+            if cwd_patterns and _is_ignored_path(rel_posix, False, cwd_patterns):
+                skipped_files.append({"path": str(scan_target), "reason": "ignored"})
+                continue
+            try:
+                if scan_target.stat().st_size > max_scan_bytes:
+                    skipped_files.append({"path": str(scan_target), "reason": "too_large"})
+                    continue
+            except OSError:
+                skipped_files.append({"path": str(scan_target), "reason": "unreadable"})
+                continue
             resolved = scan_target.resolve()
             if resolved not in seen_files:
                 seen_files.add(resolved)
                 files_to_scan.append(scan_target)
         else:
+            root_patterns = _load_ignore_patterns(scan_target / ".vaultproxyignore")
+            active_patterns = root_patterns if root_patterns else cwd_patterns
             for root, dirs, files in os.walk(scan_target):
-                dirs[:] = [d for d in dirs if d not in ignore_dirs]
+                root_path = Path(root)
+                kept_dirs: list[str] = []
+                for d in dirs:
+                    if d in ignore_dirs:
+                        continue
+                    rel_dir = (root_path / d).relative_to(scan_target).as_posix()
+                    if active_patterns and _is_ignored_path(rel_dir, True, active_patterns):
+                        skipped_files.append({"path": str(root_path / d), "reason": "ignored"})
+                        continue
+                    kept_dirs.append(d)
+                dirs[:] = kept_dirs
+
                 for file in files:
-                    p = Path(root) / file
-                    if (
+                    p = root_path / file
+                    if not (
                         file.startswith(".env")
                         or file.endswith(scan_extensions)
                         or file in scan_filenames
                     ):
-                        try:
-                            if p.stat().st_size <= 1048576:
-                                resolved = p.resolve()
-                                if resolved not in seen_files:
-                                    seen_files.add(resolved)
-                                    files_to_scan.append(p)
-                        except OSError:
-                            pass
+                        continue
+                    rel_file = p.relative_to(scan_target).as_posix()
+                    if active_patterns and _is_ignored_path(rel_file, False, active_patterns):
+                        skipped_files.append({"path": str(p), "reason": "ignored"})
+                        continue
+                    try:
+                        if p.stat().st_size > max_scan_bytes:
+                            skipped_files.append({"path": str(p), "reason": "too_large"})
+                            continue
+                        resolved = p.resolve()
+                        if resolved not in seen_files:
+                            seen_files.add(resolved)
+                            files_to_scan.append(p)
+                    except OSError:
+                        skipped_files.append({"path": str(p), "reason": "unreadable"})
 
+    scanned_count = 0
     total_findings: dict[str, dict[str, int]] = {}
     total_entities_count = 0
 
     for file_path in files_to_scan:
         try:
-            content = file_path.read_text(encoding="utf-8", errors="ignore")
-        except (OSError, UnicodeError) as exc:
+            raw_bytes = file_path.read_bytes()
+        except OSError as exc:
             print(
                 f"{_tag('WARN', use_stderr=True)} Skipping unreadable file {file_path} ({type(exc).__name__}).",
                 file=sys.stderr,
             )
+            skipped_files.append({"path": str(file_path), "reason": "unreadable"})
             continue
+        if _is_binary_bytes(raw_bytes[:8192]):
+            skipped_files.append({"path": str(file_path), "reason": "binary"})
+            continue
+        try:
+            content = raw_bytes.decode("utf-8", errors="ignore")
+        except UnicodeError as exc:
+            print(
+                f"{_tag('WARN', use_stderr=True)} Skipping unreadable file {file_path} ({type(exc).__name__}).",
+                file=sys.stderr,
+            )
+            skipped_files.append({"path": str(file_path), "reason": "unreadable"})
+            continue
+        scanned_count += 1
         if not content.strip():
             continue
         vault = RequestVault()
@@ -447,16 +565,32 @@ def cmd_scan(args: argparse.Namespace) -> int:
     if getattr(args, "json", False):
         import json as _json
 
-        output_data = {
-            "files_scanned": len(files_to_scan),
+        output_data: dict[str, object] = {
+            "files_scanned": scanned_count,
             "files_with_findings": len(total_findings),
             "total_entities": total_entities_count,
+            "skipped_count": len(skipped_files),
+            "skipped_files": skipped_files,
             "findings": total_findings,
         }
+        if scanned_count == 0:
+            output_data["warning"] = "no_files_scanned"
         print(_json.dumps(output_data, indent=2))
     else:
-        print(f"=== VaultProxy Scan ({len(files_to_scan)} files scanned) ===")
-        if total_findings:
+        print(f"=== VaultProxy Scan ({scanned_count} files scanned) ===")
+        if skipped_files:
+            reason_counts: dict[str, int] = {}
+            for item in skipped_files:
+                r = item["reason"]
+                reason_counts[r] = reason_counts.get(r, 0) + 1
+            reason_summary = ", ".join(f"{k}: {v}" for k, v in sorted(reason_counts.items()))
+            print(f"[INFO] Skipped {len(skipped_files)} path(s) ({reason_summary}).")
+        if scanned_count == 0:
+            print(
+                f"{_tag('WARN')} No files were scanned. "
+                "(Check target path, supported extensions, or .vaultproxyignore.)"
+            )
+        elif total_findings:
             print(f"[WARN] Sensitive entities found in {len(total_findings)} file(s):")
             for fpath, counts in sorted(total_findings.items()):
                 summary = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items()))
