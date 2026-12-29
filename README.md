@@ -304,16 +304,6 @@ Note: `vaultproxy check --file <path>` reads **text files only, not PDFs**. For 
 
 The demo uses a **bundled mock upstream server** (`demo/mock_upstream.py`) that simply echoes back what VaultProxy sent it. **The mock upstream is NOT a real AI** — it never sends your data anywhere and lets you see with your own eyes what an AI provider would receive.
 
-### Watch the Demo
-
-[![VaultProxy Workbench demo preview — themes, image masking, PDF redaction, and live text proxy](https://raw.githubusercontent.com/aniketchaudharyaa113/VaultProxy/main/docs/videos/vaultproxy-demo-preview.gif)](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/videos/vaultproxy-demo.mp4)
-
-**[Watch / download the full demo video (MP4, 2:01, 4.2 MB, silent)](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/videos/vaultproxy-demo.mp4)** — recorded locally against the mock upstream (not a real AI) using synthetic/mock test documents only:
-- `0:00` — Workbench UI and theme switcher (`Espresso` → `Forest`)
-- `0:14` — Image masking on a synthetic PAN mockup (`[PAN_1]`, `[NAME_1]`, `[NAME_2]`, `[DOB_1]`, `[SIGNATURE_1]`, `[QR_1]`, `[EMAIL_1]`)
-- `0:45` — Scanned mock verification PDF redaction and flattened redacted PDF download (`213 KB`)
-- `1:31` — Opened redacted PDF preview and **Live Text Proxy** (`Loan PII` preset masked and restored)
-
 ### 1. Clone and install (with your venv active)
 
 ```bash
@@ -663,8 +653,8 @@ Summary: **6/6 PASS** (`STRICT_MODE=true`, `NON_TEXT_POLICY=block`, `GEMMA_BACKE
 - **Route x content-type x mode leak matrix** ([`docs/LEAK_MATRIX.md`](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/LEAK_MATRIX.md)): **96/96 PASS** across `chat`, `responses`, `messages`, and `azure` x 8 content types (`text`, `image`, `pdf`, `text_file`, `binary_file`, `audio`, `tool_result`, `unknown_type`) x `default`/`strict`/`production` with `VISION_ENABLED=true`.
 - **Chat channel x entity leak matrix** ([`docs/LEAK_MATRIX.md`](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/docs/LEAK_MATRIX.md)): **124 PASS, 0 MISS, 2 N/A** on synthetic data (covers images on `chat` only).
 - **Text rules benchmarks** (`bench/run.py`, synthetic datasets): Generated (`N=40`) 100.00% F1 (`0.17 ms`); Held-Out v1 (`N=5`, too small to generalize) 100.00% F1 (`0.08 ms`); Challenging v2 (`N=40`) 100.00% F1 (`0.07 ms`); Extended v3 (`N=26`) 100.00% F1 (`0.05 ms`).
-- **Worldwide packs** ([`bench/WORLDWIDE_RESULTS.md`](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/bench/WORLDWIDE_RESULTS.md)): 52 synthetic positives, 44 hard negatives.
-- **Vision benchmarks**: upright synthetic `SAMPLE` docs ([`bench/VISION_RESULTS.md`](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/bench/VISION_RESULTS.md), `N=30`) and degraded images ([`bench/VISION_DEGRADED_RESULTS.md`](https://github.com/aniketchaudharyaa113/VaultProxy/blob/main/bench/VISION_DEGRADED_RESULTS.md), `N=30`).
+- **Worldwide packs** (`python bench/worldwide_eval.py`): 52 synthetic positives, 44 hard negatives.
+- **Vision benchmarks** (`python bench/run.py --vision` and `python bench/vision_degraded_run.py`): upright and degraded synthetic `SAMPLE` docs (`N=30` each). Generated result files are gitignored rather than committed in-tree.
 
 Reproduce from a clone:
 

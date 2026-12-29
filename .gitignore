@@ -35,3 +35,12 @@ dist/
 .vscode/
 .worktrees/
 node_modules/
+
+# Generated benchmark outputs (regenerate via bench/*.py)
+bench/out/
+bench/results.json
+bench/vision_results.json
+bench/RESULTS.md
+bench/VISION_RESULTS.md
+bench/VISION_DEGRADED_RESULTS.md
+bench/WORLDWIDE_RESULTS.md

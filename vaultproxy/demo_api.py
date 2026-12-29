@@ -456,7 +456,12 @@ async def demo_benchmark(request: Request) -> dict[str, Any]:
     if out:
         return out
 
-    return {"error": "Benchmark results not found. Run benchmark script first."}
+    return {
+        "error": (
+            "Benchmark results not found. Run `python bench/run.py` and "
+            "`python bench/run.py --vision` to generate local snapshots."
+        )
+    }
 
 
 __all__ = [

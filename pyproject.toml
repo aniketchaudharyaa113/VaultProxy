@@ -102,10 +102,6 @@ include = ["vaultproxy*"]
     "demo/vision_samples/02_sample_aadhaar_card.png",
     "demo/vision_samples/03_sample_qr_injection.png",
 ]
-"share/vaultproxy/bench" = [
-    "bench/results.json",
-    "bench/vision_results.json",
-]
 
 [tool.ruff]
 line-length = 88

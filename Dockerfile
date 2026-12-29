@@ -17,7 +17,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml README.md ./
 COPY vaultproxy/ ./vaultproxy/
 COPY demo/ ./demo/
-COPY bench/ ./bench/
 
 RUN pip install --no-cache-dir --upgrade pip && \
     pip wheel --no-cache-dir --wheel-dir /build/wheels "."
@@ -33,7 +32,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml README.md ./
 COPY vaultproxy/ ./vaultproxy/
 COPY demo/ ./demo/
-COPY bench/ ./bench/
 
 RUN pip install --no-cache-dir --upgrade pip && \
     pip wheel --no-cache-dir --wheel-dir /build/wheels ".[vision]"
@@ -49,7 +47,6 @@ RUN groupadd -g 10001 vaultproxy && \
     useradd -u 10001 -g vaultproxy -s /bin/bash -m vaultproxy
 
 COPY --chown=vaultproxy:vaultproxy demo/ ./demo/
-COPY --chown=vaultproxy:vaultproxy bench/ ./bench/
 
 EXPOSE 8000
 
@@ -100,7 +97,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml README.md ./
 COPY vaultproxy/ ./vaultproxy/
 COPY demo/ ./demo/
-COPY bench/ ./bench/
 
 ARG INSTALL_VISION=true
 
