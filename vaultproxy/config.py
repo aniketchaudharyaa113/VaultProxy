@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     VAULT_ALLOWLIST_EXACT: str = ""
     VAULT_DENYLIST_EXACT: str = ""
 
+    # Keep exact generic RFC 2606 doc emails and RFC 5737/3849 doc IPs unmasked by default.
+    # Real-looking local parts (e.g. alice@example.com) and non-doc IPs stay masked.
+    VAULT_KEEP_DOC_EXAMPLES: bool = True
+
     # Opt-in in-memory guard for user-supplied secret values (e.g. .env path)
     VAULT_KNOWN_SECRETS_FILE: str = ""
     VAULT_KNOWN_SECRETS_MIN_LEN: int = 8

@@ -19,12 +19,13 @@ def test_top_level_exports_and_mask_restore_roundtrip() -> None:
     assert vaultproxy.restore is restore
     assert vaultproxy.mask_image is mask_image
 
-    text = "PAN ABCPB1234F, email alice.tester@example.com, IP 203.0.113.42"
+    # Non-doc IP (203.0.113.42 is RFC 5737 doc range kept when VAULT_KEEP_DOC_EXAMPLES=True).
+    text = "PAN ABCPB1234F, email alice.tester@example.com, IP 198.18.42.19"
     masked, vault = mask(text)
     assert isinstance(vault, RequestVault)
     assert "ABCPB1234F" not in masked
     assert "alice.tester@example.com" not in masked
-    assert "203.0.113.42" not in masked
+    assert "198.18.42.19" not in masked
     assert "[PAN_1]" in masked
     assert "[EMAIL_1]" in masked
     assert "[IPV4_1]" in masked

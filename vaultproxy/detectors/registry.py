@@ -12,6 +12,7 @@ from importlib.metadata import entry_points
 from vaultproxy.config import settings
 from vaultproxy.detectors import Span
 from vaultproxy.detectors.base import DetectorSpec, parse_locales, run_detector
+from vaultproxy.detectors.email import is_generic_doc_email
 from vaultproxy.detectors.encoded import (
     detect_encoded_mirrors,
     detect_encoded_secrets,
@@ -27,7 +28,11 @@ from vaultproxy.detectors.packs.ca import CA_DETECTORS
 from vaultproxy.detectors.packs.cn import CN_DETECTORS
 from vaultproxy.detectors.packs.es import ES_DETECTORS
 from vaultproxy.detectors.packs.eu import EU_DETECTORS
-from vaultproxy.detectors.packs.global_pack import GLOBAL_DETECTORS
+from vaultproxy.detectors.packs.global_pack import (
+    GLOBAL_DETECTORS,
+    is_doc_ipv4,
+    is_doc_ipv6,
+)
 from vaultproxy.detectors.packs.india import INDIA_DETECTORS
 from vaultproxy.detectors.packs.sg import SG_DETECTORS
 from vaultproxy.detectors.packs.uk import UK_DETECTORS
@@ -79,6 +84,8 @@ def _detection_cache_key(text: str, locales_raw: str) -> str:
     h.update(settings.VAULT_ALLOWLIST_EXACT.encode("utf-8"))
     h.update(b"\x00")
     h.update(settings.VAULT_DENYLIST_EXACT.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(b"1" if settings.VAULT_KEEP_DOC_EXAMPLES else b"0")
     h.update(b"\x00")
     h.update(known_secrets_cache_tag().encode("utf-8"))
     h.update(b"\x00")
@@ -248,16 +255,25 @@ def run_rule_detectors(text: str, *, locales: str | None = None) -> list[Span]:
             )
 
     allowlist = set(_parse_exact_list(settings.VAULT_ALLOWLIST_EXACT))
+    keep_docs = settings.VAULT_KEEP_DOC_EXAMPLES
     spans: list[Span] = []
     for raw_span in raw_spans:
         mapped_span = normalized.map_span(raw_span)
         if mapped_span is None:
             continue
+        norm_slice = normalized_text[raw_span.start : raw_span.end]
+        orig_slice = text[mapped_span.start : mapped_span.end]
+        if keep_docs and orig_slice == norm_slice and orig_slice.isascii():
+            # Only exempt literal ASCII documentation placeholders — never homoglyphs,
+            # fullwidth forms, or zero-width-interrupted spoofing attempts.
+            if raw_span.type == "EMAIL" and is_generic_doc_email(orig_slice):
+                continue
+            if raw_span.type == "IPV4" and is_doc_ipv4(orig_slice):
+                continue
+            if raw_span.type == "IPV6" and is_doc_ipv6(orig_slice):
+                continue
         if allowlist:
-            if (
-                normalized_text[raw_span.start : raw_span.end] in allowlist
-                or text[mapped_span.start : mapped_span.end] in allowlist
-            ):
+            if norm_slice in allowlist or orig_slice in allowlist:
                 continue
         spans.append(mapped_span)
 

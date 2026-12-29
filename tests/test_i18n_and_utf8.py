@@ -71,11 +71,11 @@ def test_python_text_io_specifies_utf8_encoding() -> None:
 
 def test_utf8_multilingual_and_rtl_roundtrip() -> None:
     sample = (
-        "مرحبا email: user@example.com | שלום | नमस्ते | বাংলা | 日本語 | 🔐 "
+        "مرحبا email: alice@example.com | שלום | नमस्ते | বাংলা | 日本語 | 🔐 "
         "token: " + "ghp_" + "A" * 36
     )
     masked, vault = mask(sample)
-    assert "user@example.com" not in masked
+    assert "alice@example.com" not in masked
     assert "مرحبا" in masked
     assert "שלום" in masked
     assert "नमस्ते" in masked

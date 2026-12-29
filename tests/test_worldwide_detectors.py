@@ -76,14 +76,16 @@ def test_global_pack_detectors() -> None:
     assert "MOBILE" in _types("Call +91 98765 43210", "in,global")
     assert "PHONE_E164" not in _types("Ref +0123456789", "global")
 
-    # IPv4 / IPv6 / MAC
-    assert "IPV4" in _types("Client IP 203.0.113.42 connected", "global")
+    # IPv4 / IPv6 / MAC (non-doc IPs; RFC 5737/3849 doc ranges kept when VAULT_KEEP_DOC_EXAMPLES=True)
+    assert "IPV4" in _types("Client IP 198.18.42.19 connected", "global")
+    assert "IPV4" not in _types("Docs IP 203.0.113.42 example", "global")
     assert "IPV4" not in _types("Released kernel v6.12.3.4 on prod", "global")
     assert "IPV4" not in _types("Version 1.2.3.4 released", "global")
     assert "IPV4" not in _types("Loopback 127.0.0.1 ignored", "global")
     assert "IPV4" not in _types("Invalid 999.999.1.1 ignored", "global")
 
-    assert "IPV6" in _types("Host 2001:0db8:85a3:0000:0000:8a2e:0370:7334", "global")
+    assert "IPV6" in _types("Host 2606:4700:4700::1111 connected", "global")
+    assert "IPV6" not in _types("Host 2001:0db8:85a3:0000:0000:8a2e:0370:7334", "global")
     assert "IPV6" in _types("Addr fe80::1ff:fe23:4567:890a", "global")
     assert "IPV6" not in _types("Time 12:34:56 and loopback ::1", "global")
 

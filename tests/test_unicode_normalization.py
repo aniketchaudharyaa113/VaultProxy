@@ -100,7 +100,8 @@ def test_full_width_entities() -> None:
     fw_mobile = "9876543210".translate(FULLWIDTH_MAP)
     _assert_masked_and_restored(f"Call {fw_mobile} now", fw_mobile, "MOBILE")
 
-    fw_email = "user@example.com".translate(FULLWIDTH_MAP)
+    # Real-looking local part stays masked (generic user@example.com is kept when VAULT_KEEP_DOC_EXAMPLES=True).
+    fw_email = "alice@example.com".translate(FULLWIDTH_MAP)
     _assert_masked_and_restored(f"Mail {fw_email} now", fw_email, "EMAIL")
 
     fw_card = "4111-1111-1111-1111".translate(FULLWIDTH_MAP)
