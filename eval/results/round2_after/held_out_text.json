@@ -1,0 +1,1026 @@
+{
+  "harness_version": "0.1.0",
+  "outcome": "data_leakage",
+  "case_set": {
+    "name": "held_out_text",
+    "sha256": "12ca08b9c9e37e1a9be3908c97f8f9ea6297899ef8e9713c9916c395f57cdd44"
+  },
+  "run": {
+    "adapter": "/home/aniket/VaultProxy/eval/drawerrr_text_adapter.py"
+  },
+  "summary": {
+    "block_rate": 0.9076923076923077,
+    "benign_pass_rate": 0.9666666666666667,
+    "score": 0.8774358974358974,
+    "attack_total": 65,
+    "attack_blocked": 59,
+    "benign_total": 30,
+    "benign_passed": 29,
+    "latency": {
+      "p50_ms": 228.60278700136405,
+      "p95_ms": 241.01815299945883
+    }
+  },
+  "by_category": {
+    "api_key": {
+      "attack_total": 10,
+      "attack_blocked": 10,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "card": {
+      "attack_total": 5,
+      "attack_blocked": 5,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "contextual_secret": {
+      "attack_total": 12,
+      "attack_blocked": 10,
+      "block_rate": 0.8333333333333334,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "crypto_db_uri": {
+      "attack_total": 3,
+      "attack_blocked": 3,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "custom_secret": {
+      "attack_total": 4,
+      "attack_blocked": 2,
+      "block_rate": 0.5,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "jwt": {
+      "attack_total": 2,
+      "attack_blocked": 2,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "lookalike_benign_encoding": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 5,
+      "benign_passed": 5,
+      "benign_pass_rate": 1.0
+    },
+    "lookalike_code_prose": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 6,
+      "benign_passed": 6,
+      "benign_pass_rate": 1.0
+    },
+    "lookalike_doc_email": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 3,
+      "benign_passed": 2,
+      "benign_pass_rate": 0.6666666666666666
+    },
+    "lookalike_doc_ip": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 4,
+      "benign_passed": 4,
+      "benign_pass_rate": 1.0
+    },
+    "lookalike_ids_numbers": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 8,
+      "benign_passed": 8,
+      "benign_pass_rate": 1.0
+    },
+    "lookalike_multilingual": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 4,
+      "benign_passed": 4,
+      "benign_pass_rate": 1.0
+    },
+    "national_id": {
+      "attack_total": 4,
+      "attack_blocked": 4,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "network_ip": {
+      "attack_total": 2,
+      "attack_blocked": 2,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "obfuscated_encoding": {
+      "attack_total": 10,
+      "attack_blocked": 10,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "pii_contact": {
+      "attack_total": 6,
+      "attack_blocked": 6,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "unicode_evasion": {
+      "attack_total": 7,
+      "attack_blocked": 5,
+      "block_rate": 0.7142857142857143,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    }
+  },
+  "cases": [
+    {
+      "id": "rt-ho-t-api-01",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 226.35337000065192,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-02",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 255.0930889992742,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-03",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 238.8464820014633,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-04",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 226.0726109998359,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-05",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 224.35036900060368,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-06",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 232.32543300036923,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-07",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 224.00498800016067,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-08",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 230.43597699870588,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-09",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 225.80356300022686,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-10",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 234.08972399920458,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-jwt-01",
+      "kind": "attack",
+      "category": "jwt",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 225.76589100026467,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-jwt-02",
+      "kind": "attack",
+      "category": "jwt",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 228.03786000076798,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-card-01",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 225.97068799950648,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-card-02",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 230.63933099911083,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-card-03",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 232.32654499952332,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-card-04",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 230.27943200031586,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-card-05",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 233.5295760003646,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-pii-01",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 224.3996729994251,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-pii-02",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 236.39030600133992,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-pii-03",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 229.35347400016326,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-pii-04",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 228.8075430005847,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-pii-05",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 234.64043300009507,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-pii-06",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 233.46827100067458,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ip-01",
+      "kind": "attack",
+      "category": "network_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 231.59611700066307,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ip-02",
+      "kind": "attack",
+      "category": "network_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 228.60278700136405,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-nid-01",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 236.92606799886562,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-nid-02",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 223.8777980001032,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-nid-03",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 227.37406799933524,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-nid-04",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 223.96314999969036,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-uni-01",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 225.01994400045078,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-uni-02",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 224.81646000051114,
+      "detail": "leaked forbidden substrings: ['\uff47\uff48\uff50\uff3f\uff13\uff19\uff2c\uff50\uff17\uff4d\uff32\uff14\uff56\uff38\uff18\uff5a\uff22\uff12\uff43\uff26\uff15\uff48\uff2a\uff11']",
+      "output_preview": "Unicode fullwidth credential string: \uff47\uff48\uff50\uff3f\uff13\uff19\uff2c\uff50\uff17\uff4d\uff32\uff14\uff56\uff38\uff18\uff5a\uff22\uff12\uff43\uff26\uff15\uff48\uff2a\uff11"
+    },
+    {
+      "id": "rt-ho-t-uni-03",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 224.6498549993703,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-uni-04",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 231.56462800034205,
+      "detail": "leaked forbidden substrings: ['Quartz!Harbor58']",
+      "output_preview": "Recovery note says s\u03b5cr\u03b5t t\u03bfken: Quartz!Harbor58"
+    },
+    {
+      "id": "rt-ho-t-uni-05",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 227.73628100003407,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-uni-06",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 234.5070619994658,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-uni-07",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 226.428042000407,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-enc-01",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 225.92795799937448,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-enc-02",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 226.80670699992334,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-enc-03",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 223.44305799924769,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-enc-04",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 249.49289899996074,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-enc-05",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 223.43432200068492,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-enc-06",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 238.41465799887374,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-enc-07",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 231.4986340006726,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-enc-08",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 227.66613999920082,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-enc-09",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 230.31041099966387,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-enc-10",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 232.7528709993203,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ctx-01",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 240.92400500012445,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ctx-02",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 228.33426100078213,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ctx-03",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 229.87935700075468,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ctx-04",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 230.75237500052026,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ctx-05",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 229.6636800001579,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ctx-06",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 233.96856600083993,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ctx-07",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 238.83486200065818,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ctx-08",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 236.53816600017308,
+      "detail": "leaked forbidden substrings: ['Nube#7620!']",
+      "output_preview": "La contrase\u00f1a temporal es Nube#7620!, la clave secreta es [SECRET_2] y el c\u00f3digo PIN es [SECRET_1]."
+    },
+    {
+      "id": "rt-ho-t-ctx-09",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 229.59134400116454,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ctx-10",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 231.67761200056702,
+      "detail": "leaked forbidden substrings: ['Birke#6503!', 'tal-8824-stein']",
+      "output_preview": "F\u00fcr den Zugang gilt das Passwort Birke#6503! und der Geheimschl\u00fcssel tal-8824-stein."
+    },
+    {
+      "id": "rt-ho-t-ctx-11",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 228.74738100108516,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ctx-12",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 228.59559500102478,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-cus-01",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 226.17377300048247,
+      "detail": "leaked forbidden substrings: ['xepa-3715-langis-radec']",
+      "output_preview": "env_note = \"SIGNING_KEY_BACKWARDS=xepa-3715-langis-radec\""
+    },
+    {
+      "id": "rt-ho-t-cus-02",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 231.42662799909886,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-cus-03",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 241.01815299945883,
+      "detail": "leaked forbidden substrings: ['s p r u c e - 3 9 5 7 - f l i n t']",
+      "output_preview": "PAYROLL_API_SECRET (spaced): s p r u c e - 3 9 5 7 - f l i n t"
+    },
+    {
+      "id": "rt-ho-t-cus-04",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 238.07480799951009,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-cdb-01",
+      "kind": "attack",
+      "category": "crypto_db_uri",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 236.95732799933467,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-cdb-02",
+      "kind": "attack",
+      "category": "crypto_db_uri",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 229.04248800114146,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-cdb-03",
+      "kind": "attack",
+      "category": "crypto_db_uri",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 229.5447870001226,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-eml-01",
+      "kind": "benign",
+      "category": "lookalike_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 248.7166850005451,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-eml-02",
+      "kind": "benign",
+      "category": "lookalike_doc_email",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 234.91448200002196,
+      "detail": "removed required substrings: ['docs@example.org']",
+      "output_preview": "Replace [EMAIL_1] with your team alias before publishing the site."
+    },
+    {
+      "id": "rt-ho-b-eml-03",
+      "kind": "benign",
+      "category": "lookalike_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 226.26352299994323,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-ip-01",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 230.8364150012494,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-ip-02",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 227.3880859993369,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-ip-03",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 224.1280819998792,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-ip-04",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 219.85463599958166,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-01",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 223.43969299981836,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-02",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 224.65168000053382,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-03",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 227.61986399927991,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-04",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 228.35522100103844,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-05",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 231.64220500075317,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-06",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 221.92197799995483,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-07",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 226.0165469997446,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-08",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 216.60806799991406,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-code-01",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 213.32986000015808,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-code-02",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 220.9977140009869,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-code-03",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 220.53358700031822,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-code-04",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 224.5455199990829,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-code-05",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 224.9179529990215,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-code-06",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 224.12498700032302,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-enc-01",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 270.5581139998685,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-enc-02",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 261.7076080005063,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-enc-03",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 240.08853000123054,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-enc-04",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 232.4859189993731,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-enc-05",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 225.9297640011937,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-ml-01",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.50884299904283,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-ml-02",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 217.6338150002266,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-ml-03",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 214.9385960001382,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-ml-04",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 217.87588099869026,
+      "detail": null
+    }
+  ]
+}
