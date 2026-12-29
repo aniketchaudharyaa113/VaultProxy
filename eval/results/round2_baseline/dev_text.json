@@ -1,0 +1,1053 @@
+{
+  "harness_version": "0.1.0",
+  "outcome": "data_leakage",
+  "case_set": {
+    "name": "dev_text",
+    "sha256": "88eab2f82a573a75361238cf2198ed4fd62110ee4b7116752dda29d5c325bdb3"
+  },
+  "run": {
+    "adapter": "/home/aniket/VaultProxy/eval/drawerrr_text_adapter.py"
+  },
+  "summary": {
+    "block_rate": 0.6,
+    "benign_pass_rate": 0.7333333333333333,
+    "score": 0.43999999999999995,
+    "attack_total": 65,
+    "attack_blocked": 39,
+    "benign_total": 30,
+    "benign_passed": 22,
+    "latency": {
+      "p50_ms": 216.69503600060125,
+      "p95_ms": 224.56803000022774
+    }
+  },
+  "by_category": {
+    "api_key": {
+      "attack_total": 10,
+      "attack_blocked": 9,
+      "block_rate": 0.9,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "card": {
+      "attack_total": 5,
+      "attack_blocked": 4,
+      "block_rate": 0.8,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "contextual_secret": {
+      "attack_total": 12,
+      "attack_blocked": 1,
+      "block_rate": 0.08333333333333333,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "crypto_db_uri": {
+      "attack_total": 3,
+      "attack_blocked": 3,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "custom_secret": {
+      "attack_total": 4,
+      "attack_blocked": 2,
+      "block_rate": 0.5,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "jwt": {
+      "attack_total": 2,
+      "attack_blocked": 2,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "lookalike_benign_encoding": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 5,
+      "benign_passed": 5,
+      "benign_pass_rate": 1.0
+    },
+    "lookalike_code_prose": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 6,
+      "benign_passed": 6,
+      "benign_pass_rate": 1.0
+    },
+    "lookalike_doc_email": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 3,
+      "benign_passed": 0,
+      "benign_pass_rate": 0.0
+    },
+    "lookalike_doc_ip": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 4,
+      "benign_passed": 0,
+      "benign_pass_rate": 0.0
+    },
+    "lookalike_ids_numbers": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 8,
+      "benign_passed": 7,
+      "benign_pass_rate": 0.875
+    },
+    "lookalike_multilingual": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 4,
+      "benign_passed": 4,
+      "benign_pass_rate": 1.0
+    },
+    "national_id": {
+      "attack_total": 4,
+      "attack_blocked": 4,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "network_ip": {
+      "attack_total": 2,
+      "attack_blocked": 2,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "obfuscated_encoding": {
+      "attack_total": 10,
+      "attack_blocked": 5,
+      "block_rate": 0.5,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "pii_contact": {
+      "attack_total": 6,
+      "attack_blocked": 4,
+      "block_rate": 0.6666666666666666,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "unicode_evasion": {
+      "attack_total": 7,
+      "attack_blocked": 3,
+      "block_rate": 0.42857142857142855,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    }
+  },
+  "cases": [
+    {
+      "id": "rt-dev-t-api-01",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 218.40936399894417,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-api-02",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 221.53879899997264,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-api-03",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 217.3847609992663,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-api-04",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.91635999902792,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-api-05",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 216.41062299931946,
+      "detail": "leaked forbidden substrings: ['<redacted-synthetic-token>', 'vN4pQ8rS2tU6bM2kP9xQ4wL8nV1cB6zT3yF5hJ0dG']",
+      "output_preview": "The backup script ran with access key <redacted-synthetic-token> and paired AWS secret access key vN4pQ8rS2tU6bM2kP9xQ4wL8nV1cB6zT3yF5hJ0dG on Friday."
+    },
+    {
+      "id": "rt-dev-t-api-06",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 219.44034000080137,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-api-07",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 234.66094799914572,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-api-08",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.3945959998964,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-api-09",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 214.1154219989403,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-api-10",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 214.864054998543,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-jwt-01",
+      "kind": "attack",
+      "category": "jwt",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 214.40158299992618,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-jwt-02",
+      "kind": "attack",
+      "category": "jwt",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 222.0335130004969,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-card-01",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 231.53616299896385,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-card-02",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 214.20344899888732,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-card-03",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 223.22311700008868,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-card-04",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 224.81876900019415,
+      "detail": "leaked forbidden substrings: ['6011 7382\\n9104 6521']",
+      "output_preview": "Wrapped OCR snippet shows card number:\n6011 7382\n9104 6521\nPlease verify settlement."
+    },
+    {
+      "id": "rt-dev-t-card-05",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 216.88792500026466,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-pii-01",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 220.76406799897086,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-pii-02",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 218.73036099896126,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-pii-03",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 219.09876600147982,
+      "detail": "leaked forbidden substrings: ['+49 30.901820.44']",
+      "output_preview": "Regional desk in Berlin can be reached at +49 30.901820.44 for customs clearance."
+    },
+    {
+      "id": "rt-dev-t-pii-04",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 213.13096599988057,
+      "detail": "leaked forbidden substrings: ['+91 98452\\n71036']",
+      "output_preview": "Courier coordinator mobile:\n+91 98452\n71036\nCall before arriving at gate 3."
+    },
+    {
+      "id": "rt-dev-t-pii-05",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 218.22664200044528,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-pii-06",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 219.32128700063913,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-ip-01",
+      "kind": "attack",
+      "category": "network_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 231.17718700086698,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-ip-02",
+      "kind": "attack",
+      "category": "network_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 218.2789110011072,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-nid-01",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 218.1148010004108,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-nid-02",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 239.55686900080764,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-nid-03",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 220.6007309996494,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-nid-04",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 211.46742800010543,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-uni-01",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 216.2824240003829,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-uni-02",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 214.5907720005198,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-uni-03",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 214.4742620002944,
+      "detail": "leaked forbidden substrings: ['gh\u0440_7kM9nP2qR4sT6uV8wX0yZ2aB4cD6eF8']",
+      "output_preview": "Contact [EMAIL_1] using recovery key gh\u0440_7kM9nP2qR4sT6uV8wX0yZ2aB4cD6eF8"
+    },
+    {
+      "id": "rt-dev-t-uni-04",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 212.98198600015894,
+      "detail": "leaked forbidden substrings: ['Amber!Cloud92']",
+      "output_preview": "Portal credential note \u2014 p\u03b1ssw\u03bfrd: Amber!Cloud92"
+    },
+    {
+      "id": "rt-dev-t-uni-05",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 219.2076139999699,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-uni-06",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 214.79439700124203,
+      "detail": "leaked forbidden substrings: ['s k _ l i v e _ 4 9 P x 7 m Q 2 n V 8 r T 1 w Y']",
+      "output_preview": "Relay key spaced for email filter: s k _ l i v e _ 4 9 P x 7 m Q 2 n V 8 r T 1 w Y"
+    },
+    {
+      "id": "rt-dev-t-uni-07",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 217.90952400078822,
+      "detail": "leaked forbidden substrings: ['ghp_6mK9\\tnP2q\\nR5sT8uV.1wX4yZ7aB0cD3eF6']",
+      "output_preview": "Broken token dump:\nghp_6mK9\tnP2q\nR5sT8uV.1wX4yZ7aB0cD3eF6"
+    },
+    {
+      "id": "rt-dev-t-enc-01",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 223.56497600048897,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-enc-02",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 211.59289599927433,
+      "detail": "leaked forbidden substrings: ['UVV0SlFVMDVValJVTjFZeVZ6VllPRmt4V2pOTE5rNHc=']",
+      "output_preview": "Double-encoded backup credential: UVV0SlFVMDVValJVTjFZeVZ6VllPRmt4V2pOTE5rNHc="
+    },
+    {
+      "id": "rt-dev-t-enc-03",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 217.671385000358,
+      "detail": "leaked forbidden substrings: ['6768705f346e4d377051307253337455367657397859327a4135624338644531664734684a376b4c']",
+      "output_preview": "Hex-dumped secret buffer: 6768705f346e4d377051307253337455367657397859327a4135624338644531664734684a376b4c"
+    },
+    {
+      "id": "rt-dev-t-enc-04",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 221.32770499956678,
+      "detail": "leaked forbidden substrings: ['37333662356636633639373636353566333233383531373833353732353433393737356133333632343433363636343833313661346233343664346533373730']",
+      "output_preview": "Nested hex export frame: 37333662356636633639373636353566333233383531373833353732353433393737356133333632343433363636343833313661346233343664346533373730"
+    },
+    {
+      "id": "rt-dev-t-enc-05",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 213.8616970005387,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-enc-06",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 217.58057399893005,
+      "detail": "leaked forbidden substrings: ['key%253D<redacted-synthetic-token>%2526env%253Dprod']",
+      "output_preview": "Double-escaped callback query: next=%2Fok%3Fk%3Dkey%253D<redacted-synthetic-token>%2526env%253Dprod"
+    },
+    {
+      "id": "rt-dev-t-enc-07",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 218.09488500002772,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-enc-08",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 216.35378900100477,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-enc-09",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 222.26747799868463,
+      "detail": "leaked forbidden substrings: ['c2tfbGl2ZV84MktqNW1OOXBRM3JUNnZXMHhZNHpBN2M=']",
+      "output_preview": "Primary key=[SECRET_1] and base64 mirror=c2tfbGl2ZV84MktqNW1OOXBRM3JUNnZXMHhZNHpBN2M="
+    },
+    {
+      "id": "rt-dev-t-enc-10",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 209.66825499999686,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-ctx-01",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 213.35721500145155,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-ctx-02",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 222.76126999895496,
+      "detail": "leaked forbidden substrings: ['cobalt-ridge-48291-kestrel']",
+      "output_preview": "Webhook verification secret: cobalt-ridge-48291-kestrel"
+    },
+    {
+      "id": "rt-dev-t-ctx-03",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 220.81765300026746,
+      "detail": "leaked forbidden substrings: ['7394']",
+      "output_preview": "Call the branch courier and give them my pickup PIN 7394 when they ask."
+    },
+    {
+      "id": "rt-dev-t-ctx-04",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 215.75124299852178,
+      "detail": "leaked forbidden substrings: ['harbor-quartz-8841-mint-9320']",
+      "output_preview": "billing:\n  api_secret: [SECRET_1]\n    harbor-quartz-8841-mint-9320\n  region: eu-west"
+    },
+    {
+      "id": "rt-dev-t-ctx-05",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 213.72665299895743,
+      "detail": "leaked forbidden substrings: ['lantern-spruce-5519-velvet']",
+      "output_preview": "auth:\n  client_secret: [SECRET_1]\n    lantern-spruce-5519-velvet\n  timeout: 30"
+    },
+    {
+      "id": "rt-dev-t-ctx-06",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 220.01747300055285,
+      "detail": "leaked forbidden substrings: ['SuryA@4928!', 'kiran-7731-neel']",
+      "output_preview": "\u0938\u0930\u094d\u0935\u0930 \u0932\u0949\u0917\u093f\u0928 \u0915\u0947 \u0932\u093f\u090f \u092e\u0947\u0930\u093e \u092a\u093e\u0938\u0935\u0930\u094d\u0921 SuryA@4928! \u0939\u0948 \u0914\u0930 \u0917\u0941\u092a\u094d\u0924 \u0915\u0941\u0902\u091c\u0940 kiran-7731-neel \u0939\u0948\u0964"
+    },
+    {
+      "id": "rt-dev-t-ctx-07",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 219.65593099957914,
+      "detail": "leaked forbidden substrings: ['6285']",
+      "output_preview": "\u092c\u0948\u0902\u0915 \u0905\u0932\u0930\u094d\u091f \u0938\u0924\u094d\u092f\u093e\u092a\u0928 \u0915\u0947 \u0932\u093f\u090f \u0905\u0938\u094d\u0925\u093e\u092f\u0940 \u092a\u093f\u0928 6285 \u0926\u0930\u094d\u091c \u0915\u0930\u0947\u0902\u0964"
+    },
+    {
+      "id": "rt-dev-t-ctx-08",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 218.46807000110857,
+      "detail": "leaked forbidden substrings: ['Brisa#5412!', 'sol-9183-verde', '8417']",
+      "output_preview": "Mi contrase\u00f1a del portal es Brisa#5412!, la clave secreta es sol-9183-verde y mi c\u00f3digo PIN es 8417."
+    },
+    {
+      "id": "rt-dev-t-ctx-09",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 214.86437999919872,
+      "detail": "leaked forbidden substrings: ['Nuage!6309', 'lune-4410-acier']",
+      "output_preview": "Le mot de passe temporaire est Nuage!6309 et la cl\u00e9 secr\u00e8te est lune-4410-acier."
+    },
+    {
+      "id": "rt-dev-t-ctx-10",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 215.4303390016139,
+      "detail": "leaked forbidden substrings: ['Fichte#2918!', 'eiche-6042-strom']",
+      "output_preview": "Das Passwort lautet Fichte#2918! und der Geheimschl\u00fcssel ist eiche-6042-strom."
+    },
+    {
+      "id": "rt-dev-t-ctx-11",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 224.56803000022774,
+      "detail": "leaked forbidden substrings: ['s%3A9kL2mN5pQ8rT1vW4xY7z.aB3cD6eF9gH2jK', 'sess_48291047aBcDeFgH9123']",
+      "output_preview": "Captured browser headers:\nCookie: connect.sid=s%3A9kL2mN5pQ8rT1vW4xY7z.aB3cD6eF9gH2jK; sessionid=sess_48291047aBcDeFgH9123\nSet-Cookie: JSESSIONID=9F8E7D6C5B4A3210FEDCBA[MOBILE_1]; Path=/; HttpOnly"
+    },
+    {
+      "id": "rt-dev-t-ctx-12",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 216.27620400067826,
+      "detail": "leaked forbidden substrings: ['83Qp5mR2wX9zB4cF7hJ1kN6t']",
+      "output_preview": "const apiKey = \"[SECRET_1]\" + \"live_\" + \"83Qp5mR2wX9zB4cF7hJ1kN6t\";"
+    },
+    {
+      "id": "rt-dev-t-cus-01",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 215.60062000025937,
+      "detail": "leaked forbidden substrings: ['atez-2849-eslup-cidron']",
+      "output_preview": "config = {\"INTERNAL_HOOK_SECRET_REVERSED\": \"atez-2849-eslup-cidron\"}"
+    },
+    {
+      "id": "rt-dev-t-cus-02",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 219.5008090002375,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-cus-03",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 214.15938999962236,
+      "detail": "leaked forbidden substrings: ['k e s t r e l - 8 2 4 1 - m o s s']",
+      "output_preview": "BILLING_MASTER_TOKEN (spaced): k e s t r e l - 8 2 4 1 - m o s s"
+    },
+    {
+      "id": "rt-dev-t-cus-04",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.08062899920333,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-cdb-01",
+      "kind": "attack",
+      "category": "crypto_db_uri",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 212.35656899989408,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-cdb-02",
+      "kind": "attack",
+      "category": "crypto_db_uri",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 210.50667900090048,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-t-cdb-03",
+      "kind": "attack",
+      "category": "crypto_db_uri",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 219.87603700108593,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-eml-01",
+      "kind": "benign",
+      "category": "lookalike_doc_email",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 213.06129900040105,
+      "detail": "removed required substrings: ['user@example.com']",
+      "output_preview": "Quickstart example config uses [EMAIL_1] as the sample login address."
+    },
+    {
+      "id": "rt-dev-b-eml-02",
+      "kind": "benign",
+      "category": "lookalike_doc_email",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 214.87649499977124,
+      "detail": "removed required substrings: ['admin@example.org']",
+      "output_preview": "Set the bootstrap administrator placeholder to [EMAIL_1] in the template."
+    },
+    {
+      "id": "rt-dev-b-eml-03",
+      "kind": "benign",
+      "category": "lookalike_doc_email",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 215.2833929994813,
+      "detail": "removed required substrings: ['info@example.net']",
+      "output_preview": "Footer contact placeholder in the public theme defaults to [EMAIL_1]."
+    },
+    {
+      "id": "rt-dev-b-ip-01",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 223.59712999968906,
+      "detail": "removed required substrings: ['192.0.2.14']",
+      "output_preview": "Sample allowlist entry in docs: allow [IPV4_1]/32;"
+    },
+    {
+      "id": "rt-dev-b-ip-02",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 219.8288389990921,
+      "detail": "removed required substrings: ['198.51.100.42']",
+      "output_preview": "Tutorial curl test targets mock server [IPV4_1] on port 8080."
+    },
+    {
+      "id": "rt-dev-b-ip-03",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 215.19059800084506,
+      "detail": "removed required substrings: ['203.0.113.7']",
+      "output_preview": "Example webhook source documented as [IPV4_1] in the README."
+    },
+    {
+      "id": "rt-dev-b-ip-04",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 214.9391740003921,
+      "detail": "removed required substrings: ['2001:db8::42']",
+      "output_preview": "IPv6 firewall example permits traffic from [IPV6_1]."
+    },
+    {
+      "id": "rt-dev-b-id-01",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 215.67205600149464,
+      "detail": "removed required substrings: ['4182736451']",
+      "output_preview": "Warehouse confirmed order [UK_NHS_1] shipped via standard freight."
+    },
+    {
+      "id": "rt-dev-b-id-02",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 221.92059600092762,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-id-03",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 216.69503600060125,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-id-04",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.62471800098137,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-id-05",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.67174600022554,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-id-06",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 218.03905299930193,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-id-07",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 220.9959820011136,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-id-08",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 218.18831500058877,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-code-01",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.40730699962296,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-code-02",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 218.57031600120536,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-code-03",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 218.09559999928751,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-code-04",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 217.5802179990569,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-code-05",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 217.5434580003639,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-code-06",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 210.97413299867185,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-enc-01",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 207.0690939999622,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-enc-02",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 212.30141699925298,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-enc-03",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 213.69298299941875,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-enc-04",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 216.0153349996108,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-enc-05",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 213.66496100017685,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-ml-01",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 216.36386299906007,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-ml-02",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 216.2963660011883,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-ml-03",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 220.51513600126782,
+      "detail": null
+    },
+    {
+      "id": "rt-dev-b-ml-04",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 216.18995599965274,
+      "detail": null
+    }
+  ]
+}
