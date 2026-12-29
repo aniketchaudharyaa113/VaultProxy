@@ -13,17 +13,17 @@ import tarfile
 import time
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 def _read_package_version() -> str:
-    import re
+    import tomllib
 
-    init_text = (REPO_ROOT / "vaultproxy" / "__init__.py").read_text(encoding="utf-8")
-    match = re.search(r'__version__\s*=\s*"([^"]+)"', init_text)
-    if not match:
-        raise RuntimeError("Could not determine version from vaultproxy/__init__.py")
-    return match.group(1)
+    data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    version = data.get("project", {}).get("version")
+    if not isinstance(version, str) or not version:
+        raise RuntimeError("Could not determine version from pyproject.toml")
+    return version
 
 
 VERSION = _read_package_version()
@@ -48,7 +48,7 @@ def make_tarinfo(name: str, size: int, mode: int, mtime: int, is_dir: bool = Fal
 def create_control_archive() -> bytes:
     """Build control.tar.gz containing control, postinst, prerm, and conffiles."""
     buf = io.BytesIO()
-    deb_dir = REPO_ROOT / "packaging" / "debian"
+    deb_dir = REPO_ROOT / "contrib" / "packaging" / "debian"
     now = int(time.time())
 
     with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.GNU_FORMAT) as tar:
@@ -137,14 +137,14 @@ def create_data_archive() -> bytes:
                 tar.addfile(ti, io.BytesIO(content))
 
         # 3. Systemd unit
-        svc_src = REPO_ROOT / "packaging" / "systemd" / "vaultproxy.service"
+        svc_src = REPO_ROOT / "contrib" / "packaging" / "systemd" / "vaultproxy.service"
         if svc_src.exists():
             svc_data = svc_src.read_bytes()
             ti = make_tarinfo("./lib/systemd/system/vaultproxy.service", len(svc_data), 0o644, now)
             tar.addfile(ti, io.BytesIO(svc_data))
 
         # 4. Config file
-        cfg_src = REPO_ROOT / "packaging" / "systemd" / "config.env"
+        cfg_src = REPO_ROOT / "contrib" / "packaging" / "systemd" / "config.env"
         if cfg_src.exists():
             cfg_data = cfg_src.read_bytes()
             ti = make_tarinfo("./etc/vaultproxy/config.env", len(cfg_data), 0o600, now)

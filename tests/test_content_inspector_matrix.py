@@ -514,8 +514,12 @@ def test_every_llm_route_and_content_type_has_matrix_entry() -> None:
             continue
         discovered_llm_posts.add(path)
 
-    # Alias paths covered by canonical route entries
-    covered = route_paths_normalized | {"/chat/completions", "/responses"}
+    # Alias paths covered by canonical route entries (plus count_tokens via test_gateway_compat.py)
+    covered = route_paths_normalized | {
+        "/chat/completions",
+        "/responses",
+        "/v1/messages/count_tokens",
+    }
     covered_norm = {p.replace("fake-deploy", "{deployment}") for p in covered}
     missing_routes = discovered_llm_posts - covered_norm
     assert not missing_routes, f"LLM POST routes missing from matrix: {sorted(missing_routes)}"

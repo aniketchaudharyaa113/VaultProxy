@@ -9,8 +9,7 @@ VaultProxy operates under two primary environment profiles configured by `VAULT_
 The SLM layer is controlled by `GEMMA_BACKEND`:
 - `off` (default): Only deterministic rule detectors run. Zero external calls or model overhead.
 - `ollama`: Uses a local Ollama instance at `OLLAMA_URL` with `GEMMA_MODEL`.
-- `gemini`: Uses Google Gemini API with `GEMINI_API_KEY`.
-Any unsupported or unknown backend value produces a clear error listing the allowed values without tracebacks.
+Any unsupported backend (including the removed `gemini` SLM backend, which sent unmasked text remotely) produces a clear error pointing to `ollama` or `off` without tracebacks. Gemini remains supported as an ordinary upstream provider via `UPSTREAM_BASE_URL`.
 
 ## Advanced Limits & SLM Chunking
 
@@ -28,15 +27,23 @@ When a request payload contains text exceeding the maximum input size (24,000 ch
    The proxy falls back to degraded mode (`degraded=true` in `X-Vault-Report`). Rule-based regex detectors continue scanning the full text, but SLM inspection is truncated after the 4th chunk.
 
 ## `/readyz` SLM Probe Cache TTL
-When `GEMMA_BACKEND` is `ollama` or `gemini`, `/readyz` calls `check_slm_readiness()`, which caches the reachability probe result for at most **10 seconds** to avoid spamming local Ollama or upstream APIs. If the circuit breaker transitions to `OPEN`, `/readyz` immediately reports `not_ready` (in `STRICT_MODE=true`) or `degraded` (in `STRICT_MODE=false`) without waiting for the cache TTL.
+When `GEMMA_BACKEND` is `ollama`, `/readyz` calls `check_slm_readiness()`, which caches the reachability probe result for at most **10 seconds** to avoid spamming local Ollama. If the circuit breaker transitions to `OPEN`, `/readyz` immediately reports `not_ready` (in `STRICT_MODE=true`) or `degraded` (in `STRICT_MODE=false`) without waiting for the cache TTL.
+
+## Client Authentication Pass-Through
+By default (`PASS_THROUGH_CLIENT_AUTH=false`), client `Authorization` and `x-api-key` headers are never forwarded upstream. To let each client supply its own upstream provider key (for example when wrapping local coding agents):
+- Set `PASS_THROUGH_CLIENT_AUTH=true` and leave `UPSTREAM_API_KEY` empty (when `UPSTREAM_API_KEY` is set, it always takes precedence and client auth headers are ignored).
+- If `VAULT_AUTH_TOKEN` is also set, send VaultProxy's own token in `VAULT_AUTH_HEADER` (default `x-vault-auth-token`), **never** in `Authorization` or `x-api-key`. That dedicated header is always stripped before forwarding upstream, and `VAULT_AUTH_HEADER` cannot be set to `authorization`, `x-api-key`, or `api-key`.
 
 ## Exact Allowlist & Denylist
 - `VAULT_ALLOWLIST_EXACT` (default `""`): Comma-separated exact literal strings skipped from deterministic rule masking (useful for known public placeholders).
 - `VAULT_DENYLIST_EXACT` (default `""`): Comma-separated exact literal strings always masked as `DENYLIST` tokens.
 
 ## Per-Tool Restore Gate
-By default VaultProxy restores masked placeholders into every tool call returned by the model. To restrict which tools can receive real values, enable the opt-in server-side gate:
-- `VAULT_TOOL_POLICY` (default `all`): `all` restores into every tool call; `allowlist` restores only into tools listed in `VAULT_TOOL_ALLOWLIST`. Any other value is rejected at startup.
+The server-side tool restore gate controls which tool calls can receive restored real values:
+- `VAULT_TOOL_POLICY` (default `""`, which resolves by profile):
+  - In `VAULT_PROFILE=production`: defaults to `allowlist` (real values are withheld from every tool not listed in `VAULT_TOOL_ALLOWLIST`).
+  - In `VAULT_PROFILE=development`: defaults to `all` and logs a startup warning reminding you to switch to `allowlist`.
+  - Any value other than `""`, `all`, or `allowlist` is rejected at startup.
 - `VAULT_TOOL_ALLOWLIST` (default `""`): Comma-separated tool names, matched **exactly and case-sensitively**. In `allowlist` mode an empty list denies every tool.
 
 Request headers and body fields cannot override `VAULT_TOOL_POLICY` or `VAULT_TOOL_ALLOWLIST`. In `allowlist` mode:

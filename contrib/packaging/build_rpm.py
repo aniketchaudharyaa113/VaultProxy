@@ -12,24 +12,24 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 def _read_package_version() -> str:
-    import re
+    import tomllib
 
-    init_text = (REPO_ROOT / "vaultproxy" / "__init__.py").read_text(encoding="utf-8")
-    match = re.search(r'__version__\s*=\s*"([^"]+)"', init_text)
-    if not match:
-        raise RuntimeError("Could not determine version from vaultproxy/__init__.py")
-    return match.group(1)
+    data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    version = data.get("project", {}).get("version")
+    if not isinstance(version, str) or not version:
+        raise RuntimeError("Could not determine version from pyproject.toml")
+    return version
 
 
 VERSION = _read_package_version()
 PKG_NAME = "vaultproxy"
 DIST_DIR = REPO_ROOT / "dist"
 SOURCE_TAR = DIST_DIR / f"{PKG_NAME}-{VERSION}.tar.gz"
-SPEC_FILE = REPO_ROOT / "packaging" / "fedora" / "vaultproxy.spec"
+SPEC_FILE = REPO_ROOT / "contrib" / "packaging" / "fedora" / "vaultproxy.spec"
 
 
 def create_source_tarball() -> Path:
@@ -40,7 +40,7 @@ def create_source_tarball() -> Path:
     print(f"Creating source tarball {SOURCE_TAR.name}...")
     with tarfile.open(SOURCE_TAR, "w:gz") as tar:
         # Add repository files under the prefix
-        for item in ["vaultproxy", "packaging", "pyproject.toml", "LICENSE", "README.md"]:
+        for item in ["vaultproxy", "contrib/packaging", "pyproject.toml", "LICENSE", "README.md"]:
             src_path = REPO_ROOT / item
             if not src_path.exists():
                 continue

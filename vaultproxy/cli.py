@@ -1,46 +1,55 @@
+"""VaultProxy CLI parser and subcommand dispatcher."""
+
+from __future__ import annotations
+
 import argparse
-import asyncio
 import os
-import secrets
-import socket
 import sys
-import time
-from pathlib import Path
 from urllib.parse import urlparse
 
-import httpx
-
 from vaultproxy import __version__
-from vaultproxy.config import build_upstream_url, settings
-from vaultproxy.masking import MaskingEngine
-from vaultproxy.vault import RequestVault
-from vaultproxy.vision.ocr import VisionError
-from vaultproxy.vision.pipeline import process_image_bytes
+from vaultproxy.cli_doctor import _check_port_free, cmd_doctor, run_doctor
+from vaultproxy.cli_init import _INIT_PRESETS, _INIT_PROVIDERS, cmd_init
+from vaultproxy.cli_output import _tag, _use_color
+from vaultproxy.cli_scan import (
+    _cmd_check_image,
+    _is_binary_bytes,
+    _is_ignored_path,
+    _load_ignore_patterns,
+    _match_ignore_pattern,
+    cmd_check,
+    cmd_scan,
+)
+from vaultproxy.cli_stats import cmd_stats
 
-
-def _use_color(stream: object | None = None) -> bool:
-    target = sys.stdout if stream is None else stream
-    return (
-        bool(getattr(target, "isatty", lambda: False)())
-        and os.getenv("NO_COLOR") is None
-        and os.getenv("TERM") != "dumb"
-    )
-
-
-def _tag(level: str, *, use_stderr: bool = False) -> str:
-    stream = sys.stderr if use_stderr else sys.stdout
-    label = f"[{level}]"
-    if not _use_color(stream):
-        return label
-    colors = {"PASS": "32", "WARN": "33", "FAIL": "31", "INFO": "36"}
-    code = colors.get(level)
-    return f"\033[{code}m{label}\033[0m" if code else label
+__all__ = [
+    "_INIT_PRESETS",
+    "_INIT_PROVIDERS",
+    "_check_port_free",
+    "_cmd_check_image",
+    "_is_binary_bytes",
+    "_is_ignored_path",
+    "_load_ignore_patterns",
+    "_match_ignore_pattern",
+    "_tag",
+    "_use_color",
+    "build_parser",
+    "cmd_check",
+    "cmd_doctor",
+    "cmd_init",
+    "cmd_run",
+    "cmd_scan",
+    "cmd_stats",
+    "cmd_version",
+    "main",
+    "run_doctor",
+]
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vaultproxy",
-        description="Local-first, OpenAI-compatible privacy proxy for LLM apps focused on Indian data",
+        description="Local-first, OpenAI-compatible privacy proxy for LLM apps",
     )
     subparsers = parser.add_subparsers(dest="command", help="Available subcommands")
 
@@ -69,8 +78,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # 2. init
-    subparsers.add_parser(
+    init_parser = subparsers.add_parser(
         "init", help="Initialize a new .env file with a secure random token"
+    )
+    init_parser.add_argument(
+        "--preset",
+        choices=("developer", "india", "us", "gdpr"),
+        default=None,
+        help="Configuration preset (developer, india, us, gdpr). Note: presets do not make anyone compliant.",
+    )
+    init_parser.add_argument(
+        "--provider",
+        choices=("openai", "anthropic", "gemini", "ollama", "custom"),
+        default=None,
+        help="Upstream LLM provider preset",
+    )
+    init_parser.add_argument(
+        "--region",
+        default=None,
+        help="Override VAULT_LOCALES (comma-separated, e.g. in,us,global or all)",
+    )
+    init_parser.add_argument(
+        "--interactive",
+        action="store_true",
+        help="Interactively choose preset, provider, and regions",
     )
 
     # 3. doctor
@@ -79,6 +110,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     doctor_parser.add_argument(
         "--port", type=int, default=8000, help="Port to verify (default: 8000)"
+    )
+    doctor_parser.add_argument(
+        "--json", action="store_true", help="Output diagnostics in JSON format"
     )
 
     # 4. check
@@ -95,7 +129,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="One or more file paths containing text to scan and mask",
     )
-    check_parser.add_argument("--image", "-i", default=None, help="Image path to inspect with Antardhan vision masking")
+    check_parser.add_argument(
+        "--image",
+        "-i",
+        default=None,
+        help="Image path to inspect with Antardhan vision masking",
+    )
     check_parser.add_argument(
         "--fail-on-secrets",
         "--strict",
@@ -126,7 +165,68 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="Output results in JSON format"
     )
 
-    # 6. version
+    # 6. wrap
+    wrap_parser = subparsers.add_parser(
+        "wrap",
+        help="Start VaultProxy locally, run a coding agent pointed at it, and clean up on exit",
+    )
+    wrap_parser.add_argument(
+        "agent",
+        choices=("claude", "claude-code", "codex"),
+        help="Agent CLI to wrap (claude, claude-code, or codex)",
+    )
+    wrap_parser.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="Local proxy port (default: 0 for an ephemeral free port)",
+    )
+    wrap_parser.add_argument(
+        "--upstream",
+        default=None,
+        help="Override UPSTREAM_BASE_URL for the wrapped session",
+    )
+    wrap_parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Enable STRICT_MODE for the wrapped session",
+    )
+    wrap_parser.add_argument(
+        "agent_args",
+        nargs=argparse.REMAINDER,
+        help="Arguments passed through to the agent CLI (use -- before flags)",
+    )
+
+    # 7. stats
+    stats_parser = subparsers.add_parser(
+        "stats",
+        help="Display or export counts-only masked entity statistics (no raw values)",
+    )
+    stats_parser.add_argument(
+        "--file",
+        "-f",
+        nargs="+",
+        action="extend",
+        default=None,
+        help="Optional local files to analyze for counts-only summary",
+    )
+    stats_parser.add_argument(
+        "--url",
+        default=None,
+        help="Optional local VaultProxy /stats URL to fetch counts from",
+    )
+    stats_parser.add_argument(
+        "--export",
+        default=None,
+        help="Write the counts-only JSON summary to this file path",
+    )
+    stats_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Output counts-only summary in JSON format",
+    )
+
+    # 8. version
     subparsers.add_parser("version", help="Print VaultProxy version")
 
     return parser
@@ -135,532 +235,6 @@ def build_parser() -> argparse.ArgumentParser:
 def cmd_version() -> int:
     print(f"vaultproxy {__version__}")
     return 0
-
-
-def cmd_init() -> int:
-    env_path = Path(".env")
-    if env_path.exists():
-        print("[WARN] .env already exists; will not overwrite.")
-        return 0
-
-    token = secrets.token_urlsafe(32)
-    template = f"""# VaultProxy Configuration
-# Generated by `vaultproxy init`
-
-# Profile: development (default, permissive local dev) or production (strict checks)
-VAULT_PROFILE=development
-
-# Authentication token (required in production; minimum 24 characters)
-VAULT_AUTH_TOKEN={token}
-
-# Upstream OpenAI-compatible API base URL
-UPSTREAM_BASE_URL=https://api.openai.com/v1
-
-# Upstream API key (passed to upstream in Authorization: Bearer header)
-UPSTREAM_API_KEY=
-
-# SLM (Small Language Model) backend for contextual NER: off (default), ollama, gemini
-GEMMA_BACKEND=off
-GEMMA_MODEL=gemma2:2b
-
-# Fail-closed strict mode: returns 503 if SLM fails or input exceeds capacity
-STRICT_MODE=false
-"""
-    env_path.write_text(template, encoding="utf-8")
-    print(f"{_tag('PASS')} Generated .env with a secure random token (path: {env_path.resolve()})")
-    print("\nNext steps:")
-    print("  1. Set UPSTREAM_BASE_URL (and UPSTREAM_API_KEY if needed) in .env")
-    print("  2. Check setup:  vaultproxy doctor")
-    print("  3. Start proxy:  vaultproxy run --port 8000")
-    print("  4. SDK snippet:  vaultproxy run --print-sdk-snippet python")
-    return 0
-
-
-def _cmd_check_image(args: argparse.Namespace) -> int:
-    image_path = Path(args.image)
-    if not image_path.exists() or not image_path.is_file():
-        print(
-            f"{_tag('FAIL', use_stderr=True)} Image file not found: {args.image} "
-            "(Fix: verify the path exists and points to a readable image file.)",
-            file=sys.stderr,
-        )
-        return 1
-
-    try:
-        raw_bytes = image_path.read_bytes()
-    except OSError as exc:
-        print(
-            f"{_tag('FAIL', use_stderr=True)} Could not read image {args.image} ({type(exc).__name__}). "
-            "(Fix: check file permissions.)",
-            file=sys.stderr,
-        )
-        return 1
-    if len(raw_bytes) > settings.VISION_MAX_IMAGE_BYTES:
-        print(
-            f"{_tag('FAIL', use_stderr=True)} Image size ({len(raw_bytes)} bytes) exceeds "
-            f"VISION_MAX_IMAGE_BYTES ({settings.VISION_MAX_IMAGE_BYTES}). "
-            "(Fix: resize/compress the image or raise VISION_MAX_IMAGE_BYTES.)",
-            file=sys.stderr,
-        )
-        return 1
-
-    vault = RequestVault()
-    try:
-        res = process_image_bytes(
-            raw_bytes,
-            vault,
-            ocr_backend=settings.VISION_OCR_BACKEND,
-            qr_scan=settings.VISION_QR_SCAN,
-            redact_qr=settings.VISION_REDACT_QR,
-            qr_policy=settings.VISION_QR_POLICY,
-            self_verify=settings.VISION_SELF_VERIFY,
-            strict_mode=False,
-        )
-    except VisionError as exc:
-        print(
-            f"{_tag('FAIL', use_stderr=True)} Vision inspection error: {exc} "
-            "(Fix: install extras via 'pip install \"vaultproxy[vision] @ git+https://github.com/aniketchaudharyaa113/VaultProxy\"' or verify the image is valid.)",
-            file=sys.stderr,
-        )
-        return 1
-
-    suspicious_qr = any(bool(flag.get("suspicious")) for flag in res.qr_flags)
-    has_findings = bool(res.masked_entities or suspicious_qr or res.injection_flags)
-
-    if getattr(args, "json", False):
-        import json as _json
-
-        masked_preview = MaskingEngine(vault).mask_text(res.ocr_text)
-        output_data = {
-            "detected": bool(res.masked_entities),
-            "counts": res.masked_entities,
-            "total_entities": sum(res.masked_entities.values()),
-            "residual_leak_rate": round(res.residual_leak_rate, 4),
-            "total_masked": res.total_masked,
-            "recovered": res.recovered,
-            "qr_flags": res.qr_flags,
-            "injection_flags": res.injection_flags,
-            "masked_output": masked_preview,
-        }
-        print(_json.dumps(output_data, indent=2))
-    else:
-        print("=== VaultProxy Vision Check (Dry Run) ===")
-        if res.masked_entities:
-            entities_summary = ", ".join(
-                f"{k}: {v}" for k, v in sorted(res.masked_entities.items())
-            )
-            print(
-                f"Detected entities ({sum(res.masked_entities.values())} total): {entities_summary}"
-            )
-        else:
-            print("No sensitive entities detected.")
-
-        print(
-            f"Residual leak rate: {res.residual_leak_rate:.4f} ({res.recovered}/{res.total_masked} recovered)"
-        )
-        if res.qr_flags:
-            print(f"QR flags ({len(res.qr_flags)}):")
-            for qf in res.qr_flags:
-                print(
-                    f"  - type={qf.get('payload_type')} suspicious={qf.get('suspicious')} reasons={qf.get('reasons')}"
-                )
-        else:
-            print("QR flags: none")
-
-        if res.injection_flags:
-            rules = ", ".join(str(f.get("rule", "")) for f in res.injection_flags)
-            print(f"Injection flags ({len(res.injection_flags)}): {rules}")
-        else:
-            print("Injection flags: none")
-
-    if getattr(args, "fail_on_secrets", False) and has_findings:
-        return 1
-    return 0
-
-
-def cmd_check(args: argparse.Namespace) -> int:
-    if getattr(args, "image", None):
-        return _cmd_check_image(args)
-
-    vault = RequestVault()
-    engine = MaskingEngine(vault)
-    file_results: list[dict[str, str]] = []
-    masked_text = ""
-
-    if args.file:
-        for f_str in args.file:
-            file_path = Path(f_str)
-            if not file_path.exists() or not file_path.is_file():
-                print(
-                    f"{_tag('FAIL', use_stderr=True)} File not found: {f_str} "
-                    "(Fix: verify the path exists and is a regular file.)",
-                    file=sys.stderr,
-                )
-                return 1
-            try:
-                raw_content = file_path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as exc:
-                print(
-                    f"{_tag('FAIL', use_stderr=True)} Could not read {f_str} ({type(exc).__name__}). "
-                    "(Fix: ensure the file is readable UTF-8 text.)",
-                    file=sys.stderr,
-                )
-                return 1
-            file_results.append({"file": f_str, "masked_output": engine.mask_text(raw_content)})
-        masked_text = (
-            file_results[0]["masked_output"]
-            if len(file_results) == 1
-            else "\n".join(
-                f"--- {item['file']} ---\n{item['masked_output']}" for item in file_results
-            )
-        )
-    elif args.text:
-        masked_text = engine.mask_text(args.text)
-    elif not sys.stdin.isatty():
-        masked_text = engine.mask_text(sys.stdin.read())
-    else:
-        print(
-            f"{_tag('FAIL', use_stderr=True)} No input provided. "
-            "(Fix: pass text, --file <path>, --image <path>, or pipe via stdin.)",
-            file=sys.stderr,
-        )
-        return 1
-
-    counts = vault.type_counts
-
-    if getattr(args, "json", False):
-        import json as _json
-
-        output_data = {
-            "detected": bool(counts),
-            "counts": counts,
-            "total_entities": sum(counts.values()),
-            "masked_output": masked_text,
-        }
-        print(_json.dumps(output_data, indent=2))
-    else:
-        print("=== VaultProxy Check (Dry Run) ===")
-        if counts:
-            entities_summary = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items()))
-            print(f"Detected entities ({sum(counts.values())} total): {entities_summary}")
-        else:
-            print("No sensitive entities detected.")
-
-        print("\n--- Masked Output ---")
-        print(masked_text)
-
-    if getattr(args, "fail_on_secrets", False) and counts:
-        return 1
-    return 0
-
-
-def cmd_scan(args: argparse.Namespace) -> int:
-    raw_paths = getattr(args, "paths", None)
-    if not raw_paths:
-        raw_paths = [getattr(args, "path", ".")]
-
-    files_to_scan: list[Path] = []
-    seen_files: set[Path] = set()
-
-    ignore_dirs = {
-        ".git",
-        ".venv",
-        "venv",
-        "node_modules",
-        ".pytest_cache",
-        ".ruff_cache",
-        ".mypy_cache",
-        "dist",
-        "build",
-        "__pycache__",
-    }
-    scan_extensions = (
-        ".env",
-        ".json",
-        ".yaml",
-        ".yml",
-        ".conf",
-        ".properties",
-        ".toml",
-        ".ini",
-        ".txt",
-        ".cfg",
-        ".cnf",
-        ".xml",
-        ".sh",
-        ".bash",
-        ".zsh",
-    )
-    scan_filenames = {"Dockerfile", "docker-compose.yml", "Podfile"}
-
-    for p_str in raw_paths:
-        scan_target = Path(p_str)
-        if not scan_target.exists():
-            print(f"[FAIL] Target path not found: {p_str}", file=sys.stderr)
-            return 1
-
-        if scan_target.is_file():
-            resolved = scan_target.resolve()
-            if resolved not in seen_files:
-                seen_files.add(resolved)
-                files_to_scan.append(scan_target)
-        else:
-            for root, dirs, files in os.walk(scan_target):
-                dirs[:] = [d for d in dirs if d not in ignore_dirs]
-                for file in files:
-                    p = Path(root) / file
-                    if (
-                        file.startswith(".env")
-                        or file.endswith(scan_extensions)
-                        or file in scan_filenames
-                    ):
-                        try:
-                            if p.stat().st_size <= 1048576:
-                                resolved = p.resolve()
-                                if resolved not in seen_files:
-                                    seen_files.add(resolved)
-                                    files_to_scan.append(p)
-                        except OSError:
-                            pass
-
-    total_findings: dict[str, dict[str, int]] = {}
-    total_entities_count = 0
-
-    for file_path in files_to_scan:
-        try:
-            content = file_path.read_text(encoding="utf-8", errors="ignore")
-        except (OSError, UnicodeError) as exc:
-            print(
-                f"{_tag('WARN', use_stderr=True)} Skipping unreadable file {file_path} ({type(exc).__name__}).",
-                file=sys.stderr,
-            )
-            continue
-        if not content.strip():
-            continue
-        vault = RequestVault()
-        engine = MaskingEngine(vault)
-        engine.mask_text(content)
-        if vault.type_counts:
-            total_findings[str(file_path)] = dict(vault.type_counts)
-            total_entities_count += sum(vault.type_counts.values())
-
-    if getattr(args, "json", False):
-        import json as _json
-
-        output_data = {
-            "files_scanned": len(files_to_scan),
-            "files_with_findings": len(total_findings),
-            "total_entities": total_entities_count,
-            "findings": total_findings,
-        }
-        print(_json.dumps(output_data, indent=2))
-    else:
-        print(f"=== VaultProxy Scan ({len(files_to_scan)} files scanned) ===")
-        if total_findings:
-            print(f"[WARN] Sensitive entities found in {len(total_findings)} file(s):")
-            for fpath, counts in sorted(total_findings.items()):
-                summary = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items()))
-                print(f"  - {fpath}: {summary}")
-        else:
-            print("[PASS] No sensitive entities or credentials detected.")
-
-    if getattr(args, "fail_on_secrets", False) and total_findings:
-        return 1
-    return 0
-
-
-def _check_port_free(host: str, port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(0.5)
-        try:
-            s.bind((host, port))
-            return True
-        except OSError:
-            return False
-
-
-async def run_doctor(port: int = 8000) -> int:
-    print("=== VaultProxy Doctor Diagnostics ===")
-    all_ok = True
-
-    # 1. Python version
-    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-    if sys.version_info >= (3, 11):  # noqa: UP036
-        print(f"{_tag('PASS')} Python version: {py_ver}")
-    else:
-        print(f"{_tag('FAIL')} Python version: {py_ver} (Python >= 3.11 required)")
-        all_ok = False
-
-    # 2. Port free
-    if _check_port_free("127.0.0.1", port):
-        print(f"{_tag('PASS')} Port {port}: Free")
-    else:
-        print(f"{_tag('WARN')} Port {port}: In use (Fix hint: free the port or specify --port <port>)")
-
-    # 3. UPSTREAM_BASE_URL form & reachability
-    upstream_url = settings.UPSTREAM_BASE_URL
-    if upstream_url:
-        parsed = urlparse(upstream_url)
-        if parsed.scheme in ("http", "https") and parsed.netloc:
-            print(f"{_tag('PASS')} UPSTREAM_BASE_URL format: Valid ({upstream_url})")
-            models_url = build_upstream_url(upstream_url, "models")
-            try:
-                headers = {}
-                if settings.UPSTREAM_API_KEY:
-                    headers["Authorization"] = f"Bearer {settings.UPSTREAM_API_KEY}"
-                async with httpx.AsyncClient(timeout=2.0) as client:
-                    resp = await client.get(models_url, headers=headers)
-                    if resp.status_code in (200, 401, 403):
-                        print(f"{_tag('PASS')} Upstream endpoint responds (status {resp.status_code})")
-                    else:
-                        print(f"{_tag('WARN')} Upstream endpoint returned status {resp.status_code} at {models_url}")
-            except httpx.HTTPError as e:
-                print(
-                    f"{_tag('WARN')} Upstream reachability probe failed: {type(e).__name__} "
-                    f"(Fix hint: verify upstream is running at {models_url})"
-                )
-        else:
-            print(
-                f"{_tag('FAIL')} UPSTREAM_BASE_URL format invalid: {upstream_url} "
-                "(Fix hint: use http:// or https:// followed by host[:port])"
-            )
-            all_ok = False
-    else:
-        print(f"{_tag('WARN')} UPSTREAM_BASE_URL is not set (Fix hint: set UPSTREAM_BASE_URL in .env)")
-
-    # 4. Upstream key present (never printed)
-    if settings.UPSTREAM_API_KEY:
-        print(f"{_tag('PASS')} UPSTREAM_API_KEY is configured (value withheld)")
-    else:
-        print(f"{_tag('INFO')} UPSTREAM_API_KEY is not set (optional for mock/local upstreams)")
-
-    # 5. Auth token
-    token = settings.VAULT_AUTH_TOKEN
-    is_prod = settings.VAULT_PROFILE.lower() == "production"
-    if token:
-        if len(token) >= 24:
-            print(f"{_tag('PASS')} VAULT_AUTH_TOKEN configured ({len(token)} chars)")
-        else:
-            print(
-                f"{_tag('FAIL')} VAULT_AUTH_TOKEN too short ({len(token)} chars; min 24 required). "
-                "(Fix hint: run 'vaultproxy init' or set a token >=24 chars)"
-            )
-            all_ok = False
-    else:
-        if is_prod:
-            print(
-                f"{_tag('FAIL')} VAULT_AUTH_TOKEN required in production profile "
-                "(Fix hint: set VAULT_AUTH_TOKEN in .env)"
-            )
-            all_ok = False
-        else:
-            print(f"{_tag('INFO')} VAULT_AUTH_TOKEN not set (development profile allows unauthenticated access)")
-
-    # 6. SLM reachable & model check
-    backend = settings.GEMMA_BACKEND.lower()
-    if backend == "off":
-        print(f"{_tag('PASS')} GEMMA_BACKEND=off (rules-only mode, offline)")
-    elif backend == "ollama":
-        ollama_url = settings.OLLAMA_URL.rstrip("/")
-        try:
-            t_start = time.perf_counter()
-            async with httpx.AsyncClient(timeout=2.0) as client:
-                resp = await client.get(f"{ollama_url}/api/tags")
-                t_latency = (time.perf_counter() - t_start) * 1000.0
-            if resp.status_code == 200:
-                models = [m.get("name", "") for m in resp.json().get("models", [])]
-                model_present = any(settings.GEMMA_MODEL in name for name in models)
-                if model_present:
-                    print(
-                        f"{_tag('PASS')} Ollama reachable at {ollama_url}, "
-                        f"model '{settings.GEMMA_MODEL}' installed (latency: {t_latency:.1f}ms)"
-                    )
-                else:
-                    print(
-                        f"{_tag('WARN')} Ollama reachable, but model '{settings.GEMMA_MODEL}' not found. "
-                        f"(Fix hint: run 'ollama pull {settings.GEMMA_MODEL}')"
-                    )
-
-                concurrency = getattr(settings, "GEMMA_CONCURRENCY_LIMIT", 4)
-                latency_sec = max(t_latency / 1000.0, 0.05)
-                est_throughput = concurrency / latency_sec
-                print(
-                    f"{_tag('INFO')} SLM concurrency limit: {concurrency} slots, "
-                    f"estimated max throughput: {est_throughput:.1f} req/s"
-                )
-                if settings.STRICT_MODE:
-                    print(
-                        f"{_tag('WARN')} STRICT_MODE is ON: incoming requests exceeding SLM throughput will be refused with 503."
-                    )
-            else:
-                print(f"{_tag('WARN')} Ollama returned status {resp.status_code} at {ollama_url}")
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
-            print(
-                f"{_tag('WARN')} Ollama unreachable at {ollama_url}: {type(e).__name__} "
-                "(Fix hint: start Ollama or set GEMMA_BACKEND=off)"
-            )
-    elif backend == "gemini":
-        if settings.GEMINI_API_KEY:
-            print(f"{_tag('PASS')} GEMINI_API_KEY configured (value withheld)")
-        else:
-            print(
-                f"{_tag('FAIL')} GEMINI_API_KEY not configured for GEMMA_BACKEND=gemini "
-                "(Fix hint: set GEMINI_API_KEY or switch GEMMA_BACKEND=off)"
-            )
-            all_ok = False
-    else:
-        print(f"{_tag('FAIL')} Unknown GEMMA_BACKEND: {backend} (allowed: off, ollama, gemini)")
-        all_ok = False
-
-    # 7. Vision subsystem status
-    if settings.VISION_ENABLED:
-        import importlib.util
-
-        has_pil = importlib.util.find_spec("PIL") is not None
-        has_rapid = importlib.util.find_spec("rapidocr_onnxruntime") is not None
-        if has_pil and (settings.VISION_OCR_BACKEND != "rapidocr" or has_rapid):
-            print(
-                f"{_tag('PASS')} VISION_ENABLED=true (backend={settings.VISION_OCR_BACKEND}, "
-                f"self_verify={settings.VISION_SELF_VERIFY}, qr_scan={settings.VISION_QR_SCAN})"
-            )
-        else:
-            print(
-                f"{_tag('WARN')} VISION_ENABLED=true but optional vision dependencies are missing "
-                "(Fix hint: pip install \"vaultproxy[vision] @ git+https://github.com/aniketchaudharyaa113/VaultProxy\")"
-            )
-    else:
-        print(f"{_tag('INFO')} VISION_ENABLED=false (images governed by NON_TEXT_POLICY={settings.effective_non_text_policy})")
-
-    # 7. Production profile checks
-    if is_prod:
-        prod_issues = []
-        if settings.DEMO_MODE:
-            prod_issues.append("DEMO_MODE=true is forbidden in production.")
-        placeholder_substrings = ["your_", "changeme", "example", "token_here", "1234567890"]
-        if token and any(s in token.lower() for s in placeholder_substrings):
-            prod_issues.append(f"VAULT_AUTH_TOKEN contains placeholder text: '{token[:8]}...'")
-        if prod_issues:
-            print("[FAIL] Production profile validation issues:")
-            for issue in prod_issues:
-                print(f"  - {issue}")
-            all_ok = False
-        else:
-            print("[PASS] Production profile validation checks passed")
-
-    print("--------------------------------------")
-    if all_ok:
-        print("Doctor Result: PASS (System ready for VaultProxy)")
-        print(f"Next: vaultproxy run --port {port}  (or print a client snippet: vaultproxy run --print-sdk-snippet python)")
-        if settings.DEMO_MODE:
-            print(f"Demo Workbench: http://127.0.0.1:{port}/demo/console/")
-        return 0
-    else:
-        print("Doctor Result: ISSUES FOUND (See fix hints above)")
-        return 1
-
-
-def cmd_doctor(args: argparse.Namespace) -> int:
-    return asyncio.run(run_doctor(port=args.port))
 
 
 _SDK_SNIPPETS: dict[str, str] = {
@@ -701,6 +275,8 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     import uvicorn
 
+    from vaultproxy.config import reload_settings
+
     if args.upstream:
         parsed = urlparse(args.upstream)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -719,6 +295,13 @@ def cmd_run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+
+    if args.upstream or args.strict:
+        try:
+            reload_settings()
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
 
     try:
         uvicorn.run(
@@ -745,16 +328,37 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
 
+    import vaultproxy.config as _cfg
+
+    if _cfg.config_error is not None and args.command not in ("version", "init"):
+        print(_cfg.config_error, file=sys.stderr)
+        return 1
+
     if args.command == "version":
         return cmd_version()
     elif args.command == "init":
-        return cmd_init()
+        return cmd_init(args)
     elif args.command == "check":
         return cmd_check(args)
     elif args.command == "scan":
         return cmd_scan(args)
     elif args.command == "doctor":
         return cmd_doctor(args)
+    elif args.command == "wrap":
+        from vaultproxy.wrap import run_wrapped_agent
+
+        passthrough = list(args.agent_args or [])
+        if passthrough and passthrough[0] == "--":
+            passthrough = passthrough[1:]
+        return run_wrapped_agent(
+            args.agent,
+            passthrough,
+            port=args.port,
+            upstream=args.upstream,
+            strict=args.strict,
+        )
+    elif args.command == "stats":
+        return cmd_stats(args)
     elif args.command == "run":
         return cmd_run(args)
     else:

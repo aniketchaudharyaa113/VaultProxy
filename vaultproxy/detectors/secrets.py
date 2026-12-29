@@ -32,6 +32,33 @@ SENDGRID_REGEX = re.compile(r"\bSG\.[a-zA-Z0-9_\-\.]{32,80}\b")
 TWILIO_REGEX = re.compile(r"\bSK[0-9a-fA-F]{32}\b")
 SENTRY_DSN_REGEX = re.compile(r"\bhttps:\/\/[a-f0-9]{32}@[a-zA-Z0-9_\.\-]+\/[0-9]+\b")
 
+# Official provider prefix citations (Phase 2.1):
+# - Google OAuth client secret: GOCSPX- (Google Cloud OAuth 2.0)
+# - Google OAuth access token: ya29. (Google OAuth 2.0)
+# - Discord bot token: 3 dot-separated base64url segments
+# - Telegram bot token: <8-10 digit bot_id>:<35 chars> (https://core.telegram.org/bots/api)
+# - Shopify: shpat_, shpss_, shpca_, shppa_ + 32 hex (https://shopify.dev/docs/apps/build/authentication-authorization)
+# - Databricks PAT: dapi + 32 hex (https://docs.databricks.com/en/dev-tools/auth/pat.html)
+# - Supabase: sbp_ + 32-64 hex; sb_secret_ + 32+ chars (https://supabase.com/docs/guides/api/api-keys)
+# - Notion: ntn_ + 40-50 alnum; legacy secret_ + 43 alnum (https://developers.notion.com/reference/authentication)
+# - Replicate: r8_ + 37 alnum (https://replicate.com/docs/reference/http)
+# - Linear: lin_api_ + 40 alnum (https://developers.linear.app/docs/graphql/working-with-the-graphql-api)
+GOOGLE_OAUTH_SECRET_REGEX = re.compile(r"\bGOCSPX-[A-Za-z0-9_\-]{24,}\b")
+GOOGLE_OAUTH_TOKEN_REGEX = re.compile(r"\bya29\.[A-Za-z0-9_\-]{20,}\b")
+DISCORD_BOT_TOKEN_REGEX = re.compile(
+    r"(?<![A-Za-z0-9_\-])[MN][A-Za-z0-9_\-]{23,25}\.[A-Za-z0-9_\-]{6}\.[A-Za-z0-9_\-]{27,38}(?![A-Za-z0-9_\-])"
+)
+TELEGRAM_BOT_TOKEN_REGEX = re.compile(
+    r"(?<!\d)\d{8,10}:[A-Za-z0-9_\-]{35}(?![A-Za-z0-9_\-])"
+)
+SHOPIFY_TOKEN_REGEX = re.compile(r"\bshp(?:at|ss|ca|pa)_[0-9a-fA-F]{32}\b")
+DATABRICKS_PAT_REGEX = re.compile(r"\bdapi[0-9a-fA-F]{32}\b")
+SUPABASE_PAT_REGEX = re.compile(r"\bsbp_[0-9a-fA-F]{32,64}\b")
+SUPABASE_SECRET_REGEX = re.compile(r"\bsb_secret_[A-Za-z0-9_\-]{32,}\b")
+NOTION_TOKEN_REGEX = re.compile(r"\b(?:ntn_[A-Za-z0-9]{40,50}|secret_[A-Za-z0-9]{43})\b")
+REPLICATE_TOKEN_REGEX = re.compile(r"\br8_[A-Za-z0-9]{37}\b")
+LINEAR_API_KEY_REGEX = re.compile(r"\blin_api_[A-Za-z0-9]{40}\b")
+
 # Official provider prefix citations:
 # - Cloudflare: cfk_, cfut_, cfat_ (https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
 # - Vercel: vcp_, vca_ (https://vercel.com/docs/rest-api/authentication)
@@ -47,22 +74,59 @@ AZURE_CONN_STRING_REGEX = re.compile(
 )
 
 # Infrastructure & Private Keys
+_PEM_BEGIN_RE = re.compile(
+    r"-----BEGIN ((?:[A-Z0-9_\- ]+ )?PRIVATE KEY(?: BLOCK)?)-----"
+)
+_PEM_END_RE = re.compile(
+    r"-----END ((?:[A-Z0-9_\- ]+ )?PRIVATE KEY(?: BLOCK)?)-----"
+)
 PRIVATE_KEY_REGEX = re.compile(
     r"-----BEGIN (?:[A-Z0-9_\- ]+ )?PRIVATE KEY(?: BLOCK)?-----"
-    r"[\s\S]*?"
+    r"(?:(?!-----BEGIN )[\s\S])*?"
     r"-----END (?:[A-Z0-9_\- ]+ )?PRIVATE KEY(?: BLOCK)?-----"
 )
 OPENSSH_KEY_REGEX = re.compile(
-    r"-----BEGIN OPENSSH PRIVATE KEY-----[\s\S]*?-----END OPENSSH PRIVATE KEY-----"
+    r"-----BEGIN OPENSSH PRIVATE KEY-----(?:(?!-----BEGIN )[\s\S])*?-----END OPENSSH PRIVATE KEY-----"
 )
 PGP_PRIVATE_KEY_REGEX = re.compile(
-    r"-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?-----END PGP PRIVATE KEY BLOCK-----"
+    r"-----BEGIN PGP PRIVATE KEY BLOCK-----(?:(?!-----BEGIN )[\s\S])*?-----END PGP PRIVATE KEY BLOCK-----"
 )
 
 # Database & Cache Connection Strings
 CONNECTION_STRING_REGEX = re.compile(
     r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis[s]?|amqp[s]?|mssql|mariadb|clickhouse|snowflake):\/\/[^\s\n\r\"'<>]+(?<![.,;:!?)])",
     re.IGNORECASE,
+)
+
+# Logins embedded inside HTTP/FTP/SSH URLs (bounded user/pass segments for linear time)
+URL_LOGIN_REGEX = re.compile(
+    r"\b(?:https?|ftp|ftps|sftp|ssh):\/\/[^/\s:@\"'<>]{1,128}:[^@\s\"'<>]{1,256}@[^\s\n\r\"'<>]+(?<![.,;:!?)])",
+    re.IGNORECASE,
+)
+
+# Passwords / passphrases / passcodes stated in natural-language sentences
+SENTENCE_PASSWORD_REGEX = re.compile(
+    r"(?i)\b(?:password|passphrase|passcode|passwd|pwd)"
+    r"(?:[ \t]+(?:for|to|of)[ \t]+[A-Za-z0-9_.\-]{1,40})?"
+    r"(?P<sep>[ \t]+(?:is|was|=|:)|[ \t]*[:=]|[ \t]+(?=[0-9]))"
+    r"[ \t]*['\"]?(?P<val>[^\s'\",;<>]{3,128})['\"]?"
+)
+
+_NON_SECRET_PROSE_WORDS = frozenset(
+    {
+        "required", "expired", "reset", "changed", "updated", "weak", "strong",
+        "invalid", "incorrect", "wrong", "empty", "missing", "forgotten",
+        "unknown", "secret", "set", "not", "too", "very", "must", "should",
+        "needs", "need", "being", "been", "still", "always", "never",
+        "encrypted", "hashed", "hidden", "redacted", "masked", "stored",
+        "saved", "shared", "leaked", "compromised", "protected", "secure",
+        "safe", "valid", "optional", "mandatory", "default", "different",
+        "same", "the", "your", "our", "their", "this", "that", "here",
+        "there", "now", "yet", "also", "just", "only", "none", "null",
+        "true", "false", "string", "number", "boolean", "object", "array",
+        "length", "policy", "field", "error", "mismatch", "failed", "ok",
+        "good", "bad", "old", "new", "min", "max",
+    }
 )
 
 # Bearer Authorization Token
@@ -75,8 +139,78 @@ AWS_SECRET_KEY_REGEX = re.compile(
 
 # Environment Variable & DevOps Config Key-Value Line Pattern
 ENV_LINE_REGEX = re.compile(
-    r"(?m)^(?P<prefix>[ \t]*(?:export[ \t]+|ENV[ \t]+)?(?P<key>[A-Za-z_][A-Za-z0-9_]*)[ \t]*[:=][ \t]*)(?P<val>[^\r\n]*)"
+    r"(?m)^(?P<prefix>[ \t]*(?:export[ \t]+|ENV[ \t]+)?(?P<key>[A-Za-z_][A-Za-z0-9_]*)[ \t]*(?P<sep>[:=])[ \t]*)(?P<val>[^\r\n]*)"
 )
+
+_CODE_KEYWORD_PREFIX_RE = re.compile(
+    r"^(?:lambda\s+|await\s+|async\s+|new\s+|typeof\s+|function\s+|yield\s+|return\s+|not\s+|if\s+|"
+    r"(?:self|this|super|cls|os|sys|process|request|req|response|res|ssl)\.)"
+)
+_CALL_EXPR_RE = re.compile(
+    r"^[A-Za-z_$][A-Za-z0-9_$.]*\([^\r\n]*\)(?:\.[A-Za-z_$][A-Za-z0-9_$]*\([^\r\n]*\))*;?$"
+)
+_SUBSCRIPT_EXPR_RE = re.compile(
+    r"^[A-Za-z_$][A-Za-z0-9_$.]*\[[^\r\n]*\](?:\.[A-Za-z_$][A-Za-z0-9_$.[\]]*)*;?$"
+)
+_DOTTED_ATTR_RE = re.compile(
+    r"^(?:[A-Za-z_$][A-Za-z0-9_$]*\.)+[A-Za-z_$][A-Za-z0-9_$]*;?$"
+)
+_OPERATOR_EXPR_RE = re.compile(
+    r"(?:\s+(?:or|and|if|else|\?\?|\|\||&&|=>|\+|-|\*|/)\s+)"
+)
+_TYPE_ANNOTATION_RE = re.compile(
+    r"^(?:(?:Optional|Union|List|Dict|Tuple|Set|Sequence|Mapping|Iterable|Callable|Literal|Annotated|list|dict|tuple|set|frozenset)\[[^\r\n]+\]"
+    r"|str|int|float|bool|bytes|bytearray|object|Any|None|string|number|boolean|unknown|never|void|bigint|symbol)"
+    r"(?:\s*\|\s*(?:None|str|int|float|bool|bytes|Any|null|undefined|string|number))?\s*,?$"
+)
+
+
+def _is_code_expression(key: str, val: str, sep: str) -> bool:
+    """Return True if an unquoted assignment RHS is clearly a code expression."""
+    v = val.strip()
+    if not v:
+        return False
+    v_no_semi = v[:-1].rstrip() if v.endswith(";") else v
+    if not v_no_semi:
+        return False
+
+    if _CODE_KEYWORD_PREFIX_RE.match(v_no_semi):
+        return True
+    if _CALL_EXPR_RE.match(v):
+        return True
+    if _SUBSCRIPT_EXPR_RE.match(v):
+        return True
+    if not key.isupper() and _DOTTED_ATTR_RE.match(v):
+        return True
+    if sep == ":" and _TYPE_ANNOTATION_RE.match(v_no_semi):
+        return True
+    if _OPERATOR_EXPR_RE.search(v_no_semi):
+        return True
+    if (
+        (v_no_semi.startswith("(") and v_no_semi.endswith(")"))
+        or (v_no_semi.startswith("[") and v_no_semi.endswith("]"))
+        or (v_no_semi.startswith("{") and v_no_semi.endswith("}"))
+    ) and (len(v_no_semi) == 2 or any(ch in v_no_semi for ch in (",", ":")) or " for " in v_no_semi):
+        return True
+    return False
+
+# Quoted key/value pairs in JSON, Python dicts, JS objects, logs (linear unrolled escape loops)
+QUOTED_KV_DOUBLE_REGEX = re.compile(
+    r'"(?P<key>[A-Za-z_][A-Za-z0-9_\-.]{0,63})"[ \t]*[:=][ \t]*"(?P<val>[^"\\\r\n]*(?:\\.[^"\\\r\n]*)*)"'
+)
+QUOTED_KV_SINGLE_REGEX = re.compile(
+    r"'(?P<key>[A-Za-z_][A-Za-z0-9_\-.]{0,63})'[ \t]*[:=][ \t]*'(?P<val>[^'\\\r\n]*(?:\\.[^'\\\r\n]*)*)'"
+)
+
+# JS/TS variable declarations with quoted string literals (linear unrolled escape loops)
+JS_ASSIGN_REGEX = re.compile(
+    r"(?:^|(?<=[\s;{]))(?:export[ \t]+)?(?:const|let|var)[ \t]+(?P<key>[A-Za-z_$][A-Za-z0-9_$]{0,63})[ \t]*=[ \t]*"
+    r'(?:"(?P<dval>[^"\\\r\n]*(?:\\.[^"\\\r\n]*)*)"'
+    r"|'(?P<sval>[^'\\\r\n]*(?:\\.[^'\\\r\n]*)*)'"
+    r"|`(?P<bval>[^`\\\r\n]*(?:\\.[^`\\\r\n]*)*)`)"
+)
+
+_PLACEHOLDER_TOKEN_RE = re.compile(r"^\[[A-Za-z][A-Za-z0-9_]*_\d+\]$")
 
 SENSITIVE_WORDS = {
     "SECRET",
@@ -149,9 +283,88 @@ TRIVIAL_CONFIG_VALUES = {
 }
 
 
+NON_SECRET_METADATA_KEYS = {
+    "MAX_TOKENS",
+    "MAX_COMPLETION_TOKENS",
+    "PROMPT_TOKENS",
+    "COMPLETION_TOKENS",
+    "INPUT_TOKENS",
+    "OUTPUT_TOKENS",
+    "TOTAL_TOKENS",
+    "CACHED_TOKENS",
+    "REASONING_TOKENS",
+    "TOKENS_USED",
+    "TOKEN_COUNT",
+    "NUM_TOKENS",
+    "TOKEN_LIMIT",
+    "KEY_COUNT",
+    "KEY_LENGTH",
+    "PASSWORD_LENGTH",
+    "MIN_PASSWORD_LENGTH",
+    "MAX_PASSWORD_LENGTH",
+    "PASSWORD_POLICY",
+    "TOKEN_TYPE",
+    "AUTH_TYPE",
+    "AUTH_MODE",
+    "AUTH_SCHEME",
+    "KEY_TYPE",
+    "KEY_ALGORITHM",
+    "KEY_NAME",
+    "SECRET_NAME",
+    "PASSWORD_FIELD",
+    "PASSWORD_LABEL",
+}
+
+_SCHEMA_TYPE_VALUES = {
+    "string",
+    "number",
+    "integer",
+    "boolean",
+    "object",
+    "array",
+    "null",
+    "any",
+    "void",
+    "enum",
+}
+
+_AMBIGUOUS_KEY_METADATA_VALUES = {
+    "id",
+    "uuid",
+    "name",
+    "type",
+    "value",
+    "val",
+    "key",
+    "index",
+    "label",
+    "title",
+    "code",
+    "slug",
+    "field",
+    "path",
+    "user",
+    "email",
+    "host",
+    "port",
+    "mode",
+    "role",
+    "kind",
+    "tag",
+    "ref",
+    "pk",
+    "fk",
+    "status",
+    "url",
+    "uri",
+}
+
+
 def is_sensitive_key(key: str) -> bool:
     """Classify whether a configuration or environment variable key holds secrets."""
     key_upper = key.upper()
+    if key_upper in NON_SECRET_METADATA_KEYS:
+        return False
     if any(c in key_upper for c in SENSITIVE_COMPOUNDS):
         return True
     # Split by underscore, hyphen, or camelCase
@@ -169,6 +382,39 @@ def is_sensitive_key(key: str) -> bool:
     if "CERT" in words_upper or "CERTIFICATE" in words_upper:
         return True
     return False
+
+
+def sensitive_value_span(key: str, value: str) -> tuple[int, int] | None:
+    """Return ``(start, end)`` within ``value`` to mask when ``key`` is sensitive.
+
+    Skips trivial config values, JSON-schema type names, token-count metadata,
+    existing placeholders, and ambiguous ``{"key": "id"}``-style metadata entries.
+    """
+    if not key or not value or not is_sensitive_key(key):
+        return None
+
+    stripped = value.strip()
+    if not stripped:
+        return None
+    val_lower = stripped.lower()
+    if val_lower in TRIVIAL_CONFIG_VALUES:
+        return None
+    if _PLACEHOLDER_TOKEN_RE.match(stripped):
+        return None
+    if val_lower in _SCHEMA_TYPE_VALUES:
+        return None
+
+    key_lower = key.strip().lower()
+    if key_lower in ("key", "keys") and val_lower in _AMBIGUOUS_KEY_METADATA_VALUES:
+        return None
+
+    lead_ws = len(value) - len(value.lstrip())
+    end = len(value.rstrip())
+    if val_lower.startswith("bearer ") and len(stripped) > 7:
+        lead_ws += len("bearer ")
+    if lead_ws >= end:
+        return None
+    return (lead_ws, end)
 
 
 def _detect_env_line_secrets(text: str) -> list[Span]:
@@ -228,17 +474,93 @@ def _detect_env_line_secrets(text: str) -> list[Span]:
             bearer_offset = len("bearer ")
             val_clean = val_clean[bearer_offset:]
 
-        if val_clean.strip().lower() not in TRIVIAL_CONFIG_VALUES:
-            spans.append(
-                Span(
-                    start=val_start_in_text + leading_ws + bearer_offset,
-                    end=val_start_in_text + leading_ws + bearer_offset + len(val_clean),
-                    type="SECRET",
-                    source="rule",
-                    score=1.0,
-                )
+        if val_clean.strip().lower() in TRIVIAL_CONFIG_VALUES:
+            continue
+        if bearer_offset == 0 and _is_code_expression(key, val_clean, match.group("sep")):
+            continue
+        spans.append(
+            Span(
+                start=val_start_in_text + leading_ws + bearer_offset,
+                end=val_start_in_text + leading_ws + bearer_offset + len(val_clean),
+                type="SECRET",
+                source="rule",
+                score=1.0,
             )
+        )
 
+    return spans
+
+
+    return spans
+
+
+def _detect_quoted_and_js_secrets(text: str) -> list[Span]:
+    """Detect secrets in quoted key/value pairs (JSON/dicts/logs) and JS const/let/var."""
+    spans: list[Span] = []
+
+    for regex in (QUOTED_KV_DOUBLE_REGEX, QUOTED_KV_SINGLE_REGEX):
+        for match in regex.finditer(text):
+            key = match.group("key")
+            val = match.group("val")
+            rel = sensitive_value_span(key, val)
+            if rel is not None:
+                val_start = match.start("val")
+                spans.append(
+                    Span(
+                        start=val_start + rel[0],
+                        end=val_start + rel[1],
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
+
+    for match in JS_ASSIGN_REGEX.finditer(text):
+        key = match.group("key")
+        for grp in ("dval", "sval", "bval"):
+            val = match.group(grp)
+            if val is None:
+                continue
+            rel = sensitive_value_span(key, val)
+            if rel is not None:
+                val_start = match.start(grp)
+                spans.append(
+                    Span(
+                        start=val_start + rel[0],
+                        end=val_start + rel[1],
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
+            break
+
+    return spans
+
+
+def _detect_pem_private_keys(text: str) -> list[Span]:
+    """Detect PEM/OpenSSH/PGP private key blocks in guaranteed linear time."""
+    if "-----BEGIN " not in text or "-----END " not in text:
+        return []
+    spans: list[Span] = []
+    pos = 0
+    while True:
+        m_begin = _PEM_BEGIN_RE.search(text, pos)
+        if m_begin is None:
+            break
+        m_end = _PEM_END_RE.search(text, m_begin.end())
+        if m_end is None:
+            break
+        spans.append(
+            Span(
+                start=m_begin.start(),
+                end=m_end.end(),
+                type="SECRET",
+                source="rule",
+                score=1.0,
+            )
+        )
+        pos = m_end.end()
     return spans
 
 
@@ -247,43 +569,84 @@ def detect_secrets(text: str) -> list[Span]:
     .env lines."""
     spans: list[Span] = []
 
-    # 1. Direct Regex Pattern Matching
-    direct_patterns = (
-        AKIA_REGEX,
-        ASIA_REGEX,
-        GHP_REGEX,
-        GITHUB_PAT_REGEX,
-        GITHUB_OTHER_REGEX,
-        GITLAB_PAT_REGEX,
-        JWT_REGEX,
-        OPENAI_REGEX,
-        ANTHROPIC_REGEX,
-        GOOGLE_API_KEY_REGEX,
-        STRIPE_REGEX,
-        STRIPE_WEBHOOK_REGEX,
-        SLACK_TOKEN_REGEX,
-        SLACK_APP_TOKEN_REGEX,
-        SLACK_WEBHOOK_REGEX,
-        DIGITALOCEAN_TOKEN_REGEX,
-        HUGGINGFACE_REGEX,
-        PYPI_TOKEN_REGEX,
-        NPM_TOKEN_REGEX,
-        SENDGRID_REGEX,
-        TWILIO_REGEX,
-        SENTRY_DSN_REGEX,
-        CLOUDFLARE_TOKEN_REGEX,
-        VERCEL_TOKEN_REGEX,
-        GROQ_API_KEY_REGEX,
-        XAI_API_KEY_REGEX,
-        AZURE_CONN_STRING_REGEX,
-        PRIVATE_KEY_REGEX,
-        OPENSSH_KEY_REGEX,
-        PGP_PRIVATE_KEY_REGEX,
-        CONNECTION_STRING_REGEX,
+    # 1. Direct Regex Pattern Matching with exact literal pre-filters
+    # (100% equivalent to running every regex unconditionally, but avoids ~40 full
+    # scans when the required prefix characters are absent).
+    has_colon = ":" in text
+    has_eq = "=" in text
+    has_sep = has_colon or has_eq
+    has_scheme = has_colon and "://" in text
+
+    direct_patterns: tuple[tuple[tuple[str, ...], re.Pattern[str]], ...] = (
+        (("AKIA",), AKIA_REGEX),
+        (("ASIA",), ASIA_REGEX),
+        (("ghp_",), GHP_REGEX),
+        (("github_pat_",), GITHUB_PAT_REGEX),
+        (("gho_", "ghs_", "ghu_", "ghr_"), GITHUB_OTHER_REGEX),
+        (("glpat-",), GITLAB_PAT_REGEX),
+        (("eyJ",), JWT_REGEX),
+        (("sk-",), OPENAI_REGEX),
+        (("sk-ant-",), ANTHROPIC_REGEX),
+        (("AIza",), GOOGLE_API_KEY_REGEX),
+        (("sk_live_", "sk_test_", "rk_live_", "rk_test_"), STRIPE_REGEX),
+        (("whsec_",), STRIPE_WEBHOOK_REGEX),
+        (("xox",), SLACK_TOKEN_REGEX),
+        (("xapp-",), SLACK_APP_TOKEN_REGEX),
+        (("hooks.slack.com",), SLACK_WEBHOOK_REGEX),
+        (("dop_v1_",), DIGITALOCEAN_TOKEN_REGEX),
+        (("hf_",), HUGGINGFACE_REGEX),
+        (("pypi-AgEIcHlwaS5vcmc",), PYPI_TOKEN_REGEX),
+        (("npm_",), NPM_TOKEN_REGEX),
+        (("SG.",), SENDGRID_REGEX),
+        (("SK",), TWILIO_REGEX),
+        (("https://",), SENTRY_DSN_REGEX),
+        (("cfk_", "cfut_", "cfat_"), CLOUDFLARE_TOKEN_REGEX),
+        (("vcp_", "vca_"), VERCEL_TOKEN_REGEX),
+        (("gsk_",), GROQ_API_KEY_REGEX),
+        (("xai-",), XAI_API_KEY_REGEX),
+        (("GOCSPX-",), GOOGLE_OAUTH_SECRET_REGEX),
+        (("ya29.",), GOOGLE_OAUTH_TOKEN_REGEX),
+        (("M", "N"), DISCORD_BOT_TOKEN_REGEX),
+        ((":",), TELEGRAM_BOT_TOKEN_REGEX),
+        (("shp",), SHOPIFY_TOKEN_REGEX),
+        (("dapi",), DATABRICKS_PAT_REGEX),
+        (("sbp_",), SUPABASE_PAT_REGEX),
+        (("sb_secret_",), SUPABASE_SECRET_REGEX),
+        (("ntn_", "secret_"), NOTION_TOKEN_REGEX),
+        (("r8_",), REPLICATE_TOKEN_REGEX),
+        (("lin_api_",), LINEAR_API_KEY_REGEX),
     )
 
-    for regex in direct_patterns:
-        for match in regex.finditer(text):
+    for prefixes, regex in direct_patterns:
+        if any(p in text for p in prefixes):
+            for match in regex.finditer(text):
+                spans.append(
+                    Span(
+                        start=match.start(),
+                        end=match.end(),
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
+
+    text_lower: str | None = None
+    if has_eq:
+        text_lower = text.lower()
+        if "accountkey=" in text_lower:
+            for match in AZURE_CONN_STRING_REGEX.finditer(text):
+                spans.append(
+                    Span(
+                        start=match.start(),
+                        end=match.end(),
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
+
+    if has_scheme:
+        for match in CONNECTION_STRING_REGEX.finditer(text):
             spans.append(
                 Span(
                     start=match.start(),
@@ -293,33 +656,87 @@ def detect_secrets(text: str) -> list[Span]:
                     score=1.0,
                 )
             )
+        if "@" in text:
+            for match in URL_LOGIN_REGEX.finditer(text):
+                spans.append(
+                    Span(
+                        start=match.start(),
+                        end=match.end(),
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
+
+    spans.extend(_detect_pem_private_keys(text))
 
     # 2. Bearer Authorization Tokens (mask token part only)
-    for match in BEARER_TOKEN_REGEX.finditer(text):
-        spans.append(
-            Span(
-                start=match.start(1),
-                end=match.end(1),
-                type="SECRET",
-                source="rule",
-                score=1.0,
-            )
-        )
+    if " " in text or "\t" in text or "\n" in text:
+        if text_lower is None:
+            text_lower = text.lower()
+        if "bearer" in text_lower:
+            for match in BEARER_TOKEN_REGEX.finditer(text):
+                spans.append(
+                    Span(
+                        start=match.start(1),
+                        end=match.end(1),
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
 
     # 3. AWS Secret Access Key patterns (mask key value only)
-    for match in AWS_SECRET_KEY_REGEX.finditer(text):
-        spans.append(
-            Span(
-                start=match.start(1),
-                end=match.end(1),
-                type="SECRET",
-                source="rule",
-                score=1.0,
-            )
-        )
+    if has_sep:
+        if text_lower is None:
+            text_lower = text.lower()
+        if "secret" in text_lower:
+            for match in AWS_SECRET_KEY_REGEX.finditer(text):
+                spans.append(
+                    Span(
+                        start=match.start(1),
+                        end=match.end(1),
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
 
-    # 4. Environment Variables / Config Line Secrets
-    spans.extend(_detect_env_line_secrets(text))
+        # 4. Environment Variables / Config Line Secrets
+        spans.extend(_detect_env_line_secrets(text))
+
+        # 5. Quoted key/value pairs (JSON/dicts/logs) and JS const/let/var assignments
+        spans.extend(_detect_quoted_and_js_secrets(text))
+
+    # 6. Passwords stated in natural-language sentences
+    if has_sep or " " in text or "\t" in text:
+        if text_lower is None:
+            text_lower = text.lower()
+        if "pass" in text_lower or "pwd" in text_lower:
+            for match in SENTENCE_PASSWORD_REGEX.finditer(text):
+                raw_val = match.group("val")
+                sep_str = match.group("sep").strip()
+                if _is_code_expression("password", raw_val, sep_str):
+                    continue
+                trimmed = raw_val.rstrip(".,;:?")
+                if len(trimmed) < 3:
+                    continue
+                low = trimmed.lower()
+                if low in _NON_SECRET_PROSE_WORDS or low in TRIVIAL_CONFIG_VALUES:
+                    continue
+                if _PLACEHOLDER_TOKEN_RE.match(trimmed):
+                    continue
+                if _is_code_expression("password", trimmed, sep_str):
+                    continue
+                spans.append(
+                    Span(
+                        start=match.start("val"),
+                        end=match.start("val") + len(trimmed),
+                        type="SECRET",
+                        source="rule",
+                        score=0.95,
+                    )
+                )
 
     return spans
 

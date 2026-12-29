@@ -31,7 +31,7 @@
   <link rel="stylesheet" href="/demo/console/style.css?v=0.3.5">
 </head>
 <body>
-  <a href="#main-workspace" class="skip-link visually-hidden">Skip to workbench</a>
+  <a href="#main-workspace" class="skip-link visually-hidden" data-i18n="skip.workbench">Skip to workbench</a>
 
   <div class="app-shell">
     <header class="top-bar">
@@ -48,7 +48,7 @@
             <h1>VaultProxy <span class="brand-accent">Workbench</span></h1>
             <span class="version-pill">v0.3.5 &bull; Antardhan</span>
           </div>
-          <p class="brand-tagline">Local-First PII, Secret &amp; Antardhan Vision Redaction Proxy</p>
+          <p class="brand-tagline" data-i18n="brand.tagline">Local-First PII, Secret &amp; Antardhan Vision Redaction Proxy</p>
         </div>
       </div>
 
@@ -56,11 +56,11 @@
         <ul class="telemetry-list" aria-label="Runtime telemetry">
           <li id="chipVision" class="telemetry-chip">
             <span class="status-dot" aria-hidden="true"></span>
-            <span id="chipVisionText">Vision: Checking&hellip;</span>
+            <span id="chipVisionText" data-i18n="status.vision.checking">Vision: Checking&hellip;</span>
           </li>
           <li id="chipGemma" class="telemetry-chip">
             <span class="status-dot" aria-hidden="true"></span>
-            <span id="chipGemmaText">Gemma SLM: Checking&hellip;</span>
+            <span id="chipGemmaText" data-i18n="status.gemma.checking">Gemma SLM: Checking&hellip;</span>
           </li>
           <li id="chipStrict" class="telemetry-chip">
             <span class="status-dot" aria-hidden="true"></span>
@@ -73,7 +73,7 @@
         </ul>
 
         <div class="theme-control">
-          <label for="themeSelect" class="theme-label">Theme</label>
+          <label for="themeSelect" class="theme-label" data-i18n="theme.label">Theme</label>
           <select id="themeSelect" name="color_scheme" class="theme-select">
             <optgroup label="Default">
               <option value="system">System</option>
@@ -106,18 +106,18 @@
       </button>
       <nav id="primaryNavGroups" class="nav-groups" aria-label="Primary sections" data-open="false">
         <div class="nav-group">
-          <h2 class="nav-group-title">Masking Studios</h2>
+          <h2 class="nav-group-title" data-i18n="nav.title">Masking Studios</h2>
           <ul class="nav-list">
             <li>
               <button type="button" class="nav-btn" data-tab="vision" aria-current="page">
                 <span class="nav-icon" aria-hidden="true">🖼️</span>
-                <span>Antardhan Vision</span>
+                <span data-i18n="nav.vision">Antardhan Vision</span>
               </button>
             </li>
             <li>
               <button type="button" class="nav-btn" data-tab="live">
                 <span class="nav-icon" aria-hidden="true">✍️</span>
-                <span>Live Text Proxy</span>
+                <span data-i18n="nav.live">Live Text Proxy</span>
               </button>
             </li>
           </ul>
@@ -129,19 +129,19 @@
             <li>
               <button type="button" class="nav-btn" data-tab="compare">
                 <span class="nav-icon" aria-hidden="true">🔒</span>
-                <span>Cloud Leak Compare</span>
+                <span data-i18n="nav.compare">Cloud Leak Compare</span>
               </button>
             </li>
             <li>
               <button type="button" class="nav-btn" data-tab="gemma">
                 <span class="nav-icon" aria-hidden="true">🧠</span>
-                <span>Gemma SLM Layer</span>
+                <span data-i18n="nav.gemma">Gemma SLM Layer</span>
               </button>
             </li>
             <li>
               <button type="button" class="nav-btn" data-tab="failure">
                 <span class="nav-icon" aria-hidden="true">🛡️</span>
-                <span>Fail-Closed Safety</span>
+                <span data-i18n="nav.failure">Fail-Closed Safety</span>
               </button>
             </li>
           </ul>
@@ -153,13 +153,13 @@
             <li>
               <button type="button" class="nav-btn" data-tab="streaming">
                 <span class="nav-icon" aria-hidden="true">🌊</span>
-                <span>SSE Stream Trace</span>
+                <span data-i18n="nav.streaming">SSE Stream Trace</span>
               </button>
             </li>
             <li>
               <button type="button" class="nav-btn" data-tab="benchmark">
                 <span class="nav-icon" aria-hidden="true">📊</span>
-                <span>Benchmark Suite</span>
+                <span data-i18n="nav.benchmark">Benchmark Suite</span>
               </button>
             </li>
           </ul>
@@ -251,7 +251,7 @@
           <div class="prompt-submit-row">
             <div class="field-group">
               <label for="visionPromptInput" class="field-label">Prompt Sent Alongside Image</label>
-              <textarea id="visionPromptInput" name="prompt" rows="2" class="text-input">Summarize the identifiers on this sample document.</textarea>
+              <textarea id="visionPromptInput" name="prompt" rows="2" class="text-input" dir="auto">Summarize the identifiers on this sample document.</textarea>
             </div>
             <button type="submit" id="visionSubmitBtn" class="btn-primary">
               <span aria-hidden="true">🛡️</span>
@@ -343,7 +343,7 @@
                 <span class="field-label">Final Restored Client Response</span>
                 <button type="button" id="vCopyRestoredBtn" class="btn-ghost" hidden>Copy Reply</button>
               </div>
-              <pre role="region" aria-label="Restored client response" tabindex="0" class="code-box code-ok"><code id="vRestoredCode">Awaiting scan&hellip;</code></pre>
+              <pre role="region" aria-label="Restored client response" tabindex="0" class="code-box code-ok"><code id="vRestoredCode" dir="auto">Awaiting scan&hellip;</code></pre>
 
               <div id="vAuditWrap" hidden>
                 <div id="vVerifyCallout" class="status-callout"></div>
@@ -432,10 +432,10 @@
             </header>
             <div class="panel-body">
               <label for="tPromptInput" class="field-label">Raw User Prompt</label>
-              <textarea id="tPromptInput" rows="4" class="text-input font-mono"></textarea>
+              <textarea id="tPromptInput" rows="4" class="text-input font-mono" dir="auto"></textarea>
 
               <p class="field-label margin-top">Detected Sensitive Spans</p>
-              <div id="tSpansHighlight" class="highlight-box" tabindex="0"></div>
+              <div id="tSpansHighlight" class="highlight-box" tabindex="0" dir="auto"></div>
             </div>
           </article>
 
@@ -466,7 +466,7 @@
                 <span class="field-label">Final Reconstructed Response</span>
                 <button type="button" id="tCopyRestoredBtn" class="btn-ghost" hidden>Copy Reply</button>
               </div>
-              <pre role="region" aria-label="Restored text response" tabindex="0" class="code-box code-ok"><code id="tRestoredCode">Awaiting execution&hellip;</code></pre>
+              <pre role="region" aria-label="Restored text response" tabindex="0" class="code-box code-ok"><code id="tRestoredCode" dir="auto">Awaiting execution&hellip;</code></pre>
             </div>
           </article>
         </div>
@@ -750,6 +750,12 @@
 
   <div role="region" aria-label="Notifications" id="toastRegion" class="toast-region"></div>
 
+  <script defer src="/demo/console/i18n.js?v=0.3.5"></script>
+  <script defer src="/demo/console/utils.js?v=0.3.5"></script>
+  <script defer src="/demo/console/vision.js?v=0.3.5"></script>
+  <script defer src="/demo/console/text_workspace.js?v=0.3.5"></script>
+  <script defer src="/demo/console/secondary.js?v=0.3.5"></script>
+  <script defer src="/demo/console/benchmarks.js?v=0.3.5"></script>
   <script defer src="/demo/console/app.js?v=0.3.5"></script>
 </body>
 </html>

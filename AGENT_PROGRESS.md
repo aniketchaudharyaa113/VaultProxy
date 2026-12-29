@@ -1,0 +1,85 @@
+# VaultProxy Hardening Progress
+
+Branch: `hardening` (branched from `f950d15`, based on `v0.3.5` + 2 README install commits)
+Pre-existing unstaged change left untouched: `docker-compose.yml` (bracket whitespace formatting).
+Nothing pushed, published, tagged, released, or history-rewritten.
+
+## Environment
+- Python: `.venv/bin/python` (3.12.14 via `uv`)
+- Extras installed: `.[dev,dev-vision]` (pytest 9.2.0, ruff 0.17.8, mypy 2.5.0, RapidOCR/Pillow/pyzbar/pytesseract/pypdf/pypdfium2)
+- System libraries: `libzbar0` / `zbarimg` present; `tesseract` binary not installed locally.
+- Not installed locally: `openai` (1 skipped test in `tests/test_openai_contracts_and_chunking.py:380`), `playwright`/Chromium, `presidio-analyzer`, `gliner`, Docker daemon not exercised.
+
+## Before / After Summary
+| Metric | Phase 0 Baseline | Final (`hardening`) |
+| :--- | :--- | :--- |
+| `ruff check .` | 0 errors | 0 errors |
+| `mypy vaultproxy` | 59 source files clean | 72 source files clean |
+| Pytest (non-vision + vision/matrix) | 847 passed, 1 skipped | **979 passed, 1 skipped, 0 failed** (Batch A: 655 passed / 1 skipped in 50s; Batch B: 324 passed in 6m0s) |
+| CLI startup (`vaultproxy --help`) | min `0.388s`, median `0.727s` | min `0.156s`, median `0.157s` (~4.6x faster) |
+| Rule detection 1 KB cold / warm avg10 | `57.69 ms` / `1.19 ms` | `3.58 ms` / `0.00 ms` (SHA-256 cache hit) |
+| Rule detection 100 KB cold | `163.24 ms` | `106.21 ms` |
+| Rule detection `"a." * 16000` (32 KB) | `7,151 ms` (`7.151 s`) | `36.90 ms` (~194x faster) |
+| Adversarial 256 KB (`"a." * 131072`) | > 1 s (timeout risk) | `283.79 ms` |
+| Adversarial 256 KB (`"a_b-" * 65536`) | > 1 s (timeout risk) | `272.94 ms` |
+| Adversarial 256 KB (`BEGIN RSA... * 8000`) | quadratic risk | `334.78 ms` |
+| Phase 2 held-out (`in,global`) | TP=2, FP=0, FN=27 (100% P / 6.9% R) | TP=26, FP=0, FN=3 (100% P / 89.7% R) |
+| Phase 2 held-out (`in,us,global`) | TP=4, FP=0, FN=25 (100% P / 13.8% R) | TP=28, FP=0, FN=1 (100% P / 96.6% R) |
+| Clean wheel (`vaultproxy-0.3.5-py3-none-any.whl`) | Included `bench/` snapshots | `387 KB`, 91 files, no `bench/` or `videos/`, 21 core deps |
+
+Phase 0 slowest tests (top 5):
+1. `16.89s` `tests/vision/test_qr_scan.py::test_demo_vision_run_blocks_or_blackouts_undecodable_qr`
+2. `9.90s` `tests/vision/test_qr_scan.py::test_demo_vision_run_redacts_and_restricts_qr`
+3. `8.85s` `tests/test_demo_api.py::test_demo_vision_samples_and_run`
+4. `8.26s` `tests/vision/test_verify.py::test_verify_errors_and_leaks_fail_closed_in_strict_mode`
+5. `6.49s` `tests/test_content_inspector_matrix.py::test_route_content_mode_matrix[default-image-chat]`
+
+## Task Tracker
+| Task | Status | Commit | Test Result | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| 0. Baseline | DONE | `0f90d4d` | ruff/mypy/847 pass, 1 skipped | All 11 Phase 1 findings reproduced |
+| 1.1 Secrets in JSON and code | DONE | `c887f16` | 5/5 new + 58 related pass | `sensitive_value_span`, schema-skip, quoted k/v, JS `const`/`let`/`var` |
+| 1.2 Code false positives | DONE | `4ad8ce1` | 59/59 pass | `_is_code_expression()`; quoted literals, `.env`, tokens preserved |
+| 1.3 Ignored CLI flags | DONE | `9d24563` | 25/25 pass | `reload_settings()` updates singleton in place + env for workers |
+| 1.4 Scanner coverage | DONE | `82126bd` | 32/32 pass | +15 source/text exts, binary skip, `.vaultproxyignore`, skipped report, 0-file warn |
+| 1.5 ReDoS | DONE | `c0e930e` | 41/41 pass | Email/UPI lookbehinds + linear PEM scan; 256 KB all < 335 ms |
+| 1.6 Agent content blocks | DONE | `ef50d10` | 104/104 pass | Anthropic server/MCP & OpenAI Responses items; opaque fields protected |
+| 1.7 Remote SLM leak | DONE | `debd5f5` | 62/62 pass | Removed `GEMMA_BACKEND=gemini`; Gemini upstream kept; **breaking change** |
+| 1.8 Client authentication | DONE | `2506660` | 22/22 pass | Opt-in `PASS_THROUGH_CLIENT_AUTH` + `VAULT_AUTH_HEADER` |
+| 1.9 Gateway compatibility | DONE | `8ea7b48` | 9/9 pass | Query-string forwarding + `POST /v1/messages/count_tokens` |
+| 1.10 Tool restore default | DONE | `c9d576a` | 110/110 pass | Empty `VAULT_TOOL_POLICY` -> `allowlist` in prod, `all` + warn in dev; **breaking change** |
+| 1.11 Smaller defects | DONE | `7fd8875` | 29/29 pass | Dynamic `StreamRestorer` hold length; `GEMMA_MODEL` default unified |
+| 1.G Phase 1 Gate | DONE | `ea18c5f` | 938 passed, 1 skipped | Batch A 614 + Batch B 324 |
+| 2.0 Phase 2 Benchmark | DONE | `a972d3e` | `bench/phase2_eval.py` | Strict `dev`/`heldout` split; NOT tuned on `heldout` |
+| 2.1 New formats (SaaS, cards, crypto) | DONE | `859880d` | 42/42 pass | Google OAuth, Discord, Telegram, Shopify, Databricks, Supabase, Notion, Replicate, Linear, UnionPay, Maestro, BTC/ETH/SOL |
+| 2.2 Contextual & encoded secrets | DONE | `8c89052` | 73/73 + 30/30 pass | Sentence passwords, DOB, URL logins, single-level size-limited Base64/URL decoding |
+| 2.3 Local NER comparison & GLiNER | DONE | `04e3be5` | 9/9 pass | `docs/NER_COMPARISON.md`, `[gliner]` extra, strict-mode 503 |
+| 2.4 Enable `us` default locale | DONE | `c36091b` | 625/625 non-vision pass | `VAULT_LOCALES="in,us,global"`; 1 untuned Discord held-out FN left honestly |
+| 3.1 `vaultproxy wrap <agent>` | DONE | `60e8b66` | 3/3 pass | Claude Code (origin URL) & Codex (`/v1` URL), clean teardown |
+| 3.2 Guided `vaultproxy init` | DONE | `30043e8` | 21/21 pass | Presets `developer`, `india`, `us`, `gdpr`, compliance disclaimer |
+| 3.3 `vaultproxy doctor --json` | DONE | `e3e8f07` | 16/16 pass | Structured `checks` with `cause` & `fix` |
+| 3.4 Counts-only stats view/export | DONE | `8d4f9e7` | 28/28 pass | `vaultproxy/stats.py`, `GET /stats`, `vaultproxy stats --export` |
+| 3.5 README quickstart + examples | DONE | `c3044b0` | 5/5 doc tests pass | Confirmed PyPI `vaultproxy 0.3.5` matches repo |
+| 4.1 Config errors returned | DONE | `49253be` | 16/16 pass | `load_settings()` returns `(Settings | None, str | None)` |
+| 4.2 Lazy imports | DONE | `b9ef1f0` | 24/24 pass | CLI startup `0.727s -> 0.157s` median |
+| 4.3 Perf & bounded caching | DONE | `26d2e32`, `6d7604d` | 53/53 pass + full Batch A | Shared Ollama client, 60s `/api/tags` cache (+ test reset fixture), 512-entry SHA-256 span cache, off-loop batch |
+| 4.4a Split `cli.py` | DONE | `049d097` | 49/49 pass | `cli_output`, `cli_init`, `cli_scan`, `cli_doctor`, `cli_stats` |
+| 4.4b Split `demo_api.py` | DONE | `aa81bbe` | 39/39 pass | `demo_common`, `demo_vision`, slim `demo_api` |
+| 4.4c Split `app.js` + polling backoff | DONE | `e8c8a12` | 5/5 console/PDF + `node --check` | `utils`, `vision`, `text_workspace`, `secondary`, `benchmarks`, single-flight backoff `app.js` |
+| 4.5 Single version source + CI | DONE | `a4a9476` | 3/3 pass | `pyproject.toml` source of truth; `test_version_consistency.py` in CI |
+| 4.6 Dev-vision split, Docker targets, CI | DONE | `190aac2` | 11/11 packaging + TOML/YAML ok | `[dev-vision]`, `runner-slim`/`runner-vision`, Windows/macOS/Py3.13/wheel/browser CI; `rapidocr 3.10.1` documented (untested) |
+| 5.1 i18n catalog, RTL, UTF-8 | DONE | `e8f3e15` | 8/8 pass | English-only `demo/console/i18n.js`, `Intl` formatters, RTL CSS, `dir="auto"`, UTF-8 AST audit |
+| 5.2 OS/Python/feature compatibility | DONE | `0717367` | docs checks pass | Matrix + Linux/macOS/Windows install guides in `docs/COMPATIBILITY.md` |
+| 5.3 Country-pack guide & tests | DONE | `fc707ee` | 3/3 pass | `docs/developers/add-a-country-pack.md` + official-source/checksum tests |
+| 6.1 Clean media, launch drafts, bench outputs | DONE | `16b8b00` | docs + bench endpoint pass | Removed 5.3 MB media, `docs/launch/`, generated `bench/*.json/*.md`; gitignored |
+| 6.2 Optional lazy-loaded demo API | DONE | `37fd580` | 29/29 pass | Core server never loads `demo_api`/`demo_vision`/`vision` when `DEMO_MODE=false`; `[demo]` extra |
+| 6.3 Move non-core packaging to `contrib/` | DONE | `d68cb54` | 16/16 pass | `contrib/packaging/` + `contrib/README.md` |
+| 6.4 Rename `phase*`/`sprint*` tests | DONE | `d5f9093` | Full Batch A + B pass | 12 files renamed by behavior; all test cases kept |
+
+## Open Questions / Needs Human Verification
+1. External security review before relying on VaultProxy for regulated or high-risk production workloads.
+2. Live provider verification (OpenAI, Anthropic, Azure, Gemini upstream, real Ollama `gemma4:e2b`, Claude Code, Codex CLI) — tests used mocks only.
+3. Windows, macOS, Python 3.13 CI jobs, Docker `runner-slim`/`runner-vision` builds, and Playwright `tests/e2e/test_console_browser.py` — configured, not executed in this Linux environment.
+4. Optional packages not installed/benchmarked here: `presidio-analyzer`, `gliner`, `tesseract` binary, `openai` SDK, and `rapidocr` 3.10.1 (Py3.13+ candidate; API migration untested).
+5. Native-speaker review before adding non-English UI translation catalogs.
+6. One untuned Discord held-out FN (40-char HMAC tail exceeded `{27,38}`) intentionally left unadjusted per no-tuning-on-heldout rule.

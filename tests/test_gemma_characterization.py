@@ -72,40 +72,54 @@ def test_gemma_ollama_success():
     asyncio.run(_run())
 
 
-def test_gemma_gemini_success():
-    """Test successful Gemini backend response parsing."""
+def test_gemma_gemini_backend_removed():
+    """Task 1.7: GEMMA_BACKEND=gemini must be rejected (sends unmasked text to Google)."""
     async def _run():
-        mock_gemini_response = {
-            "candidates": [
-                {
-                    "content": {
-                        "parts": [
-                            {
-                                "text": json.dumps([
-                                    {"text": "Aarav", "type": "PERSON"}
-                                ])
-                            }
-                        ]
-                    }
-                }
-            ]
-        }
-
-        req = httpx.Request("POST", "https://generativelanguage.googleapis.com")
-
-        async def mock_post(*args, **kwargs):
-            return httpx.Response(200, json=mock_gemini_response, request=req)
-
         with patch.object(settings, "GEMMA_BACKEND", "gemini"):
-            with patch.object(settings, "GEMINI_API_KEY", "test_key"):
-                with patch("httpx.AsyncClient.post", side_effect=mock_post):
-                    text = "Aarav is here."
-                    spans, degraded, gemma_used = await run_gemma_detection(text)
-
-                    assert len(spans) == 1
-                    assert spans[0].type == "PERSON"
-                    assert text[spans[0].start : spans[0].end] == "Aarav"
+            with patch.object(settings, "STRICT_MODE", True):
+                with patch("httpx.AsyncClient.post") as mock_post:
+                    with pytest.raises(GemmaLayerError, match="ollama"):
+                        await run_gemma_detection("Rajesh lives in Delhi")
+                    assert mock_post.call_count == 0
     asyncio.run(_run())
+
+
+def test_gemini_as_ordinary_upstream_provider_works():
+    """Gemini via its OpenAI-compatible upstream URL continues to work with masked payloads."""
+    from fastapi.testclient import TestClient
+
+    from vaultproxy.server import app
+
+    captured: list[httpx.Request] = []
+
+    async def _mock_send(req: httpx.Request, **kwargs: object) -> httpx.Response:
+        captured.append(req)
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            content=json.dumps(
+                {"choices": [{"index": 0, "message": {"role": "assistant", "content": "ok [PAN_1]"}}]}
+            ).encode("utf-8"),
+        )
+
+    fake_key = "fake_upstream_" + "gemini_key_123"
+    client = TestClient(app)
+    with (
+        patch.object(settings, "GEMMA_BACKEND", "off"),
+        patch.object(settings, "UPSTREAM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
+        patch.object(settings, "UPSTREAM_API_KEY", fake_key),
+        patch("httpx.AsyncClient.send", side_effect=_mock_send),
+    ):
+        resp = client.post(
+            "/v1/chat/completions",
+            json={"model": "gemini-2.5-flash", "messages": [{"role": "user", "content": "PAN ABCPB1234F"}]},
+        )
+    assert resp.status_code == 200
+    assert len(captured) == 1
+    assert str(captured[0].url) == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    assert captured[0].headers.get("authorization") == f"Bearer {fake_key}"
+    assert b"ABCPB1234F" not in captured[0].content
+    assert "ABCPB1234F" in resp.json()["choices"][0]["message"]["content"]
 
 
 def test_gemma_timeout_strict_mode():

@@ -25,28 +25,50 @@ def test_b14_heuristic_fallback_deleted():
 
 
 def test_b14_invalid_gemma_backend_error():
-    """Unknown backend raises ValueError listing allowed values."""
-    with pytest.raises(ValueError, match="Allowed values are: gemini, off, ollama|Allowed values are: off, ollama, gemini"):
+    """Unknown or removed backend raises ValueError listing allowed values and pointing to ollama."""
+    with pytest.raises(ValueError, match="Allowed values are: off, ollama|Allowed values are: ollama, off"):
         Settings(_env_file=None, GEMMA_BACKEND="unknown")
+
+    with pytest.raises(ValueError, match="ollama"):
+        Settings(_env_file=None, GEMMA_BACKEND="gemini")
 
     with pytest.raises(ValueError):
         Settings(_env_file=None, GEMMA_BACKEND="auto")
 
 
 def test_b14_invalid_gemma_backend_no_traceback():
-    """Starting with an unknown GEMMA_BACKEND prints readable error with allowed values and no traceback."""
+    """Starting with an unknown or removed GEMMA_BACKEND prints readable error without traceback."""
     cmd = [
         sys.executable,
-        "-c",
-        "import os; os.environ['GEMMA_BACKEND'] = 'invalid_backend'; import vaultproxy.config",
+        "-m",
+        "vaultproxy",
+        "doctor",
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    res = subprocess.run(
+        cmd,
+        env={**__import__("os").environ, "GEMMA_BACKEND": "invalid_backend"},
+        capture_output=True,
+        text=True,
+    )
     assert res.returncode != 0
     assert "Traceback" not in (res.stdout + res.stderr)
     output = res.stdout + res.stderr
     assert "Invalid GEMMA_BACKEND" in output
-    for allowed in ["off", "ollama", "gemini"]:
+    for allowed in ["off", "ollama"]:
         assert allowed in output
+    assert "gemini" not in output.lower()
+
+    res_gem = subprocess.run(
+        cmd,
+        env={**__import__("os").environ, "GEMMA_BACKEND": "gemini"},
+        capture_output=True,
+        text=True,
+    )
+    assert res_gem.returncode != 0
+    gem_out = res_gem.stdout + res_gem.stderr
+    assert "Traceback" not in gem_out
+    assert "removed" in gem_out.lower()
+    assert "ollama" in gem_out.lower()
 
 
 def test_b14_no_hardcoded_name_masking_with_default_settings():

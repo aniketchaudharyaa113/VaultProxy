@@ -108,9 +108,9 @@ python -m bench.vision_run
 python bench/run.py --vision
 ```
 
-Generates 30 synthetic `SAMPLE` / `TEST` documents (synthetic ID cards, payment slips with synthetic QR codes, dark/light config screenshots, and clean negative controls — zero real documents) and writes `bench/vision_results.json` and `bench/VISION_RESULTS.md`.
+Generates 30 synthetic `SAMPLE` / `TEST` documents (synthetic ID cards, payment slips with synthetic QR codes, dark/light config screenshots, and clean negative controls — zero real documents) and writes local gitignored snapshots to `bench/vision_results.json` and `bench/VISION_RESULTS.md`.
 
-Measured results on 30 synthetic documents (RapidOCR + Rules + Self-Verify, `bench/VISION_RESULTS.md`):
+Example measured run on 30 synthetic documents (RapidOCR + Rules + Self-Verify, regenerated with `python bench/run.py --vision`):
 - **Exact-String Precision / Recall / F1**: **82.67%** / **81.58%** / **82.12%** (62 TP, 13 FP, 14 FN)
 - **Per-Entity F1**: `AADHAAR` 100.00%, `EMAIL` 100.00%, `IFSC` 100.00%, `MOBILE` 100.00%, `PAN` 94.74% (1 OCR `O`→`0` miss), `SECRET` 58.33%, `UPI_ID` 0.00% exact-string (all 8 UPI IDs were detected and masked, but `DejaVuSans` `1`→`l` / `0`→`o` OCR substitutions changed the recognized string)
 - **Known OCR Failure Modes**: Visually similar glyphs (`0`/`O`, `1`/`l`/`I`) and dark-mode whitespace insertion before `@` account for all misses on the synthetic set (`kyc_5` PAN trailing `O`→`0`, `AKIA...` `0`→`O`, `UPI_ID` `1`→`l` / `0`→`o`). Because `verify.py` uses the same OCR engine on the masked image, a value misread identically on both passes will not increment `residual_leak_rate` — treat `0.00%` as "not recovered by RapidOCR", not proof of zero visual exposure.

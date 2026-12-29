@@ -268,3 +268,59 @@ VaultProxy provides pass-through routes for OpenAI Chat Completions, OpenAI Resp
 | **Azure OpenAI** | `/openai/deployments/{deployment}/chat/completions` preserving query params (such as `api-version`). Client authenticates with `Authorization: Bearer` or `api-key`; upstream receives `UPSTREAM_API_KEY` as `api-key`. | Tested with mocked upstreams, not live Azure OpenAI API. |
 
 To verify against a live vendor key on your own machine, run `scripts/real_model_check.py` (see the script docstring for env vars). If you need schema translation between vendors (for example calling an Anthropic endpoint from an OpenAI SDK), place a translation gateway such as LiteLLM behind VaultProxy.
+
+---
+
+## OS, Python, and Optional Feature Compatibility Matrix
+
+| Feature / Extra | Linux | macOS | Windows | Python Versions | Notes / Verification |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Core text proxy (`pip install vaultproxy`) | Supported | Supported (CI job added; not run locally) | Supported (CI job added; not run locally) | 3.11, 3.12, 3.13+ | Text rules, JSON/code/contextual detection, CLI, streaming restore. Locally verified on Linux Python 3.12. |
+| `[vision]` (`pillow`, `rapidocr-onnxruntime`, `pyzbar`, `pytesseract`) | Supported | Untested | Untested | 3.11, 3.12 only | `rapidocr-onnxruntime` declares `<3.13`. `rapidocr` 3.10.1 supports `>=3.8,<4` on PyPI, but API migration and accuracy are not yet tested. `zbar`/`tesseract` are optional OS binaries. |
+| `[pdf]` (`pypdf`, `pypdfium2`) | Supported | Untested | Untested | 3.11, 3.12+ | Text-layer PDF extraction and scanned page rendering. |
+| `[presidio]` (`presidio-analyzer`) | Optional | Optional | Optional | 3.11, 3.12+ | Not installed or benchmarked in this workspace; strict mode fails closed (HTTP 503) if enabled and unavailable. |
+| `[gliner]` (`gliner`) | Optional | Optional | Optional | 3.11, 3.12+ | Not installed or benchmarked in this workspace; strict mode fails closed (HTTP 503) if enabled and unavailable. |
+| Local SLM (`GEMMA_BACKEND=ollama`) | Supported | Supported | Supported | 3.11+ | Requires user-installed Ollama server (`GEMMA_MODEL=gemma4:e2b` default). Tested with mocked HTTP responses locally. |
+| Docker (`runner-slim` / `runner-vision`) | Supported | Docker Desktop | Docker Desktop / WSL2 | 3.12 (image) | `runner-slim` omits OCR/OpenCV/ZBar/Tesseract. Not built locally if Docker daemon is unavailable. |
+
+---
+
+## Installation by Operating System
+
+### Linux (Debian / Ubuntu)
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install vaultproxy
+
+# Optional: vision + OCR system libraries and extras (Python 3.11-3.12)
+sudo apt-get update && sudo apt-get install -y libzbar0 libgl1 fonts-dejavu-core tesseract-ocr
+pip install "vaultproxy[vision,pdf]"
+```
+
+### macOS (Homebrew)
+
+```bash
+brew install python@3.12
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install vaultproxy
+
+# Optional: vision + OCR system libraries and extras (Python 3.11-3.12)
+brew install zbar tesseract
+pip install "vaultproxy[vision,pdf]"
+```
+
+### Windows (PowerShell)
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install vaultproxy
+
+# Optional: PDF support (vision/OCR requires Python 3.11-3.12 and native zbar/tesseract binaries)
+pip install "vaultproxy[pdf]"
+```
+
+Note: core text-only installation (`pip install vaultproxy`) works on Python 3.11, 3.12, and 3.13+ without vision or OCR packages. Vision/OCR development dependencies live in the separate `[dev-vision]` extra.

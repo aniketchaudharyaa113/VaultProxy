@@ -43,25 +43,34 @@ print_result() {
 
 echo "=== VaultProxy Production Verification Script ==="
 
-# 1. Refuses to start without a token
-if VAULT_PROFILE=production VAULT_AUTH_TOKEN="" PYTHONPATH=. python3 -c "from vaultproxy.config import settings; print(settings.VAULT_AUTH_TOKEN)" >/dev/null 2>&1; then
+# 1. Refuses to start without a token (exercises server entry point)
+if err=$(VAULT_PROFILE=production VAULT_AUTH_TOKEN="" PYTHONPATH=. python3 -m uvicorn vaultproxy.server:app --host 127.0.0.1 --port 8000 2>&1); then
   print_result "refuses to start without a token" "FAIL"
-else
+elif echo "$err" | grep -q "VAULT_AUTH_TOKEN"; then
   print_result "refuses to start without a token" "PASS"
+else
+  echo "$err"
+  print_result "refuses to start without a token" "FAIL"
 fi
 
 # 2. Refuses a short token (< 24 chars)
-if VAULT_PROFILE=production VAULT_AUTH_TOKEN="short_token_123" PYTHONPATH=. python3 -c "from vaultproxy.config import settings; print(settings.VAULT_AUTH_TOKEN)" >/dev/null 2>&1; then
+if err=$(VAULT_PROFILE=production VAULT_AUTH_TOKEN="short_token_123" PYTHONPATH=. python3 -m uvicorn vaultproxy.server:app --host 127.0.0.1 --port 8000 2>&1); then
   print_result "refuses a short token" "FAIL"
-else
+elif echo "$err" | grep -q "VAULT_AUTH_TOKEN"; then
   print_result "refuses a short token" "PASS"
+else
+  echo "$err"
+  print_result "refuses a short token" "FAIL"
 fi
 
 # 3. DEMO_MODE=true is refused in production
-if VAULT_PROFILE=production DEMO_MODE=true VAULT_AUTH_TOKEN="$PROD_TOKEN" PYTHONPATH=. python3 -c "from vaultproxy.config import settings; print(settings.DEMO_MODE)" >/dev/null 2>&1; then
+if err=$(VAULT_PROFILE=production DEMO_MODE=true VAULT_AUTH_TOKEN="$PROD_TOKEN" PYTHONPATH=. python3 -m uvicorn vaultproxy.server:app --host 127.0.0.1 --port 8000 2>&1); then
   print_result "DEMO_MODE=true is refused in production" "FAIL"
-else
+elif echo "$err" | grep -q "DEMO_MODE"; then
   print_result "DEMO_MODE=true is refused in production" "PASS"
+else
+  echo "$err"
+  print_result "DEMO_MODE=true is refused in production" "FAIL"
 fi
 
 # Start Tiny Upstream Server (port 8002)

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
+import threading
+from collections import OrderedDict
 from importlib.metadata import entry_points
 
 from vaultproxy.config import settings
 from vaultproxy.detectors import Span
 from vaultproxy.detectors.base import DetectorSpec, parse_locales, run_detector
+from vaultproxy.detectors.encoded import detect_encoded_secrets
 from vaultproxy.detectors.normalize import normalize_for_detection
 from vaultproxy.detectors.packs.au import AU_DETECTORS
 from vaultproxy.detectors.packs.br import BR_DETECTORS
@@ -48,6 +52,28 @@ def _parse_exact_list(raw: str) -> list[str]:
 
 
 _PLUGIN_CACHE: list[DetectorSpec] | None = None
+_DETECTION_CACHE_MAX = 512
+_DETECTION_CACHE_LOCK = threading.Lock()
+# Maps SHA-256 digest -> tuple[Span, ...] (offsets/types only; never stores raw text).
+_DETECTION_CACHE: OrderedDict[str, tuple[Span, ...]] = OrderedDict()
+
+
+def clear_detection_cache() -> None:
+    """Clear the bounded cross-request detection cache."""
+    with _DETECTION_CACHE_LOCK:
+        _DETECTION_CACHE.clear()
+
+
+def _detection_cache_key(text: str, locales_raw: str) -> str:
+    h = hashlib.sha256()
+    h.update(locales_raw.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(settings.VAULT_ALLOWLIST_EXACT.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(settings.VAULT_DENYLIST_EXACT.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(text.encode("utf-8", errors="surrogatepass"))
+    return h.hexdigest()
 
 
 def clear_plugin_cache() -> None:
@@ -127,12 +153,30 @@ def run_rule_detectors(text: str, *, locales: str | None = None) -> list[Span]:
     """Run active rule-based detectors on normalized text and map spans back to original offsets."""
     if not text:
         return []
+    locales_raw = settings.VAULT_LOCALES if locales is None else locales
+    use_cache = not settings.PRESIDIO_ENABLED and not settings.GLINER_ENABLED and len(text) <= 65536
+    cache_key = ""
+    if use_cache:
+        cache_key = _detection_cache_key(text, locales_raw)
+        with _DETECTION_CACHE_LOCK:
+            cached = _DETECTION_CACHE.get(cache_key)
+            if cached is not None:
+                _DETECTION_CACHE.move_to_end(cache_key)
+                return list(cached)
+
     normalized = normalize_for_detection(text)
     normalized_text = normalized.text
 
-    raw_spans: list[Span] = []
-    for spec in get_detectors_for_locales(locales):
-        raw_spans.extend(run_detector(spec, normalized_text))
+    active_specs = get_detectors_for_locales(locales)
+
+    def _run_specs(sample: str) -> list[Span]:
+        found: list[Span] = []
+        for spec in active_specs:
+            found.extend(run_detector(spec, sample))
+        return found
+
+    raw_spans: list[Span] = _run_specs(normalized_text)
+    raw_spans.extend(detect_encoded_secrets(normalized_text, _run_specs))
 
     denylist = _parse_exact_list(settings.VAULT_DENYLIST_EXACT)
     for term in sorted(set(denylist), key=len, reverse=True):
@@ -164,6 +208,13 @@ def run_rule_detectors(text: str, *, locales: str | None = None) -> list[Span]:
                 continue
         spans.append(mapped_span)
 
+    if use_cache:
+        with _DETECTION_CACHE_LOCK:
+            _DETECTION_CACHE[cache_key] = tuple(spans)
+            _DETECTION_CACHE.move_to_end(cache_key)
+            while len(_DETECTION_CACHE) > _DETECTION_CACHE_MAX:
+                _DETECTION_CACHE.popitem(last=False)
+
     if settings.PRESIDIO_ENABLED:
         from vaultproxy.detectors.presidio_backend import run_presidio_detectors
 
@@ -171,5 +222,13 @@ def run_rule_detectors(text: str, *, locales: str | None = None) -> list[Span]:
             if allowlist and text[p_span.start : p_span.end] in allowlist:
                 continue
             spans.append(p_span)
+
+    if settings.GLINER_ENABLED:
+        from vaultproxy.detectors.gliner_backend import run_gliner_detectors
+
+        for g_span in run_gliner_detectors(text):
+            if allowlist and text[g_span.start : g_span.end] in allowlist:
+                continue
+            spans.append(g_span)
 
     return spans

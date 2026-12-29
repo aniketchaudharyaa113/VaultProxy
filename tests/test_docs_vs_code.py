@@ -131,12 +131,13 @@ def test_secret_types_named_in_readme_have_detector_tests(readme_path: str = "RE
 
 
 def test_readme_no_unpublished_registry_install_commands(readme_path: str = "README.md"):
-    """Ensure README.md does not advertise bare PyPI/npm install commands before publishing."""
+    """Ensure README.md does not advertise unpublished npm/Homebrew/AUR install commands.
+
+    PyPI `vaultproxy` (0.3.5, Aniket Chaudhary) was verified published before allowing
+    `pip install vaultproxy` in the README quickstart (Task 3.5).
+    """
     content = Path(readme_path).read_text(encoding="utf-8")
     forbidden_commands = [
-        r"(?m)^\s*pip install vaultproxy(?:\[[^\]]+\])?\s*$",
-        r"(?m)^\s*pipx install vaultproxy\s*$",
-        r"(?m)^\s*uv tool install vaultproxy\s*$",
         r"(?m)^\s*npm install -g vaultproxy\s*$",
         r"(?m)^\s*npx vaultproxy\b",
         r"(?m)^\s*brew install aniketchaudharyaa113/tap/vaultproxy\s*$",

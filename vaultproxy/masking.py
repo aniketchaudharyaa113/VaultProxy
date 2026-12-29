@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import time
@@ -6,9 +7,10 @@ from typing import Any
 from vaultproxy.config import settings
 from vaultproxy.detectors import Span
 from vaultproxy.detectors.registry import run_rule_detectors
+from vaultproxy.detectors.secrets import sensitive_value_span
 from vaultproxy.gemma_layer import GemmaLayerError, run_gemma_detection
 from vaultproxy.merge import merge_spans
-from vaultproxy.vault import RequestVault
+from vaultproxy.vault import RequestVault, is_opaque_protected_field
 
 SLM_CHUNK_CHARS = 6000
 SLM_OVERLAP_CHARS = 300
@@ -243,7 +245,20 @@ class MaskingEngine:
             )
 
         collected_strings: list[tuple[str, list[Any]]] = []
+        sensitive_json_spans: dict[int, tuple[int, int]] = {}
         rule_cache: dict[str, list[Span]] = {}
+
+        def _is_json_schema_dict(obj: dict[str, Any]) -> bool:
+            if "$schema" in obj:
+                return True
+            props = obj.get("properties")
+            if isinstance(props, dict) and (
+                obj.get("type") == "object"
+                or "required" in obj
+                or "additionalProperties" in obj
+            ):
+                return True
+            return False
 
         def _detect_cached(text: str) -> list[Span]:
             cached = rule_cache.get(text)
@@ -278,10 +293,11 @@ class MaskingEngine:
                 return True
             return False
 
-        def _collect(obj: Any, path: list[Any]) -> None:
+        def _collect(obj: Any, path: list[Any], *, in_schema: bool = False) -> None:
             if isinstance(obj, dict):
                 if _is_assistant_thinking_block(obj, path):
                     return
+                dict_is_schema = in_schema or _is_json_schema_dict(obj)
                 for k, v in obj.items():
                     # Top-level excluded parameter check:
                     if len(path) == 0 and k in TOP_LEVEL_EXCLUDED_PARAMS:
@@ -303,13 +319,15 @@ class MaskingEngine:
                         v, str
                     ):
                         continue
+                    if is_opaque_protected_field(obj, k):
+                        continue
                     if _is_vision_data_uri(k, v, path, obj):
                         continue
                     if k == "arguments" and isinstance(v, str):
                         try:
                             parsed_args = json.loads(v)
                             if isinstance(parsed_args, (dict, list)):
-                                _collect(parsed_args, path + [k])
+                                _collect(parsed_args, path + [k], in_schema=dict_is_schema)
                                 continue
                         except (json.JSONDecodeError, TypeError):
                             pass
@@ -323,7 +341,7 @@ class MaskingEngine:
                         try:
                             parsed_tool = json.loads(v)
                             if isinstance(parsed_tool, (dict, list)):
-                                _collect(parsed_tool, path + [k])
+                                _collect(parsed_tool, path + [k], in_schema=False)
                                 continue
                         except (json.JSONDecodeError, TypeError):
                             pass
@@ -335,14 +353,32 @@ class MaskingEngine:
                         try:
                             parsed_out = json.loads(v)
                             if isinstance(parsed_out, (dict, list)):
-                                _collect(parsed_out, path + [k])
+                                _collect(parsed_out, path + [k], in_schema=False)
                                 continue
                         except (json.JSONDecodeError, TypeError):
                             pass
-                    _collect(v, path + [k])
+
+                    child_in_schema = dict_is_schema or k in (
+                        "parameters",
+                        "input_schema",
+                        "$defs",
+                        "definitions",
+                    )
+                    if (
+                        not child_in_schema
+                        and _is_scannable_scope(path + [k])
+                        and isinstance(k, str)
+                        and k not in STRUCTURAL_DICT_KEYS
+                        and isinstance(v, str)
+                    ):
+                        s_span = sensitive_value_span(k, v)
+                        if s_span is not None:
+                            sensitive_json_spans[len(collected_strings)] = s_span
+
+                    _collect(v, path + [k], in_schema=child_in_schema)
             elif isinstance(obj, list):
                 for idx, item in enumerate(obj):
-                    _collect(item, path + [idx])
+                    _collect(item, path + [idx], in_schema=in_schema)
             elif isinstance(obj, str):
                 collected_strings.append((obj, path))
             elif isinstance(obj, int) and not isinstance(obj, bool):
@@ -355,6 +391,8 @@ class MaskingEngine:
 
         slm_candidates: list[tuple[int, str]] = []
         for idx, (str_val, _) in enumerate(collected_strings):
+            if sensitive_json_spans.get(idx) == (0, len(str_val)):
+                continue
             if is_candidate_for_slm(str_val):
                 slm_candidates.append((idx, str_val))
 
@@ -426,9 +464,32 @@ class MaskingEngine:
                                 )
                                 break
 
+        # Pre-compute rule spans off the event loop for larger payloads
+        total_chars = sum(len(s) for s, _ in collected_strings)
+        if total_chars >= 1024:
+            unique_texts = list(dict.fromkeys(s for s, _ in collected_strings if s not in rule_cache))
+            if unique_texts:
+                def _batch_detect() -> list[tuple[str, list[Span]]]:
+                    return [(t, run_rule_detectors(t)) for t in unique_texts]
+
+                for t, sp in await asyncio.to_thread(_batch_detect):
+                    if len(rule_cache) < _MAX_REQUEST_RULE_CACHE:
+                        rule_cache[t] = sp
+
         masked_string_map: dict[int, str] = {}
         for idx, (str_val, _) in enumerate(collected_strings):
-            rule_spans = _detect_cached(str_val)
+            rule_spans = list(_detect_cached(str_val))
+            json_span = sensitive_json_spans.get(idx)
+            if json_span is not None:
+                rule_spans.append(
+                    Span(
+                        start=json_span[0],
+                        end=json_span[1],
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
             gemma_spans = slm_spans_per_string[idx]
             all_spans = merge_spans(rule_spans + gemma_spans)
             masked_string_map[idx] = self.vault.mask_text(str_val, all_spans)
@@ -504,6 +565,8 @@ class MaskingEngine:
                     elif is_exact_structural_allowlist_position(k, path) and isinstance(
                         v, str
                     ):
+                        res[new_k] = v
+                    elif is_opaque_protected_field(obj, k):
                         res[new_k] = v
                     elif _is_vision_data_uri(k, v, path, obj):
                         res[new_k] = v

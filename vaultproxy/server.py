@@ -6,20 +6,23 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from vaultproxy.config import build_upstream_url, settings
+from vaultproxy.config import build_upstream_url, config_error, settings
+
+if config_error is not None:
+    sys.stderr.write(f"{config_error}\n")
+    raise SystemExit(1)
 from vaultproxy.content_inspector import (
     UninspectableContentError,
     inspect_request_content,
 )
-from vaultproxy.demo_api import _resolve_repo_path
-from vaultproxy.demo_api import router as demo_router
+from vaultproxy.demo_common import resolve_repo_path as _resolve_repo_path
 from vaultproxy.gemma_layer import GemmaLayerError, circuit_breaker
 from vaultproxy.health import is_authenticated_request
 from vaultproxy.health import router as health_router
@@ -39,13 +42,27 @@ from vaultproxy.restore import (
     process_responses_sse_stream,
     process_sse_stream,
 )
+from vaultproxy.stats import record_masked_counts
 from vaultproxy.vault import RequestVault
-from vaultproxy.vision import (
-    VisionClientError,
-    VisionError,
-    VisionReport,
-    VisionSecurityError,
-)
+
+if TYPE_CHECKING:
+    from vaultproxy.vision.pipeline import VisionReport
+
+
+def _vision_exception_to_http(exc: Exception) -> HTTPException | None:
+    cls_names = {c.__name__ for c in type(exc).__mro__}
+    if "VisionClientError" in cls_names:
+        status = int(getattr(exc, "status_code", 400))
+        return HTTPException(status_code=status, detail=str(exc))
+    if "VisionSecurityError" in cls_names:
+        logger.error(f"Fail-closed: Vision security check triggered: {type(exc).__name__}")
+        return HTTPException(status_code=503, detail=f"VaultProxy fail-closed: {exc}")
+    if "VisionError" in cls_names:
+        logger.error(f"Fail-closed: Vision processing error: {type(exc).__name__}")
+        return HTTPException(
+            status_code=503, detail="VaultProxy fail-closed: Vision processing failure."
+        )
+    return None
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("vaultproxy")
@@ -62,6 +79,12 @@ async def startup_event() -> None:
         else f"rules + {settings.GEMMA_MODEL}"
     )
     logger.info(f"Protection: {protection_str}")
+    if settings.effective_tool_policy == "all":
+        logger.warning(
+            "VAULT_TOOL_POLICY=all is active: masked values will be restored into any tool call. "
+            "Set VAULT_TOOL_POLICY=allowlist and VAULT_TOOL_ALLOWLIST=<tools> to restrict tool restores "
+            "(default in VAULT_PROFILE=production)."
+        )
     logger.info(
         f"VaultProxy starting up. Profile: {settings.VAULT_PROFILE}. "
         "Maximum SLM input size: 24,000 chars (4 chunks x 6,000 chars with 300-char overlap). "
@@ -73,14 +96,57 @@ async def startup_event() -> None:
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await startup_event()
     yield
+    from vaultproxy.gemma_layer import close_ollama_client
+
+    await close_ollama_client()
     global _httpx_client
     if _httpx_client is not None and not _httpx_client.is_closed:
         await _httpx_client.aclose()
 
 
 app = FastAPI(title="VaultProxy", lifespan=lifespan)
-app.include_router(demo_router)
 app.include_router(health_router)
+_demo_mounted = False
+
+
+def _ensure_demo_mounted() -> bool:
+    """Lazily import and mount demo API + console only when DEMO_MODE is enabled."""
+    global _demo_mounted
+    if _demo_mounted:
+        return True
+    if not settings.DEMO_MODE or settings.VAULT_PROFILE.lower() == "production":
+        return False
+    try:
+        from vaultproxy.demo_api import router as demo_router
+    except ImportError as exc:
+        logger.warning("Demo API extra not installed (%s).", type(exc).__name__)
+        return False
+    app.include_router(demo_router)
+    demo_console_dir = _resolve_repo_path("demo", "console")
+    if demo_console_dir.is_dir():
+        app.mount(
+            "/demo/console",
+            _NoCacheStaticFiles(directory=str(demo_console_dir), html=True),
+            name="console_static",
+        )
+    _demo_mounted = True
+    return True
+
+
+@app.middleware("http")
+async def lazy_demo_loader(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    path = request.url.path
+    if path.startswith("/demo/") and path != "/demo/last":
+        if not settings.DEMO_MODE or settings.VAULT_PROFILE.lower() == "production":
+            return JSONResponse(status_code=404, content={"detail": "Demo mode disabled."})
+        if not _ensure_demo_mounted():
+            return JSONResponse(
+                status_code=404,
+                content={"detail": "Demo API is unavailable. Install optional demo/vision extras."},
+            )
+    return await call_next(request)
 
 
 @app.exception_handler(HTTPException)
@@ -149,13 +215,8 @@ class _NoCacheStaticFiles(StaticFiles):
         return response
 
 
-_DEMO_CONSOLE_DIR = _resolve_repo_path("demo", "console")
-if _DEMO_CONSOLE_DIR.is_dir():
-    app.mount(
-        "/demo/console",
-        _NoCacheStaticFiles(directory=str(_DEMO_CONSOLE_DIR), html=True),
-        name="console_static",
-    )
+# Demo console static files are mounted lazily in _ensure_demo_mounted()
+# so core server startup never imports vaultproxy.demo_api or vision code.
 
 HOP_BY_HOP_HEADERS = {
     "host",
@@ -192,6 +253,7 @@ PRODUCTION_ALLOWED_ROUTES = {
     ("POST", "/v1/responses"),
     ("POST", "/responses"),
     ("POST", "/v1/messages"),
+    ("POST", "/v1/messages/count_tokens"),
     ("POST", "/v1/embeddings"),
     ("POST", "/embeddings"),
     ("GET", "/v1/models"),
@@ -199,7 +261,12 @@ PRODUCTION_ALLOWED_ROUTES = {
     ("GET", "/healthz"),
     ("GET", "/readyz"),
     ("GET", "/metrics"),
+    ("GET", "/stats"),
 }
+
+
+def _append_query_string(url: str, query: str) -> str:
+    return f"{url}?{query}" if query else url
 
 
 def _is_azure_deployment_chat_path(path: str) -> bool:
@@ -276,15 +343,43 @@ async def production_route_filter(request: Request, call_next: Any) -> Response:
     return res
 
 
-def clean_headers(request_headers: Any) -> dict[str, str]:
+def _build_upstream_headers(
+    request_headers: Any,
+    *,
+    extra_header_allowlist: tuple[str, ...] = (),
+    auth_style: str = "bearer",
+) -> dict[str, str]:
+    vault_auth_hdr = settings.VAULT_AUTH_HEADER.lower()
+    allowed = (CLIENT_HEADER_ALLOWLIST | set(extra_header_allowlist)) - {vault_auth_hdr}
     headers = {
         k.lower(): v
         for k, v in request_headers.items()
-        if k.lower() in CLIENT_HEADER_ALLOWLIST
+        if k.lower() in allowed
     }
     if settings.UPSTREAM_API_KEY:
-        headers["authorization"] = f"Bearer {settings.UPSTREAM_API_KEY}"
+        if auth_style == "anthropic":
+            headers["x-api-key"] = settings.UPSTREAM_API_KEY
+        elif auth_style == "azure":
+            headers["api-key"] = settings.UPSTREAM_API_KEY
+        else:
+            headers["authorization"] = f"Bearer {settings.UPSTREAM_API_KEY}"
+    elif settings.PASS_THROUGH_CLIENT_AUTH:
+        pass_keys = ["authorization", "x-api-key"]
+        if auth_style == "azure":
+            pass_keys.append("api-key")
+        vault_tok = settings.VAULT_AUTH_TOKEN
+        for k, v in request_headers.items():
+            kl = k.lower()
+            if kl == vault_auth_hdr or kl not in pass_keys:
+                continue
+            if vault_tok and vault_tok in v:
+                continue
+            headers[kl] = v
     return headers
+
+
+def clean_headers(request_headers: Any) -> dict[str, str]:
+    return _build_upstream_headers(request_headers, auth_style="bearer")
 
 
 def clean_response_headers(upstream_headers: Any) -> dict[str, str]:
@@ -408,7 +503,10 @@ async def get_models(request: Request) -> Response:
         return _auth_error_response()
 
     headers = clean_headers(request.headers)
-    url = build_upstream_url(settings.UPSTREAM_BASE_URL, "models")
+    url = _append_query_string(
+        build_upstream_url(settings.UPSTREAM_BASE_URL, "models"),
+        request.url.query,
+    )
     client = get_httpx_client()
 
     try:
@@ -533,7 +631,10 @@ async def embeddings(request: Request) -> Response:
 
         headers = clean_headers(request.headers)
         headers["content-type"] = "application/json"
-        url = build_upstream_url(settings.UPSTREAM_BASE_URL, "embeddings")
+        url = _append_query_string(
+            build_upstream_url(settings.UPSTREAM_BASE_URL, "embeddings"),
+            request.url.query,
+        )
         report_header = create_vault_report_header(
             masked_counts=vault.type_counts,
             degraded=degraded,
@@ -595,6 +696,7 @@ async def embeddings(request: Request) -> Response:
         record_request_metrics(
             ms / 1000.0, sum(counts.values()), degraded, circuit_breaker.state
         )
+        record_masked_counts(counts, degraded=degraded)
         return res
 
 
@@ -661,23 +763,11 @@ async def chat_completions(request: Request) -> Response:
                     status_code=uce.status_code,
                     detail=str(uce),
                 ) from uce
-            except VisionClientError as vce:
-                raise HTTPException(
-                    status_code=vce.status_code,
-                    detail=str(vce),
-                ) from vce
-            except VisionSecurityError as vse:
-                logger.error(f"Fail-closed: Vision security check triggered: {type(vse).__name__}")
-                raise HTTPException(
-                    status_code=503,
-                    detail=f"VaultProxy fail-closed: {vse}",
-                ) from vse
-            except VisionError as ve:
-                logger.error(f"Fail-closed: Vision processing error: {type(ve).__name__}")
-                raise HTTPException(
-                    status_code=503,
-                    detail="VaultProxy fail-closed: Vision processing failure.",
-                ) from ve
+            except Exception as vexc:
+                http_err = _vision_exception_to_http(vexc)
+                if http_err is not None:
+                    raise http_err from vexc
+                raise
 
             engine = MaskingEngine(vault)
             (
@@ -716,7 +806,10 @@ async def chat_completions(request: Request) -> Response:
 
         headers = clean_headers(request.headers)
         headers["content-type"] = "application/json"
-        url = build_upstream_url(settings.UPSTREAM_BASE_URL, "chat/completions")
+        url = _append_query_string(
+            build_upstream_url(settings.UPSTREAM_BASE_URL, "chat/completions"),
+            request.url.query,
+        )
         report_header = create_vault_report_header(
             masked_counts=vault.type_counts,
             degraded=degraded,
@@ -778,6 +871,9 @@ async def chat_completions(request: Request) -> Response:
                         degraded,
                         circuit_breaker.state,
                         tools_withheld=withheld,
+                    )
+                    record_masked_counts(
+                        counts, degraded=degraded, tools_withheld=withheld
                     )
                     try:
                         await upstream_resp.aclose()
@@ -878,6 +974,7 @@ async def chat_completions(request: Request) -> Response:
             circuit_breaker.state,
             tools_withheld=ns_withheld,
         )
+        record_masked_counts(counts, degraded=degraded, tools_withheld=ns_withheld)
         return res
     finally:
         if slot_held:
@@ -956,18 +1053,11 @@ async def _proxy_generic_llm_post(
                     status_code=uce.status_code,
                     detail=str(uce),
                 ) from uce
-            except VisionClientError as vce:
-                raise HTTPException(status_code=vce.status_code, detail=str(vce)) from vce
-            except VisionSecurityError as vse:
-                raise HTTPException(
-                    status_code=503,
-                    detail=f"VaultProxy fail-closed: {vse}",
-                ) from vse
-            except VisionError as ve:
-                raise HTTPException(
-                    status_code=503,
-                    detail="VaultProxy fail-closed: Vision processing failure.",
-                ) from ve
+            except Exception as vexc:
+                http_err = _vision_exception_to_http(vexc)
+                if http_err is not None:
+                    raise http_err from vexc
+                raise
 
             engine = MaskingEngine(vault)
             masked_body_json, deg, g_used, slm_chunks = await engine.mask_payload(
@@ -1006,19 +1096,12 @@ async def _proxy_generic_llm_post(
                 detail="VaultProxy fail-closed: Internal masking failure.",
             ) from exc
 
-        headers = {
-            k.lower(): v
-            for k, v in request.headers.items()
-            if k.lower() in (CLIENT_HEADER_ALLOWLIST | set(extra_header_allowlist))
-        }
+        headers = _build_upstream_headers(
+            request.headers,
+            extra_header_allowlist=extra_header_allowlist,
+            auth_style=auth_style,
+        )
         headers["content-type"] = "application/json"
-        if settings.UPSTREAM_API_KEY:
-            if auth_style == "anthropic":
-                headers["x-api-key"] = settings.UPSTREAM_API_KEY
-            elif auth_style == "azure":
-                headers["api-key"] = settings.UPSTREAM_API_KEY
-            else:
-                headers["authorization"] = f"Bearer {settings.UPSTREAM_API_KEY}"
 
         report_header = create_vault_report_header(
             masked_counts=vault.type_counts,
@@ -1078,6 +1161,9 @@ async def _proxy_generic_llm_post(
                         degraded,
                         circuit_breaker.state,
                         tools_withheld=withheld,
+                    )
+                    record_masked_counts(
+                        counts, degraded=degraded, tools_withheld=withheld
                     )
                     try:
                         await upstream_resp.aclose()
@@ -1157,6 +1243,7 @@ async def _proxy_generic_llm_post(
                 circuit_breaker.state,
                 tools_withheld=ns_withheld,
             )
+            record_masked_counts(counts, degraded=degraded, tools_withheld=ns_withheld)
             return Response(
                 content=restored_content,
                 status_code=upstream_resp.status_code,
@@ -1178,7 +1265,10 @@ async def _proxy_generic_llm_post(
 @app.post("/v1/responses")
 @app.post("/responses")
 async def openai_responses(request: Request) -> Response:
-    url = build_upstream_url(settings.UPSTREAM_BASE_URL, "responses")
+    url = _append_query_string(
+        build_upstream_url(settings.UPSTREAM_BASE_URL, "responses"),
+        request.url.query,
+    )
     return await _proxy_generic_llm_post(
         request,
         upstream_url=url,
@@ -1191,7 +1281,27 @@ async def openai_responses(request: Request) -> Response:
 
 @app.post("/v1/messages")
 async def anthropic_messages(request: Request) -> Response:
-    url = build_upstream_url(settings.UPSTREAM_BASE_URL, "messages")
+    url = _append_query_string(
+        build_upstream_url(settings.UPSTREAM_BASE_URL, "messages"),
+        request.url.query,
+    )
+    return await _proxy_generic_llm_post(
+        request,
+        upstream_url=url,
+        stream_mode="anthropic",
+        inject_system_in_messages=False,
+        extra_header_allowlist=("anthropic-version", "anthropic-beta"),
+        auth_style="anthropic",
+        instruction_field="system",
+    )
+
+
+@app.post("/v1/messages/count_tokens")
+async def anthropic_count_tokens(request: Request) -> Response:
+    url = _append_query_string(
+        build_upstream_url(settings.UPSTREAM_BASE_URL, "messages/count_tokens"),
+        request.url.query,
+    )
     return await _proxy_generic_llm_post(
         request,
         upstream_url=url,
@@ -1206,9 +1316,10 @@ async def anthropic_messages(request: Request) -> Response:
 @app.post("/openai/deployments/{deployment}/chat/completions")
 async def azure_openai_chat_completions(deployment: str, request: Request) -> Response:
     base = settings.UPSTREAM_BASE_URL.rstrip("/")
-    url = f"{base}/openai/deployments/{deployment}/chat/completions"
-    if request.url.query:
-        url = f"{url}?{request.url.query}"
+    url = _append_query_string(
+        f"{base}/openai/deployments/{deployment}/chat/completions",
+        request.url.query,
+    )
     return await _proxy_generic_llm_post(
         request,
         upstream_url=url,

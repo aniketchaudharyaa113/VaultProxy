@@ -194,10 +194,25 @@ def test_demo_console_dom_ids_integrity():
     from pathlib import Path
 
     html = Path("demo/console/index.html").read_text(encoding="utf-8")
-    js = Path("demo/console/app.js").read_text(encoding="utf-8")
+    js = "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted(Path("demo/console").glob("*.js"))
+    )
     html_ids = set(re.findall(r'id="([^"]+)"', html))
     js_ids = set(re.findall(r'getElementById\("([^"]+)"\)', js))
     assert not (js_ids - html_ids)
+
+
+def test_demo_console_status_polling_single_flight_and_backoff():
+    from pathlib import Path
+
+    app_js = Path("demo/console/app.js").read_text(encoding="utf-8")
+    assert "statusInFlight" in app_js
+    assert "STATUS_POLL_BASE_MS = 4000" in app_js
+    assert "STATUS_POLL_MAX_MS" in app_js
+    assert "setInterval(" not in app_js
+    assert "setTimeout(" in app_js
+    assert "statusFailures" in app_js
+    assert "idleBackoffSteps" in app_js
 
 
 def test_demo_assets_included_in_wheel_build(tmp_path):
@@ -221,7 +236,8 @@ def test_demo_assets_included_in_wheel_build(tmp_path):
     with zipfile.ZipFile(wheels[0]) as zf:
         names = set(zf.namelist())
     assert any(n.endswith("demo/console/index.html") for n in names), "demo/console/index.html missing from wheel"
-    assert any(n.endswith("demo/console/app.js") for n in names), "demo/console/app.js missing from wheel"
+    for js_name in ("utils.js", "vision.js", "text_workspace.js", "secondary.js", "benchmarks.js", "app.js"):
+        assert any(n.endswith(f"demo/console/{js_name}") for n in names), f"demo/console/{js_name} missing from wheel"
     assert any(n.endswith("demo/console/style.css") for n in names), "demo/console/style.css missing from wheel"
     assert any(n.endswith("demo/vision_samples/01_sample_bank_statement.png") for n in names), "vision samples missing from wheel"
 
@@ -290,6 +306,54 @@ def test_demo_vision_run_redacts_labeled_dob_when_enabled():
     assert body["receipt"]["vision"]["masked_entities"].get("DOB") == 1
     assert any(ent["type"] == "DOB" and ent["text"] == "01/01/2000" for ent in body["entities"])
 
+    # Task 2.2: DOB with context is now also detected by the rule-level DOB detector
+    # even when VISION_LABEL_REDACTION=False. Use a labeled Name line to verify the
+    # VISION_LABEL_REDACTION toggle itself, while asserting DOB remains redacted.
+    name_lines = [OcrLine(text="Name: Aarav Sharma", bbox=(20, 40, 320, 80), confidence=0.95)]
+    with (
+        patch.object(settings, "DEMO_MODE", True),
+        patch.object(settings, "VISION_LABEL_REDACTION", True),
+        patch("vaultproxy.demo_api.extract_ocr_lines", return_value=name_lines),
+        patch("httpx.AsyncClient.send", _route_to_mock),
+    ):
+        res_name_on = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": data_uri,
+                "prompt": "Read name",
+                "proxy": True,
+                "vision_enabled": True,
+                "self_verify": False,
+                "qr_scan": False,
+                "redact_qr": False,
+                "strict": False,
+            },
+        )
+    assert res_name_on.status_code == 200, res_name_on.text
+    assert res_name_on.json()["receipt"]["vision"]["masked_entities"].get("NAME") == 1
+
+    with (
+        patch.object(settings, "DEMO_MODE", True),
+        patch.object(settings, "VISION_LABEL_REDACTION", False),
+        patch("vaultproxy.demo_api.extract_ocr_lines", return_value=name_lines),
+        patch("httpx.AsyncClient.send", _route_to_mock),
+    ):
+        res_name_off = client.post(
+            "/demo/vision-run",
+            json={
+                "image_data_uri": data_uri,
+                "prompt": "Read name",
+                "proxy": True,
+                "vision_enabled": True,
+                "self_verify": False,
+                "qr_scan": False,
+                "redact_qr": False,
+                "strict": False,
+            },
+        )
+    assert res_name_off.status_code == 200, res_name_off.text
+    assert res_name_off.json()["receipt"]["vision"]["masked_entities"].get("NAME", 0) == 0
+
     with (
         patch.object(settings, "DEMO_MODE", True),
         patch.object(settings, "VISION_LABEL_REDACTION", False),
@@ -310,13 +374,15 @@ def test_demo_vision_run_redacts_labeled_dob_when_enabled():
             },
         )
     assert res_off.status_code == 200, res_off.text
-    assert res_off.json()["receipt"]["vision"]["masked_entities"].get("DOB", 0) == 0
+    assert res_off.json()["receipt"]["vision"]["masked_entities"].get("DOB") == 1
 
 
 def test_demo_reocr_label_clarifies_detected_items_only():
     from pathlib import Path
 
-    js = Path("demo/console/app.js").read_text(encoding="utf-8")
+    js = "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted(Path("demo/console").glob("*.js"))
+    )
     html = Path("demo/console/index.html").read_text(encoding="utf-8")
     assert "detected items only" in js
     assert "detected items only" in html

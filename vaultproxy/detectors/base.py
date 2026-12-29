@@ -65,6 +65,10 @@ def run_detector(spec: DetectorSpec, text: str) -> list[Span]:
         return spec.detect_fn(text)
     if spec.regex is None:
         return []
+    if spec.context_words:
+        text_lower = text.lower()
+        if not any(w.lower() in text_lower for w in spec.context_words):
+            return []
 
     spans: list[Span] = []
     out_type = spec.output_type
@@ -94,8 +98,8 @@ def run_detector(spec: DetectorSpec, text: str) -> list[Span]:
 def parse_locales(raw: str) -> frozenset[str]:
     """Parse a comma-separated ``VAULT_LOCALES`` setting into lowercase locale tags."""
     if not raw or not raw.strip():
-        return frozenset({"in", "global"})
+        return frozenset({"in", "us", "global"})
     tokens = {item.strip().lower() for item in raw.split(",") if item.strip()}
     if not tokens:
-        return frozenset({"in", "global"})
+        return frozenset({"in", "us", "global"})
     return frozenset(tokens)

@@ -7,3 +7,4 @@
 - [Threat Model](../THREAT_MODEL.md)
 - [Troubleshooting](troubleshooting.md)
 - [Good First Issues: Add a Country](good-first-issues.md)
+- [Adding a Country Detector Pack](add-a-country-pack.md)

@@ -14,6 +14,7 @@ requires-python = ">=3.11"
 classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
 ]
 license = "MIT"
 license-files = ["LICENSE"]
@@ -40,6 +41,8 @@ vaultproxy = "vaultproxy.cli:main"
 # Requires Python 3.11-3.12: rapidocr-onnxruntime (through 1.4.4) declares
 # Requires-Python >=3.6,<3.13 and fails to resolve on Python 3.13/3.14.
 # Use a Python 3.12 virtual environment (e.g. `uv venv --python 3.12`).
+# Note: `rapidocr` 3.10.1 (PyPI) declares Requires-Python >=3.8,<4, but migrating
+# off rapidocr-onnxruntime requires untested API and accuracy verification.
 vision = [
     "pillow>=13.0.0",
     "rapidocr-onnxruntime>=1.3.0",  # Requires-Python >=3.6,<3.13
@@ -53,10 +56,16 @@ pdf = [
 presidio = [
     "presidio-analyzer>=2.2.0",
 ]
-# Requires Python 3.11-3.12 because it includes rapidocr-onnxruntime>=1.3.0.
+gliner = [
+    "gliner>=0.2.0",
+]
+# Optional demo workbench metadata extra (core server never imports demo_api
+# unless DEMO_MODE=true; vision/PDF demo tabs also require [vision] and [pdf]).
+demo = [
+    "httpx>=0.27.0",
+]
+# Text-only development dependencies (supports Python 3.11+ without vision/OCR).
 dev = [
-    "pypdf>=4.0.0",
-    "pypdfium2>=4.25.0",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.1.0",
@@ -64,6 +73,11 @@ dev = [
     "ruff>=0.3.0",
     "pre-commit>=3.6.0",
     "Faker>=24.0.0",
+]
+# Optional vision, PDF, and QR test dependencies (Python 3.11-3.12).
+dev-vision = [
+    "pypdf>=4.0.0",
+    "pypdfium2>=4.25.0",
     "pillow>=13.0.0",
     "rapidocr-onnxruntime>=1.3.0",  # Requires-Python >=3.6,<3.13
     "pyzbar>=0.1.9",
@@ -79,6 +93,12 @@ include = ["vaultproxy*"]
 "share/vaultproxy/demo" = ["demo/index.html"]
 "share/vaultproxy/demo/console" = [
     "demo/console/index.html",
+    "demo/console/i18n.js",
+    "demo/console/utils.js",
+    "demo/console/vision.js",
+    "demo/console/text_workspace.js",
+    "demo/console/secondary.js",
+    "demo/console/benchmarks.js",
     "demo/console/app.js",
     "demo/console/style.css",
 ]
@@ -86,10 +106,6 @@ include = ["vaultproxy*"]
     "demo/vision_samples/01_sample_bank_statement.png",
     "demo/vision_samples/02_sample_aadhaar_card.png",
     "demo/vision_samples/03_sample_qr_injection.png",
-]
-"share/vaultproxy/bench" = [
-    "bench/results.json",
-    "bench/vision_results.json",
 ]
 
 [tool.ruff]

@@ -40,7 +40,7 @@ import copy
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vaultproxy.config import settings
 from vaultproxy.detectors.registry import run_rule_detectors
@@ -48,19 +48,9 @@ from vaultproxy.gemma_layer import GemmaLayerError, run_gemma_detection
 from vaultproxy.merge import merge_spans
 from vaultproxy.notify import emit_deny_event
 from vaultproxy.vault import RequestVault
-from vaultproxy.vision.ocr import (
-    VisionError,
-    extract_ocr_lines_with_orientation,
-)
-from vaultproxy.vision.pipeline import (
-    VisionClientError,
-    VisionReport,
-    VisionSecurityError,
-    decode_image_data_uri,
-    encode_png_data_uri,
-    get_vision_semaphore,
-    process_image_bytes,
-)
+
+if TYPE_CHECKING:
+    from vaultproxy.vision.pipeline import VisionReport
 
 logger = logging.getLogger("vaultproxy.content_inspector")
 
@@ -80,13 +70,67 @@ TEXT_PART_TYPES = frozenset({"text", "input_text", "output_text", "refusal"})
 IMAGE_PART_TYPES = frozenset({"image_url", "input_image", "image"})
 FILE_PART_TYPES = frozenset({"file", "input_file", "document"})
 AUDIO_PART_TYPES = frozenset({"input_audio"})
-PASSTHROUGH_STRUCTURAL_BLOCKS = frozenset({"tool_use"})
-CONTAINER_PART_TYPES = frozenset({"tool_result"})
+PASSTHROUGH_STRUCTURAL_BLOCKS = frozenset(
+    {
+        "tool_use",
+        "server_tool_use",
+        "mcp_tool_use",
+        "tool_reference",
+        "web_search_result",
+        "web_search_tool_result_error",
+        "web_fetch_tool_result_error",
+        "code_execution_result",
+        "code_execution_tool_result_error",
+        "bash_code_execution_result",
+        "bash_code_execution_tool_result_error",
+        "text_editor_code_execution_view_result",
+        "text_editor_code_execution_create_result",
+        "text_editor_code_execution_str_replace_result",
+        "text_editor_code_execution_tool_result_error",
+        "advisor_result",
+        "advisor_redacted_result",
+        "compaction",
+    }
+)
+CONTAINER_PART_TYPES = frozenset(
+    {
+        "tool_result",
+        "web_search_tool_result",
+        "web_fetch_tool_result",
+        "web_fetch_result",
+        "code_execution_tool_result",
+        "bash_code_execution_tool_result",
+        "text_editor_code_execution_tool_result",
+        "mcp_tool_result",
+        "tool_search_tool_result",
+        "advisor_tool_result",
+    }
+)
 
 # Top-level items inside Responses API ``input[]`` that are message/call wrappers
 # rather than raw content parts.
 RESPONSES_INPUT_ITEM_TYPES = frozenset(
-    {"message", "function_call", "function_call_output", "reasoning", "item_reference"}
+    {
+        "message",
+        "function_call",
+        "function_call_output",
+        "reasoning",
+        "item_reference",
+        "web_search_call",
+        "file_search_call",
+        "code_interpreter_call",
+        "mcp_call",
+        "mcp_list_tools",
+        "mcp_approval_request",
+        "mcp_approval_response",
+        "local_shell_call",
+        "local_shell_call_output",
+        "custom_tool_call",
+        "custom_tool_call_output",
+        "compaction",
+        "computer_call",
+        "computer_call_output",
+    }
 )
 
 _DATA_URI_RE = re.compile(
@@ -129,6 +173,8 @@ def _text_part_for_route(route_style: str, text: str) -> dict[str, Any]:
 
 
 def _image_part_for_route(route_style: str, png_bytes: bytes, orig_part: dict[str, Any]) -> dict[str, Any]:
+    from vaultproxy.vision.pipeline import encode_png_data_uri
+
     new_uri = encode_png_data_uri(png_bytes)
     if route_style == "anthropic":
         return {
@@ -163,6 +209,8 @@ def _image_part_for_route(route_style: str, png_bytes: bytes, orig_part: dict[st
 
 
 def _decode_strict_base64(b64_text: str, max_bytes: int, label: str) -> bytes:
+    from vaultproxy.vision.pipeline import VisionClientError
+
     compact = re.sub(r"\s+", "", b64_text)
     approx = (len(compact) * 3) // 4
     if approx > max_bytes + 4:
@@ -256,6 +304,8 @@ def _extract_inline_image_bytes(part: dict[str, Any]) -> tuple[bytes | None, boo
         return None, False, "empty image_url"
     if not url_str.strip().lower().startswith("data:image/"):
         return None, True, "remote or non-base64 image URL"
+    from vaultproxy.vision.pipeline import decode_image_data_uri
+
     return decode_image_data_uri(url_str), False, None
 
 
@@ -265,6 +315,18 @@ async def _inspect_image_part(
     vault: RequestVault,
     result: InspectionResult,
 ) -> dict[str, Any]:
+    from vaultproxy.vision.ocr import (
+        VisionError,
+        extract_ocr_lines_with_orientation,
+    )
+    from vaultproxy.vision.pipeline import (
+        VisionClientError,
+        VisionReport,
+        VisionSecurityError,
+        get_vision_semaphore,
+        process_image_bytes,
+    )
+
     ptype = str(part.get("type", ""))
     if not settings.VISION_ENABLED:
         # Preserve legacy characterization test behavior for chat/azure image_url in
@@ -486,7 +548,7 @@ async def _inspect_file_part(
     ptype = str(part.get("type", ""))
     try:
         kind, filename, raw_bytes, plain_text, nested_content = _extract_file_info(part)
-    except VisionClientError:
+    except Exception:
         raise
 
     if kind == "nested" and nested_content is not None:
@@ -508,7 +570,15 @@ async def _inspect_file_part(
                     block_detail="PDF inspection requires VISION_ENABLED=true in this profile.",
                 )
             ]
+        from vaultproxy.vision.ocr import VisionError
         from vaultproxy.vision.pdf import process_pdf_bytes_async
+        from vaultproxy.vision.pipeline import (
+            VisionClientError,
+            VisionReport,
+            VisionSecurityError,
+            decode_image_data_uri,
+            get_vision_semaphore,
+        )
 
         if result.vision_report is None:
             result.vision_report = VisionReport()
@@ -593,6 +663,22 @@ async def _inspect_content_part(
             new_item["summary"] = await _inspect_reasoning_summary(
                 part["summary"], route_style, vault, result
             )
+        if ptype == "code_interpreter_call" and isinstance(part.get("outputs"), list):
+            inspected_outputs: list[Any] = []
+            for out_item in part["outputs"]:
+                if isinstance(out_item, dict) and out_item.get("type") == "logs":
+                    inspected_outputs.append(out_item)
+                elif isinstance(out_item, dict) and "type" in out_item:
+                    rep = await _inspect_content_part(
+                        out_item, route_style, vault, result
+                    )
+                    if isinstance(rep, list):
+                        inspected_outputs.extend(rep)
+                    else:
+                        inspected_outputs.append(rep)
+                else:
+                    inspected_outputs.append(out_item)
+            new_item["outputs"] = inspected_outputs
         return [new_item]
 
     if ptype in TEXT_PART_TYPES:

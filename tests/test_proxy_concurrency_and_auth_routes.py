@@ -657,13 +657,12 @@ class TestB12LogLevels:
         )
 
     def test_b12_fake_key_not_in_all_debug_output(self):
-        """At DEBUG level, a fake Gemini key must never appear in any log record."""
-        from vaultproxy.gemma_layer import circuit_breaker, run_gemma_detection
+        """At DEBUG level, a fake upstream API key must never appear in any log record."""
+        from fastapi.testclient import TestClient
 
-        circuit_breaker.state = "CLOSED"
-        circuit_breaker.failure_count = 0
+        from vaultproxy.server import app
 
-        fake_key = "FAKEGEMINIKEY_ShouldNeverAppearInLogs_XYZ789"
+        fake_key = "FAKE_UPSTREAM_KEY_ShouldNeverAppearInLogs_XYZ789"
 
         buf = io.StringIO()
         handler = logging.StreamHandler(buf)
@@ -674,33 +673,37 @@ class TestB12LogLevels:
             root_logger.addHandler(handler)
             root_logger.setLevel(logging.DEBUG)
 
-            async def _run():
-                def mock_handler(req: httpx.Request) -> httpx.Response:
-                    return httpx.Response(403, json={"error": "fake denied"})
+            def mock_handler(req: httpx.Request) -> httpx.Response:
+                return httpx.Response(403, json={"error": "fake denied"})
 
-                orig = httpx.AsyncClient
+            orig = httpx.AsyncClient
 
-                def mock_factory(*a, **kw):
-                    kw.pop("transport", None)
-                    return orig(*a, transport=httpx.MockTransport(mock_handler), **kw)
+            def mock_factory(*a, **kw):
+                kw.pop("transport", None)
+                return orig(*a, transport=httpx.MockTransport(mock_handler), **kw)
 
-                with patch.object(settings, "GEMMA_BACKEND", "gemini"), \
-                     patch.object(settings, "GEMINI_API_KEY", fake_key), \
-                     patch.object(settings, "STRICT_MODE", False), \
-                     patch("httpx.AsyncClient", side_effect=mock_factory):
-                    await run_gemma_detection("Hello this is a test sentence.")
+            with (
+                patch.object(settings, "GEMMA_BACKEND", "off"),
+                patch.object(settings, "UPSTREAM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
+                patch.object(settings, "UPSTREAM_API_KEY", fake_key),
+                patch("httpx.AsyncClient", side_effect=mock_factory),
+            ):
+                import vaultproxy.server as srv
 
-            asyncio.run(_run())
+                srv._httpx_client = None
+                TestClient(app).post(
+                    "/v1/chat/completions",
+                    json={"model": "gemini-2.5-flash", "messages": [{"role": "user", "content": "Hello."}]},
+                )
+                srv._httpx_client = None
 
         finally:
             root_logger.removeHandler(handler)
             root_logger.setLevel(original_level)
-            circuit_breaker.state = "CLOSED"
-            circuit_breaker.failure_count = 0
 
         log_output = buf.getvalue()
         assert fake_key not in log_output, (
-            f"Fake Gemini API key appeared in log output at DEBUG level!\n"
+            f"Fake API key appeared in log output at DEBUG level!\n"
             f"Key: {fake_key!r}\n"
             f"Log output (first 500 chars): {log_output[:500]}"
         )

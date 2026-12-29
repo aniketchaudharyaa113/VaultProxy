@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
 from vaultproxy.config import settings
-from vaultproxy.demo_api import _resolve_repo_path
+from vaultproxy.demo_common import resolve_repo_path as _resolve_repo_path
 
 router = APIRouter()
 
@@ -20,6 +20,14 @@ def is_authenticated_request(
     if not settings.VAULT_AUTH_TOKEN:
         return True
     expected = settings.VAULT_AUTH_TOKEN.encode("utf-8")
+    if settings.PASS_THROUGH_CLIENT_AUTH:
+        # When forwarding client upstream credentials, authenticate VaultProxy
+        # exclusively via a dedicated header so VAULT_AUTH_TOKEN is never conflated
+        # with or forwarded as an upstream Authorization / x-api-key credential.
+        vault_hdr = request.headers.get(settings.VAULT_AUTH_HEADER.lower())
+        if vault_hdr is None:
+            return False
+        return hmac.compare_digest(vault_hdr.strip().encode("utf-8"), expected)
     auth_header = request.headers.get("authorization")
     if auth_header is not None:
         parts = auth_header.split(maxsplit=1)
@@ -70,6 +78,25 @@ async def readyz(request: Request) -> dict[str, Any]:
         "strict_mode": settings.STRICT_MODE,
         "profile": settings.VAULT_PROFILE,
     }
+
+
+@router.get("/stats")
+async def get_stats(request: Request) -> dict[str, Any]:
+    """Return local masked entity counts by type (zero raw values)."""
+    if settings.VAULT_AUTH_TOKEN and not is_authenticated_request(request):
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "error": {
+                    "message": "Invalid API key provided.",
+                    "type": "invalid_request_error",
+                    "code": "invalid_api_key",
+                }
+            },
+        )
+    from vaultproxy.stats import snapshot
+
+    return snapshot()
 
 
 @router.get("/favicon.ico")

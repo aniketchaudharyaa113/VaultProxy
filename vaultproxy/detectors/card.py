@@ -6,15 +6,15 @@ import re
 
 from vaultproxy.detectors import Span
 
-# Candidate 13-19 digit sequences with optional consistent space or hyphen grouping.
+# Candidate 12-19 digit sequences with optional consistent space or hyphen grouping.
 CARD_CANDIDATE_REGEX = re.compile(
-    r"(?<![A-Za-z0-9])\d(?:[ -]?\d){12,18}(?![A-Za-z0-9])"
+    r"(?<![A-Za-z0-9])\d(?:[ -]?\d){11,18}(?![A-Za-z0-9])"
 )
 
 
 def validate_luhn(digits: str) -> bool:
     """Validate a numeric string with the Luhn mod-10 checksum."""
-    if not digits.isdigit() or not (13 <= len(digits) <= 19):
+    if not digits.isdigit() or not (12 <= len(digits) <= 19):
         return False
     if len(set(digits)) == 1:
         return False
@@ -58,6 +58,22 @@ def _matches_known_network(digits: str) -> bool:
         return True
     # JCB: 3528-3589 (length 16)
     if n == 16 and 3528 <= int(digits[:4]) <= 3589:
+        return True
+    # UnionPay: 62... (lengths 16-19)
+    if 16 <= n <= 19 and digits.startswith("62"):
+        return True
+    # Maestro (Mastercard Debit): 5018, 5020, 5038, 5893, 6304, 6759, 6761-6763 (lengths 12-19)
+    if 12 <= n <= 19 and digits[:4] in (
+        "5018",
+        "5020",
+        "5038",
+        "5893",
+        "6304",
+        "6759",
+        "6761",
+        "6762",
+        "6763",
+    ):
         return True
     return False
 

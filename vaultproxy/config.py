@@ -1,5 +1,5 @@
 import os
-import sys
+import warnings
 from urllib.parse import urlparse
 
 from pydantic import ValidationError, field_validator, model_validator
@@ -56,24 +56,29 @@ class Settings(BaseSettings):
 
     # Phase 5: Production safety settings
     VAULT_AUTH_TOKEN: str = ""  # Client auth token for production access
+    VAULT_AUTH_HEADER: str = "x-vault-auth-token"  # Separate header when PASS_THROUGH_CLIENT_AUTH=true
+    PASS_THROUGH_CLIENT_AUTH: bool = False  # Opt-in client auth forwarding when UPSTREAM_API_KEY is empty
     MAX_BODY_BYTES: int = 10485760  # 10MB max request body size limit
     MAX_RESPONSE_BYTES: int = 10485760  # 10MB max non-streaming upstream response size limit
     REQUEST_TIMEOUT_SECONDS: float = 60.0  # Max total request execution timeout in seconds
     MAX_CONCURRENT_REQUESTS: int = 50  # Max concurrent in-flight requests before HTTP 429
 
-    # Locale packs for rule detectors (comma-separated, e.g. 'in,global' or 'all')
-    VAULT_LOCALES: str = "in,global"
+    # Locale packs for rule detectors (comma-separated, e.g. 'in,us,global' or 'all')
+    VAULT_LOCALES: str = "in,us,global"
 
     # Optional exact-match allowlist / denylist (comma-separated literal values)
     VAULT_ALLOWLIST_EXACT: str = ""
     VAULT_DENYLIST_EXACT: str = ""
 
-    # Per-tool restore gate (default 'all' restores into all tool calls)
-    VAULT_TOOL_POLICY: str = "all"
+    # Per-tool restore gate (empty defaults by profile: 'allowlist' in production, 'all' in development)
+    VAULT_TOOL_POLICY: str = ""
     VAULT_TOOL_ALLOWLIST: str = ""
 
-    # Optional Presidio detector backend (default OFF; requires [presidio] extra)
+    # Optional Presidio / GLiNER detector backends (default OFF; require [presidio] / [gliner] extras)
     PRESIDIO_ENABLED: bool = False
+    GLINER_ENABLED: bool = False
+    GLINER_MODEL: str = "urchade/gliner_multi-v2.1"
+    GLINER_THRESHOLD: float = 0.5
 
     # Antardhan Vision Masking (default OFF)
     VISION_ENABLED: bool = False
@@ -118,8 +123,14 @@ class Settings(BaseSettings):
     @field_validator("GEMMA_BACKEND")
     @classmethod
     def validate_gemma_backend(cls, v: str) -> str:
-        valid_backends = {"off", "ollama", "gemini"}
         v_lower = v.lower()
+        if v_lower == "gemini":
+            raise ValueError(
+                "GEMMA_BACKEND='gemini' has been removed because it sent unmasked text to Google. "
+                "Use GEMMA_BACKEND='ollama' (local) or 'off'. "
+                "Gemini remains supported as an ordinary UPSTREAM_BASE_URL provider."
+            )
+        valid_backends = {"off", "ollama"}
         if v_lower not in valid_backends:
             allowed = ", ".join(sorted(valid_backends))
             raise ValueError(
@@ -158,9 +169,31 @@ class Settings(BaseSettings):
             )
         return v_lower
 
+    @field_validator("VAULT_AUTH_HEADER")
+    @classmethod
+    def validate_vault_auth_header(cls, v: str) -> str:
+        header = v.strip().lower()
+        forbidden = {
+            "",
+            "authorization",
+            "x-api-key",
+            "api-key",
+            "proxy-authorization",
+            "host",
+            "content-type",
+            "content-length",
+        }
+        if header in forbidden:
+            raise ValueError(
+                f"VAULT_AUTH_HEADER cannot be '{v}'. Choose a dedicated header such as 'x-vault-auth-token'."
+            )
+        return header
+
     @field_validator("VAULT_TOOL_POLICY")
     @classmethod
     def validate_vault_tool_policy(cls, v: str) -> str:
+        if not v or not v.strip():
+            return ""
         valid_policies = {"all", "allowlist"}
         v_lower = v.strip().lower()
         if v_lower not in valid_policies:
@@ -169,6 +202,19 @@ class Settings(BaseSettings):
                 f"Invalid VAULT_TOOL_POLICY '{v}'. Allowed values are: {allowed}."
             )
         return v_lower
+
+    @property
+    def effective_tool_policy(self) -> str:
+        if self.VAULT_TOOL_POLICY:
+            return self.VAULT_TOOL_POLICY.strip().lower()
+        return "allowlist" if self.VAULT_PROFILE.lower() == "production" else "all"
+
+    @field_validator("GLINER_THRESHOLD")
+    @classmethod
+    def validate_gliner_threshold(cls, v: float) -> float:
+        if not (0.0 < v <= 1.0):
+            raise ValueError("GLINER_THRESHOLD must be in (0.0, 1.0].")
+        return v
 
     @field_validator("VISION_MAX_IMAGE_BYTES")
     @classmethod
@@ -216,45 +262,107 @@ class Settings(BaseSettings):
         return self
 
 
-try:
-    settings = Settings()
-except ValidationError as exc:
+def format_config_error(exc: ValidationError) -> str:
+    """Format a Pydantic ``ValidationError`` into a single-line actionable error message."""
     err_str = str(exc)
+    if "GEMMA_BACKEND='gemini' has been removed" in err_str:
+        return (
+            "Configuration error: GEMMA_BACKEND='gemini' has been removed because it sent unmasked text to Google. "
+            "Fix: set GEMMA_BACKEND=ollama (local) or GEMMA_BACKEND=off. "
+            "To use Gemini as your LLM provider, set UPSTREAM_BASE_URL to Gemini's OpenAI-compatible endpoint."
+        )
     if "Invalid GEMMA_BACKEND" in err_str:
         backend_val = os.getenv("GEMMA_BACKEND", "")
-        sys.stderr.write(
-            f"Configuration error: Invalid GEMMA_BACKEND '{backend_val}'. Allowed values are: off, ollama, gemini.\n"
+        return (
+            f"Configuration error: Invalid GEMMA_BACKEND '{backend_val}'. Allowed values are: off, ollama."
         )
-        sys.exit(1)
     if "Invalid VISION_OCR_BACKEND" in err_str:
         ocr_val = os.getenv("VISION_OCR_BACKEND", "")
-        sys.stderr.write(
-            f"Configuration error: Invalid VISION_OCR_BACKEND '{ocr_val}'. Allowed values are: auto, easyocr, rapidocr, tesseract.\n"
+        return (
+            f"Configuration error: Invalid VISION_OCR_BACKEND '{ocr_val}'. Allowed values are: auto, easyocr, rapidocr, tesseract."
         )
-        sys.exit(1)
     if "Invalid VISION_QR_POLICY" in err_str:
         qr_val = os.getenv("VISION_QR_POLICY", "")
-        sys.stderr.write(
-            f"Configuration error: Invalid VISION_QR_POLICY '{qr_val}'. Allowed values are: block, block_suspicious, redact.\n"
+        return (
+            f"Configuration error: Invalid VISION_QR_POLICY '{qr_val}'. Allowed values are: block, block_suspicious, redact."
         )
-        sys.exit(1)
     if "Invalid VAULT_TOOL_POLICY" in err_str:
         tool_policy_val = os.getenv("VAULT_TOOL_POLICY", "")
-        sys.stderr.write(
-            f"Configuration error: Invalid VAULT_TOOL_POLICY '{tool_policy_val}'. Allowed values are: all, allowlist.\n"
+        return (
+            f"Configuration error: Invalid VAULT_TOOL_POLICY '{tool_policy_val}'. Allowed values are: all, allowlist."
         )
-        sys.exit(1)
+    if "VAULT_AUTH_HEADER" in err_str:
+        hdr_val = os.getenv("VAULT_AUTH_HEADER", "")
+        return (
+            f"Configuration error: Invalid VAULT_AUTH_HEADER '{hdr_val}'. "
+            "Choose a dedicated header such as 'x-vault-auth-token' (cannot be authorization, x-api-key, or api-key)."
+        )
     if "VAULT_AUTH_TOKEN" in err_str:
-        sys.stderr.write(
+        return (
             "Configuration error: VAULT_AUTH_TOKEN is required in production profile and must be at least 24 characters long. "
-            "Fix: run 'vaultproxy init' or set a strong VAULT_AUTH_TOKEN (>=24 chars) in your environment.\n"
+            "Fix: run 'vaultproxy init' or set a strong VAULT_AUTH_TOKEN (>=24 chars) in your environment."
         )
-        sys.exit(1)
     if "DEMO_MODE=true is refused" in err_str:
-        sys.stderr.write(
+        return (
             "Configuration error: DEMO_MODE=true is refused when VAULT_PROFILE=production. "
-            "Fix: set DEMO_MODE=false (or switch VAULT_PROFILE=development for local demos).\n"
+            "Fix: set DEMO_MODE=false (or switch VAULT_PROFILE=development for local demos)."
         )
-        sys.exit(1)
-    sys.stderr.write(f"Configuration error: {err_str}\n")
-    sys.exit(1)
+    return f"Configuration error: {err_str}"
+
+
+def load_settings(*, _env_file: str | None = ".env") -> tuple[Settings | None, str | None]:
+    """Load and validate ``Settings``, returning ``(settings, None)`` or ``(None, error_message)``.
+
+    Never calls ``sys.exit()`` so library callers, CLI entry points, and servers
+    decide how to handle configuration errors.
+    """
+    try:
+        return Settings(_env_file=_env_file), None  # type: ignore[call-arg]
+    except ValidationError as exc:
+        return None, format_config_error(exc)
+
+
+class _InvalidSettings(Settings):
+    """Sentinel stored in ``settings`` when initial env validation fails.
+
+    Prevents silent fallback to unauthenticated development defaults while
+    keeping ``import vaultproxy.config`` free of ``sys.exit()``.
+    """
+
+    def __getattribute__(self, name: str) -> object:
+        if name.startswith("_") or name in {"model_fields", "__class__", "__dict__"}:
+            return object.__getattribute__(self, name)
+        err = object.__getattribute__(self, "__dict__").get("_config_error")
+        if isinstance(err, str):
+            raise RuntimeError(err)
+        return object.__getattribute__(self, name)
+
+
+config_error: str | None = None
+_loaded_settings, _loaded_error = load_settings()
+if _loaded_settings is not None:
+    settings: Settings = _loaded_settings
+else:
+    config_error = _loaded_error or "Configuration error."
+    warnings.warn(config_error, RuntimeWarning, stacklevel=2)
+    settings = _InvalidSettings.model_construct()
+    object.__getattribute__(settings, "__dict__")["_config_error"] = config_error
+
+
+def reload_settings() -> Settings:
+    """Re-read ``Settings`` from the current environment and update ``settings`` in place.
+
+    Preserves the singleton object identity so modules that executed
+    ``from vaultproxy.config import settings`` observe updated values.
+    """
+    global config_error
+    fresh, err = load_settings()
+    if err is not None or fresh is None:
+        config_error = err or "Configuration error."
+        raise ValueError(config_error)
+    config_error = None
+    settings_dict = object.__getattribute__(settings, "__dict__")
+    settings_dict.pop("_config_error", None)
+    for field_name in Settings.model_fields:
+        setattr(settings, field_name, getattr(fresh, field_name))
+    return settings

@@ -7,7 +7,7 @@ from typing import Any
 
 from vaultproxy.config import settings
 from vaultproxy.notify import emit_deny_event
-from vaultproxy.vault import RequestVault
+from vaultproxy.vault import RequestVault, is_opaque_protected_field
 
 logger = logging.getLogger("vaultproxy.restore")
 
@@ -41,7 +41,7 @@ def is_tool_restore_allowed(tool_name: str | None) -> bool:
     headers or body). Unknown, missing, differently-cased, or unexpected policy
     values fail closed in ``allowlist`` mode.
     """
-    policy = settings.VAULT_TOOL_POLICY.strip().lower()
+    policy = settings.effective_tool_policy
     if policy == "all":
         return True
     if policy != "allowlist":
@@ -104,8 +104,9 @@ class StreamRestorer:
         if last_bracket != -1:
             closing_bracket = self.buffer.find("]", last_bracket)
             if closing_bracket == -1:
+                max_hold = max((len(t) for t in self.vault.token_to_value), default=0)
                 held_len = len(self.buffer) - last_bracket
-                if held_len <= 24:
+                if held_len <= max_hold:
                     to_process = self.buffer[:last_bracket]
                     self.buffer = self.buffer[last_bracket:]
                     emitted = self._restore(to_process)
@@ -976,6 +977,9 @@ def _restore_nested_strings_gated(
 
             out: dict[Any, Any] = {}
             for k, v in node.items():
+                if is_opaque_protected_field(node, k):
+                    out[k] = v
+                    continue
                 new_k = restore_text(k, vault) if isinstance(k, str) else k
                 child_idx = idx_hint if k == "item" else None
                 out[new_k] = _walk(v, k, child_idx, inside_approved_tool)
@@ -1016,12 +1020,14 @@ def _restore_nested_strings(obj: Any, vault: RequestVault, parent_key: str = "")
     if isinstance(obj, dict):
         if obj.get("type") in ("thinking", "redacted_thinking"):
             return obj
-        return {
-            (restore_text(k, vault) if isinstance(k, str) else k): _restore_nested_strings(
-                v, vault, k
-            )
-            for k, v in obj.items()
-        }
+        out: dict[Any, Any] = {}
+        for k, v in obj.items():
+            if is_opaque_protected_field(obj, k):
+                out[k] = v
+                continue
+            new_k = restore_text(k, vault) if isinstance(k, str) else k
+            out[new_k] = _restore_nested_strings(v, vault, k)
+        return out
     if isinstance(obj, list):
         return [_restore_nested_strings(item, vault, parent_key) for item in obj]
     if isinstance(obj, str):

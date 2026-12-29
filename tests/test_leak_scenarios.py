@@ -15,6 +15,7 @@ Run one command to print the Markdown pass/fail table:
 from __future__ import annotations
 
 import base64
+import importlib.util
 import io
 import json
 import logging
@@ -334,13 +335,86 @@ SCENARIOS = (
 )
 
 
+def _pdf_ocr_available() -> bool:
+    has_pdf = (
+        importlib.util.find_spec("pypdf") is not None
+        and importlib.util.find_spec("pypdfium2") is not None
+    )
+    has_img = importlib.util.find_spec("PIL") is not None
+    has_ocr = (
+        importlib.util.find_spec("rapidocr_onnxruntime") is not None
+        or importlib.util.find_spec("pytesseract") is not None
+    )
+    return has_pdf and has_img and has_ocr
+
+
 @pytest.mark.parametrize("scenario", SCENARIOS)
 def test_leak_scenario(scenario: str) -> None:
+    if scenario == "pdf" and not _pdf_ocr_available():
+        pytest.skip(
+            "optional PDF/OCR dependencies not installed (requires [pdf] and [vision] OCR)"
+        )
     res = _run_scenario(scenario)
     assert res.status == "PASS", (
         f"{res.scenario} failed: upstream={res.upstream_leak}, "
         f"logs={res.log_leak}, client={res.client_result}, notes={res.notes}"
     )
+
+
+def test_pdf_fails_closed_without_ocr() -> None:
+    from vaultproxy.vision.ocr import VisionOcrError
+
+    captured: list[dict[str, Any]] = []
+    pdf_bytes = _make_pdf_bytes(
+        f"Synthetic Report PAN {FAKE_PAN} Email {FAKE_EMAIL} Mobile {FAKE_MOBILE}"
+    )
+    pdf_b64 = base64.b64encode(pdf_bytes).decode("ascii")
+    payload: dict[str, Any] = {
+        "model": "gpt-4o",
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Summarize the attached PDF."},
+                    {
+                        "type": "file",
+                        "file": {
+                            "filename": "fake_report.pdf",
+                            "file_data": f"data:application/pdf;base64,{pdf_b64}",
+                        },
+                    },
+                ],
+            }
+        ],
+    }
+
+    async def _capture_send(req: httpx.Request, **kwargs: object) -> httpx.Response:
+        captured.append(json.loads(req.content.decode("utf-8")))
+        return httpx.Response(200, json={"choices": []})
+
+    client = TestClient(app)
+    with (
+        patch.object(settings, "VISION_ENABLED", True),
+        patch.object(settings, "GEMMA_BACKEND", "off"),
+        patch.object(settings, "STRICT_MODE", True),
+        patch.object(settings, "NON_TEXT_POLICY", "block"),
+        patch(
+            "vaultproxy.vision.pdf.extract_pdf_text_pages",
+            side_effect=VisionOcrError("No PDF text extractor available."),
+        ),
+        patch(
+            "vaultproxy.vision.pdf.render_pdf_page_png",
+            side_effect=VisionOcrError("No PDF renderer available."),
+        ),
+        patch("httpx.AsyncClient.send", side_effect=_capture_send),
+    ):
+        resp = client.post("/v1/chat/completions", json=payload)
+
+    assert resp.status_code == 503
+    assert "fail-closed" in resp.text.lower()
+    assert not captured
+    for secret in (FAKE_PAN, FAKE_EMAIL, FAKE_MOBILE):
+        assert secret not in resp.text
 
 
 def main() -> int:

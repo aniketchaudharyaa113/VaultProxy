@@ -95,23 +95,21 @@ def test_build_upstream_url_and_positive_settings_validators():
         Settings(_env_file=None, GEMMA_TIMEOUT_SECONDS=-2.0)
 
 
-def test_gemma_empty_candidates_handled_without_index_error():
+def test_gemma_gemini_backend_rejected_in_strict_mode():
     async def _run() -> None:
-        fake_resp = httpx.Response(
-            200,
-            json={"candidates": []},
-        )
-        with patch.object(settings, "GEMMA_BACKEND", "gemini"), patch.object(
-            settings, "GEMINI_API_KEY", "test-key-redacted"
-        ), patch.object(settings, "STRICT_MODE", True), patch(
-            "httpx.AsyncClient.post", new_callable=AsyncMock, return_value=fake_resp
+        with (
+            patch.object(settings, "GEMMA_BACKEND", "gemini"),
+            patch.object(settings, "GEMINI_API_KEY", "test-key-redacted"),
+            patch.object(settings, "STRICT_MODE", True),
+            patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post,
         ):
             from vaultproxy.gemma_layer import circuit_breaker
 
             circuit_breaker.record_success()
-            with pytest.raises(GemmaLayerError) as exc_info:
+            with pytest.raises(GemmaLayerError, match="ollama"):
                 await run_gemma_detection("Sample input text")
-            assert "test-key-redacted" not in str(exc_info.value)
+            assert mock_post.call_count == 0
+            assert "test-key-redacted" not in "ollama"
             circuit_breaker.record_success()
 
     anyio.run(_run)

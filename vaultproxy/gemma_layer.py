@@ -78,6 +78,37 @@ _semaphore_instance: asyncio.Semaphore | None = None
 _semaphore_loop: asyncio.AbstractEventLoop | None = None
 
 
+_ollama_client: httpx.AsyncClient | None = None
+_ollama_client_loop: asyncio.AbstractEventLoop | None = None
+_ollama_model_cache: tuple[float, str, str] | None = None
+_OLLAMA_TAGS_TTL_SECONDS = 60.0
+
+
+def _get_ollama_client() -> httpx.AsyncClient:
+    global _ollama_client, _ollama_client_loop
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if _ollama_client is None or _ollama_client.is_closed or _ollama_client_loop is not loop:
+        _ollama_client = httpx.AsyncClient(timeout=settings.GEMMA_TIMEOUT_SECONDS)
+        _ollama_client_loop = loop
+    return _ollama_client
+
+
+async def close_ollama_client() -> None:
+    global _ollama_client, _ollama_client_loop
+    if _ollama_client is not None and not _ollama_client.is_closed:
+        await _ollama_client.aclose()
+    _ollama_client = None
+    _ollama_client_loop = None
+
+
+def reset_ollama_model_cache() -> None:
+    global _ollama_model_cache
+    _ollama_model_cache = None
+
+
 def get_semaphore() -> asyncio.Semaphore:
     global _semaphore_instance, _semaphore_loop
     try:
@@ -151,15 +182,10 @@ async def check_slm_readiness() -> tuple[bool, str | None]:
         _last_probe_model = None
         return False, None
 
-    elif backend == "gemini":
-        if not settings.GEMINI_API_KEY:
-            _last_probe_ok = False
-            _last_probe_model = None
-            return False, None
-        _last_probe_ok = True
-        _last_probe_model = settings.GEMMA_MODEL
-        LAST_SLM_MODEL_NAME = settings.GEMMA_MODEL
-        return True, _last_probe_model
+    if backend == "gemini":
+        _last_probe_ok = False
+        _last_probe_model = None
+        return False, None
 
     _last_probe_ok = False
     _last_probe_model = None
@@ -265,6 +291,15 @@ async def run_gemma_detection(text: str) -> tuple[list[Span], bool, bool]:
     backend = settings.GEMMA_BACKEND.lower()
     if backend == "off":
         return [], False, False
+    if backend == "gemini":
+        msg = (
+            "GEMMA_BACKEND='gemini' has been removed because it sent unmasked text to Google. "
+            "Use GEMMA_BACKEND='ollama' (local) or 'off'."
+        )
+        logger.error(msg)
+        if settings.STRICT_MODE:
+            raise GemmaLayerError(msg)
+        return [], True, False
 
     if not circuit_breaker.allow_request():
         logger.warning("Circuit breaker is OPEN.")
@@ -296,20 +331,30 @@ async def run_gemma_detection(text: str) -> tuple[list[Span], bool, bool]:
     t0 = time.perf_counter()
 
     try:
-        async with httpx.AsyncClient(timeout=settings.GEMMA_TIMEOUT_SECONDS) as client:
-            if backend == "ollama":
-                url = f"{settings.OLLAMA_URL.rstrip('/')}/api/chat"
-                model_to_use = settings.GEMMA_MODEL
+        client = _get_ollama_client()
+        if backend == "ollama":
+            global _ollama_model_cache
+            ollama_base = settings.OLLAMA_URL.rstrip("/")
+            url = f"{ollama_base}/api/chat"
+            cache_key = f"{ollama_base}|{settings.GEMMA_MODEL}|{settings.GEMMA_AUTODISCOVER}"
+            now = time.monotonic()
+            model_to_use = settings.GEMMA_MODEL
 
+            if (
+                _ollama_model_cache is not None
+                and _ollama_model_cache[1] == cache_key
+                and (now - _ollama_model_cache[0]) < _OLLAMA_TAGS_TTL_SECONDS
+            ):
+                model_to_use = _ollama_model_cache[2]
+            else:
                 tags_resp = await client.get(
-                    f"{settings.OLLAMA_URL.rstrip('/')}/api/tags",
+                    f"{ollama_base}/api/tags",
                     timeout=2.0,
                 )
                 if tags_resp.status_code == 200:
                     models = tags_resp.json().get("models", [])
                     model_names = [m.get("name", "") for m in models]
 
-                    # Check if requested model is installed
                     model_present = any(
                         settings.GEMMA_MODEL in name for name in model_names
                     )
@@ -320,77 +365,42 @@ async def run_gemma_detection(text: str) -> tuple[list[Span], bool, bool]:
                             raise ValueError(
                                 f"Configured model '{settings.GEMMA_MODEL}' is not installed in Ollama."
                             )
+                    _ollama_model_cache = (now, cache_key, model_to_use)
 
-                payload: dict[str, Any] = {
-                    "model": model_to_use,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "stream": False,
-                    "format": GemmaResponseSchema.model_json_schema(),
-                    "options": {
-                        "temperature": settings.GEMMA_TEMPERATURE,
-                        "num_predict": settings.GEMMA_MAX_TOKENS,
-                    },
-                    "keep_alive": settings.GEMMA_KEEP_ALIVE,
-                }
-                resp = await client.post(url, json=payload)
-                if resp.status_code != 200:
-                    raise ValueError(f"Ollama returned HTTP status {resp.status_code}")
+            payload: dict[str, Any] = {
+                "model": model_to_use,
+                "messages": [{"role": "user", "content": prompt}],
+                "stream": False,
+                "format": GemmaResponseSchema.model_json_schema(),
+                "options": {
+                    "temperature": settings.GEMMA_TEMPERATURE,
+                    "num_predict": settings.GEMMA_MAX_TOKENS,
+                },
+                "keep_alive": settings.GEMMA_KEEP_ALIVE,
+            }
+            resp = await client.post(url, json=payload, timeout=settings.GEMMA_TIMEOUT_SECONDS)
+            if resp.status_code == 404:
+                _ollama_model_cache = None
+            if resp.status_code != 200:
+                raise ValueError(f"Ollama returned HTTP status {resp.status_code}")
 
-                res_data = resp.json()
-                raw_json = res_data.get("message", {}).get("content", "")
+            res_data = resp.json()
+            raw_json = res_data.get("message", {}).get("content", "")
 
-                src_label = get_source_label(model_to_use)
-                spans, valid_parse = parse_gemma_json(
-                    raw_json, text, source_label=src_label
-                )
+            src_label = get_source_label(model_to_use)
+            spans, valid_parse = parse_gemma_json(
+                raw_json, text, source_label=src_label
+            )
 
-                if not valid_parse:
-                    raise ValueError("Unparseable or schema-violating JSON from SLM.")
+            if not valid_parse:
+                raise ValueError("Unparseable or schema-violating JSON from SLM.")
 
-                LAST_SLM_MODEL_NAME = model_to_use
-                LAST_SLM_LATENCY_MS = (time.perf_counter() - t0) * 1000
-                circuit_breaker.record_success()
-                return spans, False, True
+            LAST_SLM_MODEL_NAME = model_to_use
+            LAST_SLM_LATENCY_MS = (time.perf_counter() - t0) * 1000
+            circuit_breaker.record_success()
+            return spans, False, True
 
-            elif backend == "gemini":
-                model_to_use = settings.GEMMA_MODEL
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_to_use}:generateContent"
-                headers = {"x-goog-api-key": settings.GEMINI_API_KEY}
-                payload = {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "temperature": settings.GEMMA_TEMPERATURE,
-                        "maxOutputTokens": settings.GEMMA_MAX_TOKENS,
-                        "responseMimeType": "application/json",
-                    },
-                }
-                resp = await client.post(url, headers=headers, json=payload)
-                resp.raise_for_status()
-                res_data = resp.json()
-                candidates = res_data.get("candidates")
-                if not isinstance(candidates, list) or not candidates:
-                    raise ValueError("Gemini SLM response returned no candidates.")
-                first_cand = candidates[0] if isinstance(candidates[0], dict) else {}
-                parts = first_cand.get("content", {}).get("parts")
-                if not isinstance(parts, list) or not parts:
-                    raise ValueError("Gemini SLM response returned no content parts.")
-                raw_json = parts[0].get("text", "") if isinstance(parts[0], dict) else ""
-                src_label = get_source_label(model_to_use)
-                spans, valid_parse = parse_gemma_json(
-                    raw_json, text, source_label=src_label
-                )
-
-                if not valid_parse:
-                    raise ValueError(
-                        "Unparseable or schema-violating JSON from Gemini SLM."
-                    )
-
-                LAST_SLM_MODEL_NAME = model_to_use
-                LAST_SLM_LATENCY_MS = (time.perf_counter() - t0) * 1000
-                circuit_breaker.record_success()
-                return spans, False, True
-
-            raise ValueError(f"Unsupported backend {backend}")
+        raise ValueError(f"Unsupported backend {backend}")
 
     except (
         httpx.HTTPError,

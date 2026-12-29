@@ -18,15 +18,15 @@ def _import_script(file_path: Path):
     return module
 
 
-deb_builder = _import_script(REPO_ROOT / "packaging" / "build_deb.py")
-rpm_builder = _import_script(REPO_ROOT / "packaging" / "build_rpm.py")
+deb_builder = _import_script(REPO_ROOT / "contrib" / "packaging" / "build_deb.py")
+rpm_builder = _import_script(REPO_ROOT / "contrib" / "packaging" / "build_rpm.py")
 
 
 def test_arch_packaging_files():
     """Verify Arch Linux PKGBUILD, .SRCINFO, and install scriptlet."""
-    pkgbuild = REPO_ROOT / "packaging" / "arch" / "PKGBUILD"
-    srcinfo = REPO_ROOT / "packaging" / "arch" / ".SRCINFO"
-    install_script = REPO_ROOT / "packaging" / "arch" / "vaultproxy.install"
+    pkgbuild = REPO_ROOT / "contrib" / "packaging" / "arch" / "PKGBUILD"
+    srcinfo = REPO_ROOT / "contrib" / "packaging" / "arch" / ".SRCINFO"
+    install_script = REPO_ROOT / "contrib" / "packaging" / "arch" / "vaultproxy.install"
 
     assert pkgbuild.exists(), "PKGBUILD is missing"
     assert srcinfo.exists(), ".SRCINFO is missing"
@@ -45,7 +45,7 @@ def test_arch_packaging_files():
 
 def test_debian_packaging_and_build():
     """Verify Debian control files and test .deb generation."""
-    deb_dir = REPO_ROOT / "packaging" / "debian"
+    deb_dir = REPO_ROOT / "contrib" / "packaging" / "debian"
     control_file = deb_dir / "control"
     postinst_file = deb_dir / "postinst"
     prerm_file = deb_dir / "prerm"
@@ -74,7 +74,7 @@ def test_debian_packaging_and_build():
 
 def test_fedora_packaging_and_source_tarball():
     """Verify Fedora spec file and source tarball generation."""
-    spec_file = REPO_ROOT / "packaging" / "fedora" / "vaultproxy.spec"
+    spec_file = REPO_ROOT / "contrib" / "packaging" / "fedora" / "vaultproxy.spec"
     assert spec_file.exists(), "Fedora spec file is missing"
 
     spec_text = spec_file.read_text(encoding="utf-8")
@@ -92,13 +92,13 @@ def test_fedora_packaging_and_source_tarball():
         names = tar.getnames()
         assert f"vaultproxy-{__version__}/pyproject.toml" in names
         assert f"vaultproxy-{__version__}/vaultproxy/server.py" in names
-        assert f"vaultproxy-{__version__}/packaging/fedora/vaultproxy.spec" in names
+        assert f"vaultproxy-{__version__}/contrib/packaging/fedora/vaultproxy.spec" in names
 
 
 def test_systemd_units():
     """Verify systemd service unit and default environment file."""
-    svc = REPO_ROOT / "packaging" / "systemd" / "vaultproxy.service"
-    cfg = REPO_ROOT / "packaging" / "systemd" / "config.env"
+    svc = REPO_ROOT / "contrib" / "packaging" / "systemd" / "vaultproxy.service"
+    cfg = REPO_ROOT / "contrib" / "packaging" / "systemd" / "config.env"
 
     assert svc.exists()
     assert cfg.exists()
@@ -115,11 +115,11 @@ def test_systemd_units():
 
 def test_npm_packaging():
     """Verify Node.js/npm wrapper package and binary launcher."""
-    pkg_json = REPO_ROOT / "packaging" / "npm" / "package.json"
-    bin_script = REPO_ROOT / "packaging" / "npm" / "bin" / "vaultproxy.js"
+    pkg_json = REPO_ROOT / "contrib" / "packaging" / "npm" / "package.json"
+    bin_script = REPO_ROOT / "contrib" / "packaging" / "npm" / "bin" / "vaultproxy.js"
 
-    assert pkg_json.exists(), "package.json missing in packaging/npm"
-    assert bin_script.exists(), "bin/vaultproxy.js missing in packaging/npm"
+    assert pkg_json.exists(), "package.json missing in contrib/packaging/npm"
+    assert bin_script.exists(), "bin/vaultproxy.js missing in contrib/packaging/npm"
 
     import json
     data = json.loads(pkg_json.read_text(encoding="utf-8"))
@@ -133,8 +133,8 @@ def test_npm_packaging():
 
 def test_macos_homebrew_and_launchd():
     """Verify Homebrew formula and macOS launchd plist daemon."""
-    rb = REPO_ROOT / "packaging" / "homebrew" / "vaultproxy.rb"
-    plist = REPO_ROOT / "packaging" / "launchd" / "com.vaultproxy.daemon.plist"
+    rb = REPO_ROOT / "contrib" / "packaging" / "homebrew" / "vaultproxy.rb"
+    plist = REPO_ROOT / "contrib" / "packaging" / "launchd" / "com.vaultproxy.daemon.plist"
 
     assert rb.exists(), "Homebrew formula missing"
     assert plist.exists(), "Launchd daemon plist missing"
@@ -150,9 +150,9 @@ def test_macos_homebrew_and_launchd():
 
 def test_windows_packaging():
     """Verify Windows installer PowerShell script, launcher, and WinSW XML."""
-    ps1 = REPO_ROOT / "packaging" / "windows" / "install.ps1"
-    cmd = REPO_ROOT / "packaging" / "windows" / "vaultproxy.cmd"
-    winsw = REPO_ROOT / "packaging" / "windows" / "winsw.xml"
+    ps1 = REPO_ROOT / "contrib" / "packaging" / "windows" / "install.ps1"
+    cmd = REPO_ROOT / "contrib" / "packaging" / "windows" / "vaultproxy.cmd"
+    winsw = REPO_ROOT / "contrib" / "packaging" / "windows" / "winsw.xml"
 
     assert ps1.exists(), "Windows install.ps1 missing"
     assert cmd.exists(), "Windows vaultproxy.cmd missing"
