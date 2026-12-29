@@ -36,8 +36,8 @@ Slowest tests (top 10):
 | Task | Status | Commit | Test Result | Open Questions / Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | 0. Baseline | DONE | pending | ruff/mypy/847 pytest pass | Repro confirmed all 11 Phase 1 findings |
-| 1.1 Secrets in JSON and code | IN_PROGRESS | - | - | Reproduced: tool JSON `{"password": ...}` and `const apiKey = "..."` leaked |
-| 1.2 Code false positives | PENDING | - | - | Reproduced: `key = item.id`, `pwd = os.getcwd()`, `token = tokenizer.encode(text)`, `key=lambda s: s.start` masked |
+| 1.1 Secrets in JSON and code | DONE | committing | 5/5 new + 58 related pass; ruff/mypy ok | Uses `sensitive_value_span`, schema-skip, quoted k/v, JS `const`/`let`/`var` |
+| 1.2 Code false positives | IN_PROGRESS | - | - | Writing corpus test first |
 | 1.3 Ignored CLI flags | PENDING | - | - | Reproduced: `cli.py` sets `os.environ` after importing `settings` |
 | 1.4 Scanner coverage | PENDING | - | - | Reproduced: 0 files scanned / PASS on `app.py` |
 | 1.5 ReDoS | PENDING | - | - | Reproduced: 7.151s on `"a." * 16000` (`in:UPI_ID` 7.082s, `global:EMAIL` 1.311s) |

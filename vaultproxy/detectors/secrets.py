@@ -78,6 +78,24 @@ ENV_LINE_REGEX = re.compile(
     r"(?m)^(?P<prefix>[ \t]*(?:export[ \t]+|ENV[ \t]+)?(?P<key>[A-Za-z_][A-Za-z0-9_]*)[ \t]*[:=][ \t]*)(?P<val>[^\r\n]*)"
 )
 
+# Quoted key/value pairs in JSON, Python dicts, JS objects, logs (linear unrolled escape loops)
+QUOTED_KV_DOUBLE_REGEX = re.compile(
+    r'"(?P<key>[A-Za-z_][A-Za-z0-9_\-.]{0,63})"[ \t]*[:=][ \t]*"(?P<val>[^"\\\r\n]*(?:\\.[^"\\\r\n]*)*)"'
+)
+QUOTED_KV_SINGLE_REGEX = re.compile(
+    r"'(?P<key>[A-Za-z_][A-Za-z0-9_\-.]{0,63})'[ \t]*[:=][ \t]*'(?P<val>[^'\\\r\n]*(?:\\.[^'\\\r\n]*)*)'"
+)
+
+# JS/TS variable declarations with quoted string literals (linear unrolled escape loops)
+JS_ASSIGN_REGEX = re.compile(
+    r"(?:^|(?<=[\s;{]))(?:export[ \t]+)?(?:const|let|var)[ \t]+(?P<key>[A-Za-z_$][A-Za-z0-9_$]{0,63})[ \t]*=[ \t]*"
+    r'(?:"(?P<dval>[^"\\\r\n]*(?:\\.[^"\\\r\n]*)*)"'
+    r"|'(?P<sval>[^'\\\r\n]*(?:\\.[^'\\\r\n]*)*)'"
+    r"|`(?P<bval>[^`\\\r\n]*(?:\\.[^`\\\r\n]*)*)`)"
+)
+
+_PLACEHOLDER_TOKEN_RE = re.compile(r"^\[[A-Za-z][A-Za-z0-9_]*_\d+\]$")
+
 SENSITIVE_WORDS = {
     "SECRET",
     "SECRETS",
@@ -149,9 +167,88 @@ TRIVIAL_CONFIG_VALUES = {
 }
 
 
+NON_SECRET_METADATA_KEYS = {
+    "MAX_TOKENS",
+    "MAX_COMPLETION_TOKENS",
+    "PROMPT_TOKENS",
+    "COMPLETION_TOKENS",
+    "INPUT_TOKENS",
+    "OUTPUT_TOKENS",
+    "TOTAL_TOKENS",
+    "CACHED_TOKENS",
+    "REASONING_TOKENS",
+    "TOKENS_USED",
+    "TOKEN_COUNT",
+    "NUM_TOKENS",
+    "TOKEN_LIMIT",
+    "KEY_COUNT",
+    "KEY_LENGTH",
+    "PASSWORD_LENGTH",
+    "MIN_PASSWORD_LENGTH",
+    "MAX_PASSWORD_LENGTH",
+    "PASSWORD_POLICY",
+    "TOKEN_TYPE",
+    "AUTH_TYPE",
+    "AUTH_MODE",
+    "AUTH_SCHEME",
+    "KEY_TYPE",
+    "KEY_ALGORITHM",
+    "KEY_NAME",
+    "SECRET_NAME",
+    "PASSWORD_FIELD",
+    "PASSWORD_LABEL",
+}
+
+_SCHEMA_TYPE_VALUES = {
+    "string",
+    "number",
+    "integer",
+    "boolean",
+    "object",
+    "array",
+    "null",
+    "any",
+    "void",
+    "enum",
+}
+
+_AMBIGUOUS_KEY_METADATA_VALUES = {
+    "id",
+    "uuid",
+    "name",
+    "type",
+    "value",
+    "val",
+    "key",
+    "index",
+    "label",
+    "title",
+    "code",
+    "slug",
+    "field",
+    "path",
+    "user",
+    "email",
+    "host",
+    "port",
+    "mode",
+    "role",
+    "kind",
+    "tag",
+    "ref",
+    "pk",
+    "fk",
+    "status",
+    "url",
+    "uri",
+}
+
+
 def is_sensitive_key(key: str) -> bool:
     """Classify whether a configuration or environment variable key holds secrets."""
     key_upper = key.upper()
+    if key_upper in NON_SECRET_METADATA_KEYS:
+        return False
     if any(c in key_upper for c in SENSITIVE_COMPOUNDS):
         return True
     # Split by underscore, hyphen, or camelCase
@@ -169,6 +266,39 @@ def is_sensitive_key(key: str) -> bool:
     if "CERT" in words_upper or "CERTIFICATE" in words_upper:
         return True
     return False
+
+
+def sensitive_value_span(key: str, value: str) -> tuple[int, int] | None:
+    """Return ``(start, end)`` within ``value`` to mask when ``key`` is sensitive.
+
+    Skips trivial config values, JSON-schema type names, token-count metadata,
+    existing placeholders, and ambiguous ``{"key": "id"}``-style metadata entries.
+    """
+    if not key or not value or not is_sensitive_key(key):
+        return None
+
+    stripped = value.strip()
+    if not stripped:
+        return None
+    val_lower = stripped.lower()
+    if val_lower in TRIVIAL_CONFIG_VALUES:
+        return None
+    if _PLACEHOLDER_TOKEN_RE.match(stripped):
+        return None
+    if val_lower in _SCHEMA_TYPE_VALUES:
+        return None
+
+    key_lower = key.strip().lower()
+    if key_lower in ("key", "keys") and val_lower in _AMBIGUOUS_KEY_METADATA_VALUES:
+        return None
+
+    lead_ws = len(value) - len(value.lstrip())
+    end = len(value.rstrip())
+    if val_lower.startswith("bearer ") and len(stripped) > 7:
+        lead_ws += len("bearer ")
+    if lead_ws >= end:
+        return None
+    return (lead_ws, end)
 
 
 def _detect_env_line_secrets(text: str) -> list[Span]:
@@ -238,6 +368,53 @@ def _detect_env_line_secrets(text: str) -> list[Span]:
                     score=1.0,
                 )
             )
+
+    return spans
+
+
+    return spans
+
+
+def _detect_quoted_and_js_secrets(text: str) -> list[Span]:
+    """Detect secrets in quoted key/value pairs (JSON/dicts/logs) and JS const/let/var."""
+    spans: list[Span] = []
+
+    for regex in (QUOTED_KV_DOUBLE_REGEX, QUOTED_KV_SINGLE_REGEX):
+        for match in regex.finditer(text):
+            key = match.group("key")
+            val = match.group("val")
+            rel = sensitive_value_span(key, val)
+            if rel is not None:
+                val_start = match.start("val")
+                spans.append(
+                    Span(
+                        start=val_start + rel[0],
+                        end=val_start + rel[1],
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
+
+    for match in JS_ASSIGN_REGEX.finditer(text):
+        key = match.group("key")
+        for grp in ("dval", "sval", "bval"):
+            val = match.group(grp)
+            if val is None:
+                continue
+            rel = sensitive_value_span(key, val)
+            if rel is not None:
+                val_start = match.start(grp)
+                spans.append(
+                    Span(
+                        start=val_start + rel[0],
+                        end=val_start + rel[1],
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
+            break
 
     return spans
 
@@ -320,6 +497,9 @@ def detect_secrets(text: str) -> list[Span]:
 
     # 4. Environment Variables / Config Line Secrets
     spans.extend(_detect_env_line_secrets(text))
+
+    # 5. Quoted key/value pairs (JSON/dicts/logs) and JS const/let/var assignments
+    spans.extend(_detect_quoted_and_js_secrets(text))
 
     return spans
 
