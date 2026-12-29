@@ -473,11 +473,49 @@ def is_sensitive_key(key: str) -> bool:
     return False
 
 
+_NUMERIC_BOOL_METADATA_SUFFIXES = frozenset(
+    {
+        "LENGTH",
+        "LEN",
+        "TTL",
+        "EXPIRY",
+        "EXPIRES",
+        "EXPIRE",
+        "TIMEOUT",
+        "ENABLED",
+        "DISABLED",
+        "COUNT",
+        "LIMIT",
+        "MIN",
+        "MAX",
+        "SIZE",
+        "RETRIES",
+        "INTERVAL",
+        "SECONDS",
+        "MINUTES",
+        "HOURS",
+        "DAYS",
+        "MS",
+        "REQUIRED",
+    }
+)
+_NUMERIC_OR_BOOL_VALUE_RE = re.compile(r"^(?:\d+(?:\.\d+)?|true|false|yes|no)$", re.IGNORECASE)
+
+
+def _is_non_secret_metadata_setting(key: str, value: str) -> bool:
+    """Return True for numeric or boolean config settings ending in metadata suffixes."""
+    words = WORD_TOKEN_PATTERN.findall(key)
+    if not words or words[-1].upper() not in _NUMERIC_BOOL_METADATA_SUFFIXES:
+        return False
+    return _NUMERIC_OR_BOOL_VALUE_RE.match(value.strip()) is not None
+
+
 def sensitive_value_span(key: str, value: str) -> tuple[int, int] | None:
     """Return ``(start, end)`` within ``value`` to mask when ``key`` is sensitive.
 
     Skips trivial config values, JSON-schema type names, token-count metadata,
-    existing placeholders, and ambiguous ``{"key": "id"}``-style metadata entries.
+    numeric/boolean metadata settings, existing placeholders, and ambiguous
+    ``{"key": "id"}``-style metadata entries.
     """
     if not key or not value or not is_sensitive_key(key):
         return None
@@ -487,6 +525,8 @@ def sensitive_value_span(key: str, value: str) -> tuple[int, int] | None:
         return None
     val_lower = stripped.lower()
     if val_lower in TRIVIAL_CONFIG_VALUES:
+        return None
+    if _is_non_secret_metadata_setting(key, stripped):
         return None
     if _PLACEHOLDER_TOKEN_RE.match(stripped):
         return None
@@ -524,7 +564,10 @@ def _detect_env_line_secrets(text: str) -> list[Span]:
             if match_end:
                 end_quote_idx = 1 + match_end.start()
                 inner_val = val_raw[1:end_quote_idx]
-                if inner_val.strip().lower() not in TRIVIAL_CONFIG_VALUES:
+                if (
+                    inner_val.strip().lower() not in TRIVIAL_CONFIG_VALUES
+                    and not _is_non_secret_metadata_setting(key, inner_val)
+                ):
                     spans.append(
                         Span(
                             start=val_start_in_text + 1,
@@ -542,7 +585,10 @@ def _detect_env_line_secrets(text: str) -> list[Span]:
             if match_end:
                 end_quote_idx = 1 + match_end.start()
                 inner_val = val_raw[1:end_quote_idx]
-                if inner_val.strip().lower() not in TRIVIAL_CONFIG_VALUES:
+                if (
+                    inner_val.strip().lower() not in TRIVIAL_CONFIG_VALUES
+                    and not _is_non_secret_metadata_setting(key, inner_val)
+                ):
                     spans.append(
                         Span(
                             start=val_start_in_text + 1,
@@ -564,6 +610,8 @@ def _detect_env_line_secrets(text: str) -> list[Span]:
             val_clean = val_clean[bearer_offset:]
 
         if val_clean.strip().lower() in TRIVIAL_CONFIG_VALUES:
+            continue
+        if bearer_offset == 0 and _is_non_secret_metadata_setting(key, val_clean):
             continue
         if _YAML_BLOCK_SCALAR_RE.match(val_clean.strip()):
             prefix_str = match.group("prefix")

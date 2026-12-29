@@ -61,3 +61,39 @@ def test_order_and_reference_numbers_not_masked_as_nhs_or_phone() -> None:
     ):
         out, _ = mask(sensitive, locales="in,us,uk,global")
         assert needle not in out, f"Expected masked: {sensitive!r} -> {out!r}"
+
+
+def test_numeric_and_boolean_metadata_settings_not_masked_while_passwords_and_pins_are() -> None:
+    clear_detection_cache()
+    for safe in (
+        "PASSWORD_MIN_LENGTH=12",
+        "PASSWORD_MAX_LENGTH=128",
+        "SECRET_TTL=3600",
+        "SESSION_EXPIRY=86400",
+        "AUTH_TIMEOUT=30",
+        "TOKEN_TIMEOUT=15.5",
+        "TOKEN_ENABLED=true",
+        "TOKEN_ENABLED=yes",
+        "PASSWORD_CHECK_ENABLED=no",
+        "AUTH_CACHE_DISABLED=false",
+        "passwordMinLength: 12",
+        '{"secret_ttl": "3600", "authTimeout": "30", "token_enabled": "yes"}',
+        'const passwordMinLength = "12";',
+        "export SECRET_KEY_MAX_LENGTH=64",
+    ):
+        out, _ = mask(safe, locales="in,us,global")
+        assert out == safe, f"Expected metadata setting unmasked: {safe!r} -> {out!r}"
+
+    for sensitive, needle in (
+        ("PASSWORD=12345678", "12345678"),
+        ("PIN=4829", "4829"),
+        ("DB_PASSWORD=901255", "901255"),
+        ("USER_PIN=7394", "7394"),
+        ("PASSWORD_EXPIRY=MySecret99!", "MySecret99!"),
+        ("AUTH_TIMEOUT=tok_live_987654", "tok_live_987654"),
+        ("TOKEN_ENABLED=sk_live_abc123def456", "sk_live_abc123def456"),
+        ("The password is 948271", "948271"),
+        ("Pickup PIN 6285", "6285"),
+    ):
+        out, _ = mask(sensitive, locales="in,us,global")
+        assert needle not in out, f"Expected secret masked: {sensitive!r} -> {out!r}"
