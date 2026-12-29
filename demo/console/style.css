@@ -1863,4 +1863,16 @@
   .margin-bottom {
     margin-block-end: 0.75rem;
   }
+
+  /* RTL layout readiness using logical properties */
+  [dir="rtl"] .nav-btn {
+    text-align: start;
+  }
+
+  [dir="rtl"] .code-box,
+  [dir="rtl"] .code-box code {
+    direction: ltr;
+    unicode-bidi: isolate;
+    text-align: start;
+  }
 }

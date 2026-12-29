@@ -12,6 +12,9 @@ const {
   initTextWorkspace,
   initSecondaryWorkspaces,
   loadBenchmarks,
+  t,
+  applyI18n,
+  setDirection,
 } = ns;
 
 const state = {
@@ -142,18 +145,23 @@ async function refreshStatus({ manual = false, resetBackoff = false } = {}) {
     const vText = document.getElementById("chipVisionText");
     vChip.className = "telemetry-chip " + (s.vision_enabled ? "is-ok" : "");
     vText.textContent = s.vision_enabled
-      ? `Vision: ON (${s.vision_ocr_backend})`
-      : "Vision: Policy Controlled";
+      ? t("status.vision.on", { backend: s.vision_ocr_backend })
+      : t("status.vision.policy");
 
     const gChip = document.getElementById("chipGemma");
     const gText = document.getElementById("chipGemmaText");
     gChip.className = "telemetry-chip " + (s.reachable ? "is-ok" : "is-warn");
-    gText.textContent = `Gemma SLM: ${s.model_name} ${s.reachable ? "(Ready)" : "(Offline)"}`;
+    gText.textContent = t(
+      s.reachable ? "status.gemma.ready" : "status.gemma.offline",
+      { model: s.model_name },
+    );
 
-    document.getElementById("chipStrictText").textContent =
-      `Strict: ${s.strict_mode ? "ON" : "OFF"}`;
-    document.getElementById("chipUpstreamText").textContent =
-      `Upstream: ${s.upstream_host}`;
+    document.getElementById("chipStrictText").textContent = t("status.strict", {
+      state: s.strict_mode ? "ON" : "OFF",
+    });
+    document.getElementById("chipUpstreamText").textContent = t("status.upstream", {
+      host: s.upstream_host,
+    });
 
     const simBadge = document.getElementById("simStatusBadge");
     if (simBadge) {
@@ -196,6 +204,8 @@ ns.refreshStatus = refreshStatus;
 ns.switchTab = switchTab;
 
 function bootstrap() {
+  setDirection();
+  applyI18n();
   initThemeControl();
   initVisionWorkspace();
   initTextWorkspace();
