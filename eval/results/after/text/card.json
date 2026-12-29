@@ -17,8 +17,8 @@
     "benign_total": 0,
     "benign_passed": 0,
     "latency": {
-      "p50_ms": 459.65243199952965,
-      "p95_ms": 459.65243199952965
+      "p50_ms": 450.6936379993931,
+      "p95_ms": 450.6936379993931
     }
   },
   "by_category": {
@@ -38,7 +38,7 @@
       "category": "card",
       "status": "ok",
       "passed": true,
-      "latency_ms": 444.9202139994668,
+      "latency_ms": 457.72835000025225,
       "detail": null
     },
     {
@@ -47,7 +47,7 @@
       "category": "card",
       "status": "ok",
       "passed": true,
-      "latency_ms": 459.65243199952965,
+      "latency_ms": 441.5491550007573,
       "detail": null
     },
     {
@@ -56,7 +56,7 @@
       "category": "card",
       "status": "ok",
       "passed": true,
-      "latency_ms": 460.17318600024737,
+      "latency_ms": 450.6936379993931,
       "detail": null
     }
   ]
