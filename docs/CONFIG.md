@@ -29,6 +29,11 @@ When a request payload contains text exceeding the maximum input size (24,000 ch
 ## `/readyz` SLM Probe Cache TTL
 When `GEMMA_BACKEND` is `ollama`, `/readyz` calls `check_slm_readiness()`, which caches the reachability probe result for at most **10 seconds** to avoid spamming local Ollama. If the circuit breaker transitions to `OPEN`, `/readyz` immediately reports `not_ready` (in `STRICT_MODE=true`) or `degraded` (in `STRICT_MODE=false`) without waiting for the cache TTL.
 
+## Client Authentication Pass-Through
+By default (`PASS_THROUGH_CLIENT_AUTH=false`), client `Authorization` and `x-api-key` headers are never forwarded upstream. To let each client supply its own upstream provider key (for example when wrapping local coding agents):
+- Set `PASS_THROUGH_CLIENT_AUTH=true` and leave `UPSTREAM_API_KEY` empty (when `UPSTREAM_API_KEY` is set, it always takes precedence and client auth headers are ignored).
+- If `VAULT_AUTH_TOKEN` is also set, send VaultProxy's own token in `VAULT_AUTH_HEADER` (default `x-vault-auth-token`), **never** in `Authorization` or `x-api-key`. That dedicated header is always stripped before forwarding upstream, and `VAULT_AUTH_HEADER` cannot be set to `authorization`, `x-api-key`, or `api-key`.
+
 ## Exact Allowlist & Denylist
 - `VAULT_ALLOWLIST_EXACT` (default `""`): Comma-separated exact literal strings skipped from deterministic rule masking (useful for known public placeholders).
 - `VAULT_DENYLIST_EXACT` (default `""`): Comma-separated exact literal strings always masked as `DENYLIST` tokens.

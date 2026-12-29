@@ -42,9 +42,9 @@ Slowest tests (top 10):
 | 1.4 Scanner coverage | DONE | 82126bd | 32/32 pass; ruff/mypy ok | Added 15 source/text exts, binary skip, `.vaultproxyignore`, skipped report, 0-file warn |
 | 1.5 ReDoS | DONE | c0e930e | 41/41 pass; ruff/mypy ok | `a.*16000`: 7.151s -> 32.57ms; 256 KB adversarial all <330ms; PEM scan made linear |
 | 1.6 Agent content blocks | DONE | ef50d10 | 104/104 pass; ruff/mypy ok | Anthropic server/MCP & OpenAI Responses items supported; opaque fields protected |
-| 1.7 Remote SLM leak | DONE | committing | 62/62 pass; ruff/mypy ok | Removed `GEMMA_BACKEND=gemini`; Gemini upstream works; docs/CHANGELOG updated |
-| 1.8 Client authentication | IN_PROGRESS | - | - | Writing tests for opt-in `PASS_THROUGH_CLIENT_AUTH` and `VAULT_AUTH_HEADER` |
-| 1.9 Gateway compatibility | PENDING | - | - | Reproduced: `/v1/messages/count_tokens` missing |
+| 1.7 Remote SLM leak | DONE | debd5f5 | 62/62 pass; ruff/mypy ok | Removed `GEMMA_BACKEND=gemini`; Gemini upstream works; docs/CHANGELOG updated |
+| 1.8 Client authentication | DONE | committing | 22/22 pass; ruff/mypy ok | Opt-in `PASS_THROUGH_CLIENT_AUTH` + dedicated `VAULT_AUTH_HEADER` |
+| 1.9 Gateway compatibility | IN_PROGRESS | - | - | Adding query forwarding, `/v1/messages/count_tokens`, Anthropic gateway headers |
 | 1.10 Tool restore default | PENDING | - | - | Reproduced: production defaults to `VAULT_TOOL_POLICY=all` |
 | 1.11 Smaller defects | PENDING | - | - | Reproduced: `StreamRestorer` 24-char cap breaks 32-char token; `init` writes `gemma2:2b` vs `gemma4:e2b` |
 | 2. Better detection | PENDING | - | - | - |

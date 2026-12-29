@@ -20,6 +20,14 @@ def is_authenticated_request(
     if not settings.VAULT_AUTH_TOKEN:
         return True
     expected = settings.VAULT_AUTH_TOKEN.encode("utf-8")
+    if settings.PASS_THROUGH_CLIENT_AUTH:
+        # When forwarding client upstream credentials, authenticate VaultProxy
+        # exclusively via a dedicated header so VAULT_AUTH_TOKEN is never conflated
+        # with or forwarded as an upstream Authorization / x-api-key credential.
+        vault_hdr = request.headers.get(settings.VAULT_AUTH_HEADER.lower())
+        if vault_hdr is None:
+            return False
+        return hmac.compare_digest(vault_hdr.strip().encode("utf-8"), expected)
     auth_header = request.headers.get("authorization")
     if auth_header is not None:
         parts = auth_header.split(maxsplit=1)

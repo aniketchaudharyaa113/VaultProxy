@@ -276,15 +276,43 @@ async def production_route_filter(request: Request, call_next: Any) -> Response:
     return res
 
 
-def clean_headers(request_headers: Any) -> dict[str, str]:
+def _build_upstream_headers(
+    request_headers: Any,
+    *,
+    extra_header_allowlist: tuple[str, ...] = (),
+    auth_style: str = "bearer",
+) -> dict[str, str]:
+    vault_auth_hdr = settings.VAULT_AUTH_HEADER.lower()
+    allowed = (CLIENT_HEADER_ALLOWLIST | set(extra_header_allowlist)) - {vault_auth_hdr}
     headers = {
         k.lower(): v
         for k, v in request_headers.items()
-        if k.lower() in CLIENT_HEADER_ALLOWLIST
+        if k.lower() in allowed
     }
     if settings.UPSTREAM_API_KEY:
-        headers["authorization"] = f"Bearer {settings.UPSTREAM_API_KEY}"
+        if auth_style == "anthropic":
+            headers["x-api-key"] = settings.UPSTREAM_API_KEY
+        elif auth_style == "azure":
+            headers["api-key"] = settings.UPSTREAM_API_KEY
+        else:
+            headers["authorization"] = f"Bearer {settings.UPSTREAM_API_KEY}"
+    elif settings.PASS_THROUGH_CLIENT_AUTH:
+        pass_keys = ["authorization", "x-api-key"]
+        if auth_style == "azure":
+            pass_keys.append("api-key")
+        vault_tok = settings.VAULT_AUTH_TOKEN
+        for k, v in request_headers.items():
+            kl = k.lower()
+            if kl == vault_auth_hdr or kl not in pass_keys:
+                continue
+            if vault_tok and vault_tok in v:
+                continue
+            headers[kl] = v
     return headers
+
+
+def clean_headers(request_headers: Any) -> dict[str, str]:
+    return _build_upstream_headers(request_headers, auth_style="bearer")
 
 
 def clean_response_headers(upstream_headers: Any) -> dict[str, str]:
@@ -1006,19 +1034,12 @@ async def _proxy_generic_llm_post(
                 detail="VaultProxy fail-closed: Internal masking failure.",
             ) from exc
 
-        headers = {
-            k.lower(): v
-            for k, v in request.headers.items()
-            if k.lower() in (CLIENT_HEADER_ALLOWLIST | set(extra_header_allowlist))
-        }
+        headers = _build_upstream_headers(
+            request.headers,
+            extra_header_allowlist=extra_header_allowlist,
+            auth_style=auth_style,
+        )
         headers["content-type"] = "application/json"
-        if settings.UPSTREAM_API_KEY:
-            if auth_style == "anthropic":
-                headers["x-api-key"] = settings.UPSTREAM_API_KEY
-            elif auth_style == "azure":
-                headers["api-key"] = settings.UPSTREAM_API_KEY
-            else:
-                headers["authorization"] = f"Bearer {settings.UPSTREAM_API_KEY}"
 
         report_header = create_vault_report_header(
             masked_counts=vault.type_counts,

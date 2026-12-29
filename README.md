@@ -669,6 +669,8 @@ PYTHONPATH=. python tests/test_leak_scenarios.py
 | `UPSTREAM_API_KEY` | `""` | Upstream API key header forwarded by the proxy |
 | `VAULT_PROFILE` | `development` | Operating profile (`development` or `production`) |
 | `VAULT_AUTH_TOKEN` | `""` | Client bearer auth token (required in production, >= 24 chars) |
+| `VAULT_AUTH_HEADER` | `x-vault-auth-token` | Dedicated VaultProxy auth header used when `PASS_THROUGH_CLIENT_AUTH=True` (never forwarded upstream) |
+| `PASS_THROUGH_CLIENT_AUTH` | `False` | Opt-in forwarding of client `Authorization` / `x-api-key` when `UPSTREAM_API_KEY` is empty |
 | `GEMMA_BACKEND` | `off` | Local SLM detection backend (`off` or `ollama`; `gemini` removed) |
 | `STRICT_MODE` | `False` | Fail-closed mode (HTTP 503 on inspection/SLM failures) |
 | `DEMO_MODE` | `False` | Enables `/demo/*` Workbench endpoints (refused in production) |

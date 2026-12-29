@@ -56,6 +56,8 @@ class Settings(BaseSettings):
 
     # Phase 5: Production safety settings
     VAULT_AUTH_TOKEN: str = ""  # Client auth token for production access
+    VAULT_AUTH_HEADER: str = "x-vault-auth-token"  # Separate header when PASS_THROUGH_CLIENT_AUTH=true
+    PASS_THROUGH_CLIENT_AUTH: bool = False  # Opt-in client auth forwarding when UPSTREAM_API_KEY is empty
     MAX_BODY_BYTES: int = 10485760  # 10MB max request body size limit
     MAX_RESPONSE_BYTES: int = 10485760  # 10MB max non-streaming upstream response size limit
     REQUEST_TIMEOUT_SECONDS: float = 60.0  # Max total request execution timeout in seconds
@@ -164,6 +166,26 @@ class Settings(BaseSettings):
             )
         return v_lower
 
+    @field_validator("VAULT_AUTH_HEADER")
+    @classmethod
+    def validate_vault_auth_header(cls, v: str) -> str:
+        header = v.strip().lower()
+        forbidden = {
+            "",
+            "authorization",
+            "x-api-key",
+            "api-key",
+            "proxy-authorization",
+            "host",
+            "content-type",
+            "content-length",
+        }
+        if header in forbidden:
+            raise ValueError(
+                f"VAULT_AUTH_HEADER cannot be '{v}'. Choose a dedicated header such as 'x-vault-auth-token'."
+            )
+        return header
+
     @field_validator("VAULT_TOOL_POLICY")
     @classmethod
     def validate_vault_tool_policy(cls, v: str) -> str:
@@ -255,6 +277,13 @@ except ValidationError as exc:
         tool_policy_val = os.getenv("VAULT_TOOL_POLICY", "")
         sys.stderr.write(
             f"Configuration error: Invalid VAULT_TOOL_POLICY '{tool_policy_val}'. Allowed values are: all, allowlist.\n"
+        )
+        sys.exit(1)
+    if "VAULT_AUTH_HEADER" in err_str:
+        hdr_val = os.getenv("VAULT_AUTH_HEADER", "")
+        sys.stderr.write(
+            f"Configuration error: Invalid VAULT_AUTH_HEADER '{hdr_val}'. "
+            "Choose a dedicated header such as 'x-vault-auth-token' (cannot be authorization, x-api-key, or api-key).\n"
         )
         sys.exit(1)
     if "VAULT_AUTH_TOKEN" in err_str:
