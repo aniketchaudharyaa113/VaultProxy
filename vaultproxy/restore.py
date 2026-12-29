@@ -1492,7 +1492,8 @@ def _restore_nested_strings_gated(
 
     def _process_tool_node(
         node: dict[str, Any], idx_hint: int | None
-    ) -> tuple[dict[str, Any] | None, str | None]:
+    ) -> tuple[dict[str, Any] | None, str | None, bool]:
+        """Return ``(node_or_none_if_removed, blocked_notice, stop_verbatim)``."""
         item_id = str(node.get("id") or "")
         item_name = _extract_tool_name(node)
         item_args = _extract_tool_args(node)
@@ -1505,11 +1506,18 @@ def _restore_nested_strings_gated(
         if remove_blocked:
             from vaultproxy.destination_gate import blocked_tool_notice
 
-            return None, blocked_tool_notice(_resolve_tool_name(item_name, item_id, idx_hint))
+            return (
+                None,
+                blocked_tool_notice(_resolve_tool_name(item_name, item_id, idx_hint)),
+                True,
+            )
         if eval_payload is not None:
             # Destination gate already produced the masked or restored payload.
-            return _apply_evaluated_tool_args(node, eval_payload), None
-        return node, None
+            return _apply_evaluated_tool_args(node, eval_payload), None, True
+        if not allowed:
+            # Fail closed: keep the denied tool-call item verbatim even if a late name matches.
+            return node, None, True
+        return node, None, False
 
     def _walk(
         node: Any, pkey: str, idx_hint: int | None, inside_approved_tool: bool = False
@@ -1520,16 +1528,11 @@ def _restore_nested_strings_gated(
                 return node
 
             if not inside_approved_tool and _is_tool_call_item(node, pkey):
-                processed, _notice = _process_tool_node(node, idx_hint)
+                processed, _notice, stop_verbatim = _process_tool_node(node, idx_hint)
                 if processed is None:
                     return None
-                if gate_active and _extract_tool_args(processed) is not None:
-                    # Already evaluated by evaluate_action (do not re-restore args!).
+                if stop_verbatim:
                     return processed
-                if processed is node and not is_tool_restore_allowed(
-                    _resolve_tool_name(_extract_tool_name(node), str(node.get("id") or ""), idx_hint)
-                ):
-                    return node
                 inside_approved_tool = True
                 node = processed
 
@@ -1544,7 +1547,7 @@ def _restore_nested_strings_gated(
                     kept_tcs: list[Any] = []
                     for tc in v:
                         if isinstance(tc, dict):
-                            proc, note = _process_tool_node(tc, None)
+                            proc, note, _stop = _process_tool_node(tc, None)
                             if proc is None:
                                 if note:
                                     blocked_notices.append(note)
@@ -1556,7 +1559,7 @@ def _restore_nested_strings_gated(
                         out[new_k] = kept_tcs
                     continue
                 if gate_active and not inside_approved_tool and k == "function_call" and isinstance(v, dict):
-                    proc, note = _process_tool_node(v, None)
+                    proc, note, _stop = _process_tool_node(v, None)
                     if proc is None:
                         if note:
                             blocked_notices.append(note)
@@ -1567,7 +1570,7 @@ def _restore_nested_strings_gated(
                     kept_items: list[Any] = []
                     for i, item in enumerate(v):
                         if isinstance(item, dict) and _is_tool_call_item(item, "output"):
-                            proc, note = _process_tool_node(item, i)
+                            proc, note, _stop = _process_tool_node(item, i)
                             if proc is None:
                                 if note:
                                     kept_items.append(
@@ -1591,7 +1594,7 @@ def _restore_nested_strings_gated(
                     kept_blocks: list[Any] = []
                     for b in v:
                         if isinstance(b, dict) and _is_tool_call_item(b, "content"):
-                            proc, note = _process_tool_node(b, None)
+                            proc, note, _stop = _process_tool_node(b, None)
                             if proc is None:
                                 if note:
                                     kept_blocks.append({"type": "text", "text": note})
