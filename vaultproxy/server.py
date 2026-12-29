@@ -6,7 +6,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -45,12 +45,25 @@ from vaultproxy.restore import (
 )
 from vaultproxy.stats import record_masked_counts
 from vaultproxy.vault import RequestVault
-from vaultproxy.vision import (
-    VisionClientError,
-    VisionError,
-    VisionReport,
-    VisionSecurityError,
-)
+
+if TYPE_CHECKING:
+    from vaultproxy.vision.pipeline import VisionReport
+
+
+def _vision_exception_to_http(exc: Exception) -> HTTPException | None:
+    cls_names = {c.__name__ for c in type(exc).__mro__}
+    if "VisionClientError" in cls_names:
+        status = int(getattr(exc, "status_code", 400))
+        return HTTPException(status_code=status, detail=str(exc))
+    if "VisionSecurityError" in cls_names:
+        logger.error(f"Fail-closed: Vision security check triggered: {type(exc).__name__}")
+        return HTTPException(status_code=503, detail=f"VaultProxy fail-closed: {exc}")
+    if "VisionError" in cls_names:
+        logger.error(f"Fail-closed: Vision processing error: {type(exc).__name__}")
+        return HTTPException(
+            status_code=503, detail="VaultProxy fail-closed: Vision processing failure."
+        )
+    return None
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("vaultproxy")
@@ -713,23 +726,11 @@ async def chat_completions(request: Request) -> Response:
                     status_code=uce.status_code,
                     detail=str(uce),
                 ) from uce
-            except VisionClientError as vce:
-                raise HTTPException(
-                    status_code=vce.status_code,
-                    detail=str(vce),
-                ) from vce
-            except VisionSecurityError as vse:
-                logger.error(f"Fail-closed: Vision security check triggered: {type(vse).__name__}")
-                raise HTTPException(
-                    status_code=503,
-                    detail=f"VaultProxy fail-closed: {vse}",
-                ) from vse
-            except VisionError as ve:
-                logger.error(f"Fail-closed: Vision processing error: {type(ve).__name__}")
-                raise HTTPException(
-                    status_code=503,
-                    detail="VaultProxy fail-closed: Vision processing failure.",
-                ) from ve
+            except Exception as vexc:
+                http_err = _vision_exception_to_http(vexc)
+                if http_err is not None:
+                    raise http_err from vexc
+                raise
 
             engine = MaskingEngine(vault)
             (
@@ -1015,18 +1016,11 @@ async def _proxy_generic_llm_post(
                     status_code=uce.status_code,
                     detail=str(uce),
                 ) from uce
-            except VisionClientError as vce:
-                raise HTTPException(status_code=vce.status_code, detail=str(vce)) from vce
-            except VisionSecurityError as vse:
-                raise HTTPException(
-                    status_code=503,
-                    detail=f"VaultProxy fail-closed: {vse}",
-                ) from vse
-            except VisionError as ve:
-                raise HTTPException(
-                    status_code=503,
-                    detail="VaultProxy fail-closed: Vision processing failure.",
-                ) from ve
+            except Exception as vexc:
+                http_err = _vision_exception_to_http(vexc)
+                if http_err is not None:
+                    raise http_err from vexc
+                raise
 
             engine = MaskingEngine(vault)
             masked_body_json, deg, g_used, slm_chunks = await engine.mask_payload(
