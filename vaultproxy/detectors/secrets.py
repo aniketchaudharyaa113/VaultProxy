@@ -3,8 +3,8 @@ import re
 from vaultproxy.detectors import Span
 
 # Cloud & Source Control Tokens
-AKIA_REGEX = re.compile(r"\bAKIA[0-9A-Z]{16}\b")
-ASIA_REGEX = re.compile(r"\bASIA[0-9A-Z]{16}\b")
+AKIA_REGEX = re.compile(r"\bAKIA[0-9A-Z]{16,24}\b")
+ASIA_REGEX = re.compile(r"\bASIA[0-9A-Z]{16,24}\b")
 GHP_REGEX = re.compile(r"\bghp_[a-zA-Z0-9]{28,}\b")
 GITHUB_PAT_REGEX = re.compile(r"\bgithub_pat_[a-zA-Z0-9_]+\b")
 GITHUB_OTHER_REGEX = re.compile(r"\b(?:gho|ghs|ghu|ghr)_[a-zA-Z0-9]{28,}\b")
@@ -136,9 +136,75 @@ BEARER_TOKEN_REGEX = re.compile(
     r"(?i)\bBearer\s+((?=[A-Za-z0-9_\-\.]*[0-9_\-\.])[A-Za-z0-9_\-\.]{16,}|[A-Za-z]{24,})\b"
 )
 
-# AWS Secret Access Key key-value pattern
+# AWS Secret Access Key key-value and prose patterns
 AWS_SECRET_KEY_REGEX = re.compile(
-    r"(?i)\b(?:aws_secret_access_key|aws_secret_key|secret_access_key)\s*[:=]\s*['\"]?([A-Za-z0-9/+=]{40})['\"]?"
+    r"(?i)\b(?:aws_secret_access_key|aws_secret_key|secret_access_key|aws[ \t]+secret(?:[ \t]+access)?[ \t]+key|secret[ \t]+access[ \t]+key)"
+    r"(?:[ \t]+(?:is|was)|[ \t]*[:=]|[ \t]+)['\"]?([A-Za-z0-9/+=]{40})['\"]?"
+)
+
+_YAML_BLOCK_SCALAR_RE = re.compile(r"^[|>][+-]?\d?$")
+_COOKIE_ATTR_NAMES = frozenset(
+    {
+        "path",
+        "domain",
+        "expires",
+        "max-age",
+        "samesite",
+        "secure",
+        "httponly",
+        "priority",
+        "partitioned",
+    }
+)
+_COOKIE_HEADER_RE = re.compile(r"(?im)^[ \t]*(?:set-cookie|cookie)[ \t]*:[ \t]*([^\r\n]+)")
+_STANDALONE_COOKIE_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_.\-])(?:connect\.sid|sessionid|session_id|jsessionid|phpsessid|asp\.net_sessionid|csrftoken|xsrf-token|auth_token)[ \t]*=[ \t]*['\"]?([^;\s'\",<>]{8,256})"
+)
+_SPLIT_CONCAT_RE = re.compile(
+    r"(?P<key>[A-Za-z_$][A-Za-z0-9_$]{0,63})[ \t]*[:=][ \t]*"
+    r"(?P<rhs>(?:(?:\"[^\"\\\r\n]{1,128}\"|'[^'\\\r\n]{1,128}'|`[^`\\\r\n]{1,128}`)[ \t]*[+.][ \t]*){1,11}"
+    r"(?:\"[^\"\\\r\n]{1,128}\"|'[^'\\\r\n]{1,128}'|`[^`\\\r\n]{1,128}`))"
+)
+_QUOTED_LIT_RE = re.compile(r'"([^"\\\r\n]*)"|\'([^\'\\\r\n]*)\'|`([^`\\\r\n]*)`')
+
+_CONTEXT_SECRET_RE = re.compile(
+    r"(?i)\b(?:(?:webhook|api|client|signing|app|auth|shared|master|encryption|verification|private|service|consumer|session)[ \t]+){0,2}"
+    r"secret(?:[ \t]+(?:for|to|of)[ \t]+[A-Za-z0-9_.\-]{1,40})?"
+    r"(?P<sep>[ \t]+(?:is|was)|[ \t]*[:=])[ \t]*['\"]?(?P<val>[^\s'\",;<>।]{4,128})['\"]?"
+)
+_PIN_OTP_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9])(?:(?:pickup|delivery|bank|atm|security|temp(?:orary)?|one-time|verification|access|login|card|account|reset)[ \t]+){0,2}"
+    r"(?:pin|otp|passcode|código[ \t]+pin|code[ \t]+pin|pin-code|पिन)"
+    r"(?:[ \t]+(?:is|was|es|est|ist|lautet)[ \t]+|[ \t]*[:=][ \t]*|[ \t]+)(?P<val>\d{4,8})(?![A-Za-z0-9])"
+)
+_HINDI_SECRET_RE = re.compile(
+    r"(?:पासवर्ड|गुप्त[ \t]+कुंजी|गुप्त[ \t]+कोड|सीक्रेट)"
+    r"(?:[ \t]+(?:है|था|थी)|[ \t]*[:=]|[ \t]+)(?P<val>[A-Za-z0-9_!@#$%^&*()\-+=./\\?~]{4,128})"
+)
+_SPANISH_SECRET_RE = re.compile(
+    r"(?i)(?<![A-Za-zÀ-ÿ])(?:contraseña|clave[ \t]+secreta|clave[ \t]+de[ \t]+acceso|secreto)"
+    r"(?:[ \t]+(?:del|de|para)[ \t]+[A-Za-zÀ-ÿ0-9_.\-]{1,30}){0,2}"
+    r"(?P<sep>[ \t]+(?:es|era|son)|[ \t]*[:=])[ \t]*['\"]?(?P<val>[^\s'\",;<>।]{4,128})['\"]?"
+)
+_FRENCH_SECRET_RE = re.compile(
+    r"(?i)(?<![A-Za-zÀ-ÿ])(?:mot[ \t]+de[ \t]+passe|clé[ \t]+secrète|code[ \t]+secret)"
+    r"(?:[ \t]+(?:du|de|pour|temporaire))?(?:[ \t]+[A-Za-zÀ-ÿ0-9_.\-]{1,30})?"
+    r"(?P<sep>[ \t]+(?:est|était)|[ \t]*[:=])[ \t]*['\"]?(?P<val>[^\s'\",;<>।]{4,128})['\"]?"
+)
+_GERMAN_SECRET_RE = re.compile(
+    r"(?i)(?<![A-Za-zÀ-ÿ])(?:passwort|kennwort|geheimschlüssel|geheimnis)"
+    r"(?:[ \t]+(?:für|zum|der|des)[ \t]+[A-Za-zÀ-ÿ0-9_.\-]{1,30}){0,2}"
+    r"(?P<sep>[ \t]+(?:ist|lautet|war)|[ \t]*[:=])[ \t]*['\"]?(?P<val>[^\s'\",;<>।]{4,128})['\"]?"
+)
+_MULTILANG_NON_SECRET_WORDS = frozenset(
+    {
+        "segura", "seguro", "fuerte", "debil", "débil", "invalida", "inválida",
+        "requerida", "requerido", "obligatoria", "secreta", "cambiada", "caducada",
+        "fort", "faible", "requis", "requise", "invalide", "valide", "temporaire",
+        "secret", "secrete", "secrète", "obligatoire", "modifie", "modifié",
+        "stark", "schwach", "ungueltig", "ungültig", "falsch", "erforderlich",
+        "gueltig", "gültig", "geheim", "sicher", "vergessen", "geändert",
+    }
 )
 
 # Environment Variable & DevOps Config Key-Value Line Pattern
@@ -274,8 +340,10 @@ SENSITIVE_COMPOUNDS = (
     "MASTER_KEY",
 )
 
+# Split camelCase, PascalCase, kebab-case, and ALL_CAPS_UNDERSCORE keys cleanly.
+# Note: '\b' treats '_' as a word char, which broke INTERNAL_HOOK_SECRET_VALUE.
 WORD_TOKEN_PATTERN = re.compile(
-    r"[A-Z]+(?=[A-Z][a-z]|\b)|[A-Za-z][a-z0-9]*"
+    r"[A-Z]+(?=[A-Z][a-z]|[^A-Za-z]|$)|[A-Za-z][a-z0-9]*"
 )
 
 TRIVIAL_CONFIG_VALUES = {
@@ -497,6 +565,40 @@ def _detect_env_line_secrets(text: str) -> list[Span]:
 
         if val_clean.strip().lower() in TRIVIAL_CONFIG_VALUES:
             continue
+        if _YAML_BLOCK_SCALAR_RE.match(val_clean.strip()):
+            prefix_str = match.group("prefix")
+            key_indent = len(prefix_str) - len(prefix_str.lstrip(" \t"))
+            pos = match.end()
+            while pos < len(text):
+                if text[pos] == "\r":
+                    pos += 1
+                    if pos < len(text) and text[pos] == "\n":
+                        pos += 1
+                    break
+                if text[pos] == "\n":
+                    pos += 1
+                    break
+                break
+            while pos < len(text):
+                nl = text.find("\n", pos)
+                line_end = len(text) if nl < 0 else nl
+                raw_line = text[pos:line_end].rstrip("\r")
+                if not raw_line.strip():
+                    if nl < 0:
+                        break
+                    pos = nl + 1
+                    continue
+                line_indent = len(raw_line) - len(raw_line.lstrip(" \t"))
+                if line_indent <= key_indent:
+                    break
+                val_s = pos + line_indent
+                val_e = pos + len(raw_line.rstrip())
+                if val_e > val_s:
+                    spans.append(Span(start=val_s, end=val_e, type="SECRET", source="rule", score=1.0))
+                if nl < 0:
+                    break
+                pos = nl + 1
+            continue
         if bearer_offset == 0 and _is_code_expression(key, val_clean, match.group("sep")):
             continue
         spans.append(
@@ -556,6 +658,129 @@ def _detect_quoted_and_js_secrets(text: str) -> list[Span]:
                 )
             break
 
+    return spans
+
+
+def _looks_like_secret_token(val: str, *, strict_prose: bool) -> bool:
+    low = val.lower()
+    if low in _NON_SECRET_PROSE_WORDS or low in _MULTILANG_NON_SECRET_WORDS or low in TRIVIAL_CONFIG_VALUES:
+        return False
+    if _PLACEHOLDER_TOKEN_RE.match(val):
+        return False
+    if not strict_prose:
+        return len(val) >= 4
+    # In natural prose ("secret is ..."), require stronger token evidence to avoid FPs.
+    has_non_alpha = any(not c.isalpha() for c in val)
+    return has_non_alpha or len(val) >= 10
+
+
+def _detect_cookie_secrets(text: str) -> list[Span]:
+    """Mask session cookie values in Cookie/Set-Cookie headers and standalone assignments."""
+    spans: list[Span] = []
+    text_lower = text.lower()
+    if "cookie" in text_lower:
+        for match in _COOKIE_HEADER_RE.finditer(text):
+            body = match.group(1)
+            body_start = match.start(1)
+            pos = 0
+            while pos < len(body):
+                semi = body.find(";", pos)
+                seg_end = len(body) if semi < 0 else semi
+                seg = body[pos:seg_end]
+                eq = seg.find("=")
+                if eq > 0:
+                    name = seg[:eq].strip().lower()
+                    val_raw = seg[eq + 1 :]
+                    val_trim = val_raw.strip()
+                    if (
+                        name
+                        and name not in _COOKIE_ATTR_NAMES
+                        and val_trim.lower() not in TRIVIAL_CONFIG_VALUES
+                        and val_trim.lower() != "deleted"
+                        and len(val_trim) >= 6
+                    ):
+                        lead = len(val_raw) - len(val_raw.lstrip())
+                        s_idx = body_start + pos + eq + 1 + lead
+                        e_idx = body_start + pos + eq + 1 + len(val_raw.rstrip())
+                        if e_idx > s_idx:
+                            spans.append(Span(s_idx, e_idx, "SECRET", "rule", 0.98))
+                if semi < 0:
+                    break
+                pos = semi + 1
+    if "=" in text and any(
+        tok in text_lower
+        for tok in ("sid", "sessionid", "session_id", "csrftoken", "xsrf-token", "auth_token")
+    ):
+        for match in _STANDALONE_COOKIE_RE.finditer(text):
+            val = match.group(1)
+            if val.lower() not in TRIVIAL_CONFIG_VALUES and not _PLACEHOLDER_TOKEN_RE.match(val):
+                spans.append(Span(match.start(1), match.end(1), "SECRET", "rule", 0.96))
+    return spans
+
+
+def _detect_split_string_secrets(text: str) -> list[Span]:
+    """Mask quoted string-literal concatenations assigned to sensitive keys."""
+    if ("+" not in text and "." not in text) or ("\"" not in text and "'" not in text and "`" not in text):
+        return []
+    spans: list[Span] = []
+    for match in _SPLIT_CONCAT_RE.finditer(text):
+        key = match.group("key")
+        if not is_sensitive_key(key):
+            continue
+        rhs = match.group("rhs")
+        joined = "".join(
+            g for m in _QUOTED_LIT_RE.finditer(rhs) for g in m.groups() if g is not None
+        )
+        if len(joined) < 8 or joined.lower() in TRIVIAL_CONFIG_VALUES:
+            continue
+        spans.append(Span(match.start("rhs"), match.end("rhs"), "SECRET", "rule", 0.97))
+    return spans
+
+
+def _detect_contextual_and_multilingual_secrets(text: str, text_lower: str) -> list[Span]:
+    """Detect contextual English and multilingual secrets (Hindi, Spanish, French, German) plus PIN/OTP."""
+    spans: list[Span] = []
+    if "secret" in text_lower:
+        for m in _CONTEXT_SECRET_RE.finditer(text):
+            raw_val = m.group("val")
+            trimmed = raw_val.rstrip(".,;:?!।")
+            sep_s = m.group("sep").strip().lower()
+            nl_idx = text.find("\n", m.start("val"))
+            line_rhs = text[m.start("val") : (len(text) if nl_idx < 0 else nl_idx)]
+            if _is_code_expression("secret", line_rhs, sep_s) or _is_code_expression(
+                "secret", trimmed, sep_s
+            ):
+                continue
+            if _looks_like_secret_token(trimmed, strict_prose=(sep_s in ("is", "was"))):
+                spans.append(
+                    Span(m.start("val"), m.start("val") + len(trimmed), "SECRET", "rule", 0.94)
+                )
+
+    if any(k in text_lower for k in ("pin", "otp", "passcode", "पिन")):
+        for m in _PIN_OTP_RE.finditer(text):
+            spans.append(Span(m.start("val"), m.end("val"), "SECRET", "rule", 0.93))
+
+    if any(k in text for k in ("पासवर्ड", "गुप्त", "सीक्रेट")):
+        for m in _HINDI_SECRET_RE.finditer(text):
+            trimmed = m.group("val").rstrip(".,;:?!।")
+            if _looks_like_secret_token(trimmed, strict_prose=False):
+                spans.append(
+                    Span(m.start("val"), m.start("val") + len(trimmed), "SECRET", "rule", 0.94)
+                )
+
+    for triggers, regex, prose_seps in (
+        (("contraseña", "clave", "secreto"), _SPANISH_SECRET_RE, ("es", "era", "son")),
+        (("mot de passe", "clé secrète", "code secret"), _FRENCH_SECRET_RE, ("est", "était")),
+        (("passwort", "kennwort", "geheimschlüssel", "geheimnis"), _GERMAN_SECRET_RE, ("ist", "lautet", "war")),
+    ):
+        if any(t in text_lower for t in triggers):
+            for m in regex.finditer(text):
+                trimmed = m.group("val").rstrip(".,;:?!।")
+                sep_s = m.group("sep").strip().lower()
+                if _looks_like_secret_token(trimmed, strict_prose=(sep_s in prose_seps)):
+                    spans.append(
+                        Span(m.start("val"), m.start("val") + len(trimmed), "SECRET", "rule", 0.94)
+                    )
     return spans
 
 
@@ -707,32 +932,31 @@ def detect_secrets(text: str) -> list[Span]:
                     )
                 )
 
-    # 3. AWS Secret Access Key patterns (mask key value only)
-    if has_sep:
-        if text_lower is None:
-            text_lower = text.lower()
-        if "secret" in text_lower:
-            for match in AWS_SECRET_KEY_REGEX.finditer(text):
-                spans.append(
-                    Span(
-                        start=match.start(1),
-                        end=match.end(1),
-                        type="SECRET",
-                        source="rule",
-                        score=1.0,
-                    )
+    # 3. AWS Secret Access Key patterns (key-value and prose)
+    if text_lower is None:
+        text_lower = text.lower()
+    if "secret" in text_lower:
+        for match in AWS_SECRET_KEY_REGEX.finditer(text):
+            spans.append(
+                Span(
+                    start=match.start(1),
+                    end=match.end(1),
+                    type="SECRET",
+                    source="rule",
+                    score=1.0,
                 )
+            )
 
-        # 4. Environment Variables / Config Line Secrets
+    if has_sep:
+        # 4. Environment Variables / Config Line Secrets (incl. YAML block scalars)
         spans.extend(_detect_env_line_secrets(text))
 
-        # 5. Quoted key/value pairs (JSON/dicts/logs) and JS const/let/var assignments
+        # 5. Quoted key/value pairs (JSON/dicts/logs), JS const/let/var, and split-string concat
         spans.extend(_detect_quoted_and_js_secrets(text))
+        spans.extend(_detect_split_string_secrets(text))
 
     # 6. Passwords stated in natural-language sentences
     if has_sep or " " in text or "\t" in text:
-        if text_lower is None:
-            text_lower = text.lower()
         if "pass" in text_lower or "pwd" in text_lower:
             for match in SENTENCE_PASSWORD_REGEX.finditer(text):
                 raw_val = match.group("val")
@@ -758,6 +982,10 @@ def detect_secrets(text: str) -> list[Span]:
                         score=0.95,
                     )
                 )
+
+    # 7. Session cookies and contextual/multilingual secrets + PIN/OTP
+    spans.extend(_detect_cookie_secrets(text))
+    spans.extend(_detect_contextual_and_multilingual_secrets(text, text_lower))
 
     return spans
 
