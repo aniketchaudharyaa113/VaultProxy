@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import time
@@ -462,6 +463,18 @@ class MaskingEngine:
                                     )
                                 )
                                 break
+
+        # Pre-compute rule spans off the event loop for larger payloads
+        total_chars = sum(len(s) for s, _ in collected_strings)
+        if total_chars >= 1024:
+            unique_texts = list(dict.fromkeys(s for s, _ in collected_strings if s not in rule_cache))
+            if unique_texts:
+                def _batch_detect() -> list[tuple[str, list[Span]]]:
+                    return [(t, run_rule_detectors(t)) for t in unique_texts]
+
+                for t, sp in await asyncio.to_thread(_batch_detect):
+                    if len(rule_cache) < _MAX_REQUEST_RULE_CACHE:
+                        rule_cache[t] = sp
 
         masked_string_map: dict[int, str] = {}
         for idx, (str_val, _) in enumerate(collected_strings):

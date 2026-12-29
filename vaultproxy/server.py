@@ -97,6 +97,9 @@ async def startup_event() -> None:
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await startup_event()
     yield
+    from vaultproxy.gemma_layer import close_ollama_client
+
+    await close_ollama_client()
     global _httpx_client
     if _httpx_client is not None and not _httpx_client.is_closed:
         await _httpx_client.aclose()
