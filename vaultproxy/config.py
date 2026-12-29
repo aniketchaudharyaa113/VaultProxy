@@ -63,8 +63,8 @@ class Settings(BaseSettings):
     REQUEST_TIMEOUT_SECONDS: float = 60.0  # Max total request execution timeout in seconds
     MAX_CONCURRENT_REQUESTS: int = 50  # Max concurrent in-flight requests before HTTP 429
 
-    # Locale packs for rule detectors (comma-separated, e.g. 'in,global' or 'all')
-    VAULT_LOCALES: str = "in,global"
+    # Locale packs for rule detectors (comma-separated, e.g. 'in,us,global' or 'all')
+    VAULT_LOCALES: str = "in,us,global"
 
     # Optional exact-match allowlist / denylist (comma-separated literal values)
     VAULT_ALLOWLIST_EXACT: str = ""

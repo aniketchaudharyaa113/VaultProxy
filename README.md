@@ -62,7 +62,7 @@ When apps, agents, and developers call cloud LLMs, sensitive data leaks easily t
 
 **What it protects:**
 - Outbound text prompts, retrieved documents, tool-call arguments, tool results, and chat history on `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, and `/openai/deployments/{deployment}/chat/completions`.
-- Supported structured IDs and secrets for the active locale packs (`VAULT_LOCALES`, default `in,global`; `all` enables `in`, `global`, `us`, `uk`, `ca`, `au`, `sg`, `br`, `es`, `cn`, `eu`), including Unicode evasion tricks (zero-width spaces, full-width characters, NBSP, Unicode digits, and guarded Cyrillic/Greek lookalikes).
+- Supported structured IDs and secrets for the active locale packs (`VAULT_LOCALES`, default `in,us,global`; `all` enables `in`, `global`, `us`, `uk`, `ca`, `au`, `sg`, `br`, `es`, `cn`, `eu`), including Unicode evasion tricks (zero-width spaces, full-width characters, NBSP, Unicode digits, and guarded Cyrillic/Greek lookalikes).
 - Inline images, scanned PDFs, and text-layer PDFs when `VISION_ENABLED=true`: local OCR, typed redaction boxes, QR code and 1D/PDF417 barcode checks (`VISION_QR_POLICY`), prompt-injection keyword heuristics, and signature strokes near signature labels.
 - Uninspectable parts (audio, binary files, non-inline URLs, unknown part types) via an allowlist inspector: blocked under `NON_TEXT_POLICY=block` (production default, HTTP `400`) or `STRICT_MODE=true` (HTTP `503`), or omitted with `degraded=true` and `X-Vault-Warning` in non-strict `allow` mode.
 - Application logs and `X-Vault-Report` headers (raw matched values are not logged).
@@ -530,7 +530,7 @@ python examples/failure_cases.py
 
 ### Built-In Locale Packs (`VAULT_LOCALES`)
 
-Default is `in,global`. Set `VAULT_LOCALES=in,global,us,eu` or `VAULT_LOCALES=all` to enable packs under `vaultproxy/detectors/packs/`:
+Default is `in,us,global`. Set `VAULT_LOCALES=in,us,global,eu` or `VAULT_LOCALES=all` to enable packs under `vaultproxy/detectors/packs/`:
 `in` · `global` · `us` · `uk` · `ca` · `au` · `sg` · `br` · `es` · `cn` · `eu`.
 
 ### Custom Detector Plugins (Python Entry Points)
@@ -703,7 +703,7 @@ PYTHONPATH=. python tests/test_leak_scenarios.py
 | `VISION_REDACT_SIGNATURES` | `True` | Redact signature strokes anchored near signature labels |
 | `VISION_CONCURRENCY_LIMIT` | `2` | Maximum concurrent image/PDF inspections off the event loop |
 | `VISION_MAX_IMAGE_BYTES` | `5242880` | Maximum decoded image size in bytes (5MB) |
-| `VAULT_LOCALES` | `in,global` | Comma-separated detector locale packs (or `all`) |
+| `VAULT_LOCALES` | `in,us,global` | Comma-separated detector locale packs (or `all`) |
 | `PRESIDIO_ENABLED` | `False` | Enable optional Microsoft Presidio detector backend |
 | `GLINER_ENABLED` | `False` | Enable optional local GLiNER name/address detector backend |
 | `GLINER_MODEL` | `urchade/gliner_multi-v2.1` | Hugging Face / local model ID for optional GLiNER backend |

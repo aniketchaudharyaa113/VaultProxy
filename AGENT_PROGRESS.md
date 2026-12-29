@@ -48,7 +48,11 @@ Slowest tests (top 10):
 | 1.10 Tool restore default | DONE | c9d576a | 110/110 pass; ruff/mypy ok | Empty `VAULT_TOOL_POLICY` -> `allowlist` in prod, `all` + warning in dev; documented |
 | 1.11 Smaller defects | DONE | 7fd8875 | 29/29 pass; ruff/mypy ok | `StreamRestorer` hold sized to longest vault token; `init` and `.env.example` use `Settings` default `GEMMA_MODEL` |
 | 1.G Phase 1 Gate | DONE | 7fd8875 | 614 + 324 = 938 pass, 1 skipped, 0 failed; ruff/mypy ok | Batch A 46.77s, Batch B 353.63s |
-| 2. Better detection | IN_PROGRESS | - | - | Building dev+heldout benchmark and capturing before numbers |
+| 2.1 New formats (SaaS, cards, crypto) | DONE | 859880d | 42/42 pass; ruff/mypy ok | Google OAuth, Discord, Telegram, Shopify, Databricks, Supabase, Notion, Replicate, Linear, UnionPay, Maestro, BTC/ETH/SOL |
+| 2.2 Contextual & encoded secrets | DONE | 8c89052 | 73/73 + 30/30 pass; ruff/mypy ok | Sentence passwords, DOB, URL logins, single-level size-limited Base64/URL decoding |
+| 2.3 Local NER (GLiNER vs Presidio) | DONE | 04e3be5 | 9/9 pass; ruff/mypy ok | Optional `[gliner]` extra + `docs/NER_COMPARISON.md`; strict mode returns 503 on failure |
+| 2.4 Enable `us` default locale + heldout | DONE | committing | 625/625 non-vision pass (after updating DOB label test); ruff/mypy ok | Held-out (`in,us,global`): 13.8% -> 96.6% recall, 100% precision, 0 FP (1 untuned Discord FN); 0 US FPs on `dataset.json`/`worldwide_eval.py` |
+| 3. Easy to use | IN_PROGRESS | - | - | Starting 3.1 `vaultproxy wrap <agent>` |
 | 3. Easy to use | PENDING | - | - | - |
 | 4. Structure and speed | PENDING | - | - | - |
 | 5. Worldwide | PENDING | - | - | - |

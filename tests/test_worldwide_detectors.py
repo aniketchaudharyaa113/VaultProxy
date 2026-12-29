@@ -42,9 +42,10 @@ def _make_td3_mrz() -> tuple[str, str]:
 
 def test_default_locales_setting() -> None:
     fresh = Settings(_env_file=None)
-    assert fresh.VAULT_LOCALES == "in,global"
-    assert parse_locales("") == frozenset({"in", "global"})
+    assert fresh.VAULT_LOCALES == "in,us,global"
+    assert parse_locales("") == frozenset({"in", "us", "global"})
     assert parse_locales(" US , eu ") == frozenset({"us", "eu"})
+    assert "us" in {s.locale for s in get_detectors_for_locales(fresh.VAULT_LOCALES)}
     assert "us" not in {s.locale for s in get_detectors_for_locales("in,global")}
     all_locales = {s.locale for s in get_detectors_for_locales("all")}
     assert set(BUILTIN_LOCALE_PACKS.keys()).issubset(all_locales)
