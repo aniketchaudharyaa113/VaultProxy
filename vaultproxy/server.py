@@ -192,6 +192,7 @@ PRODUCTION_ALLOWED_ROUTES = {
     ("POST", "/v1/responses"),
     ("POST", "/responses"),
     ("POST", "/v1/messages"),
+    ("POST", "/v1/messages/count_tokens"),
     ("POST", "/v1/embeddings"),
     ("POST", "/embeddings"),
     ("GET", "/v1/models"),
@@ -200,6 +201,10 @@ PRODUCTION_ALLOWED_ROUTES = {
     ("GET", "/readyz"),
     ("GET", "/metrics"),
 }
+
+
+def _append_query_string(url: str, query: str) -> str:
+    return f"{url}?{query}" if query else url
 
 
 def _is_azure_deployment_chat_path(path: str) -> bool:
@@ -436,7 +441,10 @@ async def get_models(request: Request) -> Response:
         return _auth_error_response()
 
     headers = clean_headers(request.headers)
-    url = build_upstream_url(settings.UPSTREAM_BASE_URL, "models")
+    url = _append_query_string(
+        build_upstream_url(settings.UPSTREAM_BASE_URL, "models"),
+        request.url.query,
+    )
     client = get_httpx_client()
 
     try:
@@ -561,7 +569,10 @@ async def embeddings(request: Request) -> Response:
 
         headers = clean_headers(request.headers)
         headers["content-type"] = "application/json"
-        url = build_upstream_url(settings.UPSTREAM_BASE_URL, "embeddings")
+        url = _append_query_string(
+            build_upstream_url(settings.UPSTREAM_BASE_URL, "embeddings"),
+            request.url.query,
+        )
         report_header = create_vault_report_header(
             masked_counts=vault.type_counts,
             degraded=degraded,
@@ -744,7 +755,10 @@ async def chat_completions(request: Request) -> Response:
 
         headers = clean_headers(request.headers)
         headers["content-type"] = "application/json"
-        url = build_upstream_url(settings.UPSTREAM_BASE_URL, "chat/completions")
+        url = _append_query_string(
+            build_upstream_url(settings.UPSTREAM_BASE_URL, "chat/completions"),
+            request.url.query,
+        )
         report_header = create_vault_report_header(
             masked_counts=vault.type_counts,
             degraded=degraded,
@@ -1199,7 +1213,10 @@ async def _proxy_generic_llm_post(
 @app.post("/v1/responses")
 @app.post("/responses")
 async def openai_responses(request: Request) -> Response:
-    url = build_upstream_url(settings.UPSTREAM_BASE_URL, "responses")
+    url = _append_query_string(
+        build_upstream_url(settings.UPSTREAM_BASE_URL, "responses"),
+        request.url.query,
+    )
     return await _proxy_generic_llm_post(
         request,
         upstream_url=url,
@@ -1212,7 +1229,27 @@ async def openai_responses(request: Request) -> Response:
 
 @app.post("/v1/messages")
 async def anthropic_messages(request: Request) -> Response:
-    url = build_upstream_url(settings.UPSTREAM_BASE_URL, "messages")
+    url = _append_query_string(
+        build_upstream_url(settings.UPSTREAM_BASE_URL, "messages"),
+        request.url.query,
+    )
+    return await _proxy_generic_llm_post(
+        request,
+        upstream_url=url,
+        stream_mode="anthropic",
+        inject_system_in_messages=False,
+        extra_header_allowlist=("anthropic-version", "anthropic-beta"),
+        auth_style="anthropic",
+        instruction_field="system",
+    )
+
+
+@app.post("/v1/messages/count_tokens")
+async def anthropic_count_tokens(request: Request) -> Response:
+    url = _append_query_string(
+        build_upstream_url(settings.UPSTREAM_BASE_URL, "messages/count_tokens"),
+        request.url.query,
+    )
     return await _proxy_generic_llm_post(
         request,
         upstream_url=url,
@@ -1227,9 +1264,10 @@ async def anthropic_messages(request: Request) -> Response:
 @app.post("/openai/deployments/{deployment}/chat/completions")
 async def azure_openai_chat_completions(deployment: str, request: Request) -> Response:
     base = settings.UPSTREAM_BASE_URL.rstrip("/")
-    url = f"{base}/openai/deployments/{deployment}/chat/completions"
-    if request.url.query:
-        url = f"{url}?{request.url.query}"
+    url = _append_query_string(
+        f"{base}/openai/deployments/{deployment}/chat/completions",
+        request.url.query,
+    )
     return await _proxy_generic_llm_post(
         request,
         upstream_url=url,
