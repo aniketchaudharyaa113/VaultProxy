@@ -3,9 +3,10 @@ import re
 from vaultproxy.detectors import Span
 
 # Indian mobile: optional +91, 91, or 0 prefix; 10 digits starting with [6-9];
-# optional consistent/single space, hyphen, or dot separator.
+# optional consistent/single space, hyphen, dot, or single newline separator.
+# Uses (?<![A-Za-z0-9]) so trailing digits inside hex/session tokens never match.
 MOBILE_REGEX = re.compile(
-    r"(?<!\d)(?<!\.)(?:\+?91[ .-]?|0)?[6-9]\d{3,5}[ .-]?\d{4,6}(?!\d)(?!\.\d)"
+    r"(?<![A-Za-z0-9])(?<!\.)(?:\+?91(?:[ .-]|\r?\n)?|0)?[6-9]\d{3,5}(?:[ .-]|\r?\n)?\d{4,6}(?![A-Za-z0-9])(?!\.\d)"
 )
 _CURRENCY_BEFORE_RE = re.compile(r"(?i)(?:\b(?:rs\.?|inr|usd|eur|gbp)|[$€£₹])\s*$")
 

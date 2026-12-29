@@ -75,9 +75,9 @@ def validate_iban(raw: str) -> bool:
 
 
 # ITU-T E.164: leading '+', country code [1-9], 7..15 total digits (with optional
-# common spacing/hyphen grouping).
+# common spacing, hyphen, dot, or single newline grouping).
 E164_REGEX = re.compile(
-    r"(?<![A-Za-z0-9+])(\+[1-9](?:[ -]?\d){6,14})(?![A-Za-z0-9])"
+    r"(?<![A-Za-z0-9+])(\+[1-9](?:(?:[ .-]|\r?\n)?\d){6,14})(?![A-Za-z0-9])"
 )
 
 

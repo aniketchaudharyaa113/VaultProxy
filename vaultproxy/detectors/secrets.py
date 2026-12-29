@@ -5,9 +5,9 @@ from vaultproxy.detectors import Span
 # Cloud & Source Control Tokens
 AKIA_REGEX = re.compile(r"\bAKIA[0-9A-Z]{16}\b")
 ASIA_REGEX = re.compile(r"\bASIA[0-9A-Z]{16}\b")
-GHP_REGEX = re.compile(r"\bghp_[a-zA-Z0-9]{36}\b")
+GHP_REGEX = re.compile(r"\bghp_[a-zA-Z0-9]{28,}\b")
 GITHUB_PAT_REGEX = re.compile(r"\bgithub_pat_[a-zA-Z0-9_]+\b")
-GITHUB_OTHER_REGEX = re.compile(r"\b(?:gho|ghs|ghu|ghr)_[a-zA-Z0-9]{36}\b")
+GITHUB_OTHER_REGEX = re.compile(r"\b(?:gho|ghs|ghu|ghr)_[a-zA-Z0-9]{28,}\b")
 GITLAB_PAT_REGEX = re.compile(r"\bglpat-[0-9a-zA-Z_\-]{20,}\b")
 JWT_REGEX = re.compile(r"\beyJ[a-zA-Z0-9_-]+\.eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\b")
 

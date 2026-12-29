@@ -12,8 +12,15 @@ from importlib.metadata import entry_points
 from vaultproxy.config import settings
 from vaultproxy.detectors import Span
 from vaultproxy.detectors.base import DetectorSpec, parse_locales, run_detector
-from vaultproxy.detectors.encoded import detect_encoded_secrets
-from vaultproxy.detectors.normalize import normalize_for_detection
+from vaultproxy.detectors.encoded import (
+    detect_encoded_mirrors,
+    detect_encoded_secrets,
+)
+from vaultproxy.detectors.normalize import (
+    collapse_spaced_chars,
+    extract_broken_token_candidates,
+    normalize_for_detection,
+)
 from vaultproxy.detectors.packs.au import AU_DETECTORS
 from vaultproxy.detectors.packs.br import BR_DETECTORS
 from vaultproxy.detectors.packs.ca import CA_DETECTORS
@@ -177,6 +184,46 @@ def run_rule_detectors(text: str, *, locales: str | None = None) -> list[Span]:
 
     raw_spans: list[Span] = _run_specs(normalized_text)
     raw_spans.extend(detect_encoded_secrets(normalized_text, _run_specs))
+
+    # Secondary canonical views (strictly high-confidence structured detectors)
+    _STRUCTURED_CANON_TYPES = frozenset(
+        {
+            "SECRET",
+            "CARD",
+            "IBAN",
+            "EMAIL",
+            "CRYPTO_WALLET",
+            "CRYPTO_PRIVATE_KEY",
+            "US_SSN",
+            "US_ITIN",
+            "AADHAAR",
+            "PAN",
+            "GSTIN",
+            "PASSPORT_MRZ",
+        }
+    )
+    spaced_view = collapse_spaced_chars(normalized_text)
+    if spaced_view is not None:
+        for spec in active_specs:
+            if spec.name in _STRUCTURED_CANON_TYPES or spec.output_type in _STRUCTURED_CANON_TYPES:
+                for sp in run_detector(spec, spaced_view.text):
+                    mapped_sp = spaced_view.map_span(sp)
+                    if mapped_sp is not None:
+                        raw_spans.append(mapped_sp)
+
+    broken_views = extract_broken_token_candidates(normalized_text)
+    if broken_views:
+        secret_specs = [
+            s for s in active_specs if s.name == "SECRET" or s.output_type == "SECRET"
+        ]
+        for bview, _orig_idx in broken_views:
+            for spec in secret_specs:
+                for sp in run_detector(spec, bview.text):
+                    mapped_sp = bview.map_span(sp)
+                    if mapped_sp is not None:
+                        raw_spans.append(mapped_sp)
+
+    raw_spans.extend(detect_encoded_mirrors(normalized_text, raw_spans))
 
     denylist = _parse_exact_list(settings.VAULT_DENYLIST_EXACT)
     for term in sorted(set(denylist), key=len, reverse=True):

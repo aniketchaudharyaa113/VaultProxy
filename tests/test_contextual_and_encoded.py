@@ -100,8 +100,11 @@ def test_base64_and_url_encoded_secrets_single_level_and_size_limited() -> None:
         assert "[SECRET_" in masked
         assert restore_text(masked, vault) == text
 
-    # Double-encoded secret MUST NOT be recursively decoded (single decoding level limit)
-    assert not any(s.type == "SECRET" for s in run_rule_detectors(f"double: {double_b64_oa}"))
+    # Round 2 Step 2 expanded decoding from 1 level to 2 levels with strict budgets:
+    # double-encoded secret IS detected, while triple-encoded secret MUST NOT be decoded.
+    triple_b64_oa = base64.b64encode(double_b64_oa.encode()).decode()
+    assert any(s.type == "SECRET" for s in run_rule_detectors(f"double: {double_b64_oa}"))
+    assert not any(s.type == "SECRET" for s in run_rule_detectors(f"triple: {triple_b64_oa}"))
 
     # Benign base64 and benign URL encoding MUST NOT be masked
     assert not any(s.type == "SECRET" for s in run_rule_detectors(f"Note {b64_benign}"))
