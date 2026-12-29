@@ -98,6 +98,37 @@ CONNECTION_STRING_REGEX = re.compile(
     re.IGNORECASE,
 )
 
+# Logins embedded inside HTTP/FTP/SSH URLs (bounded user/pass segments for linear time)
+URL_LOGIN_REGEX = re.compile(
+    r"\b(?:https?|ftp|ftps|sftp|ssh):\/\/[^/\s:@\"'<>]{1,128}:[^@\s\"'<>]{1,256}@[^\s\n\r\"'<>]+(?<![.,;:!?)])",
+    re.IGNORECASE,
+)
+
+# Passwords / passphrases / passcodes stated in natural-language sentences
+SENTENCE_PASSWORD_REGEX = re.compile(
+    r"(?i)\b(?:password|passphrase|passcode|passwd|pwd)"
+    r"(?:[ \t]+(?:for|to|of)[ \t]+[A-Za-z0-9_.\-]{1,40})?"
+    r"(?P<sep>[ \t]+(?:is|was|=|:)|[ \t]*[:=]|[ \t]+(?=[0-9]))"
+    r"[ \t]*['\"]?(?P<val>[^\s'\",;<>]{3,128})['\"]?"
+)
+
+_NON_SECRET_PROSE_WORDS = frozenset(
+    {
+        "required", "expired", "reset", "changed", "updated", "weak", "strong",
+        "invalid", "incorrect", "wrong", "empty", "missing", "forgotten",
+        "unknown", "secret", "set", "not", "too", "very", "must", "should",
+        "needs", "need", "being", "been", "still", "always", "never",
+        "encrypted", "hashed", "hidden", "redacted", "masked", "stored",
+        "saved", "shared", "leaked", "compromised", "protected", "secure",
+        "safe", "valid", "optional", "mandatory", "default", "different",
+        "same", "the", "your", "our", "their", "this", "that", "here",
+        "there", "now", "yet", "also", "just", "only", "none", "null",
+        "true", "false", "string", "number", "boolean", "object", "array",
+        "length", "policy", "field", "error", "mismatch", "failed", "ok",
+        "good", "bad", "old", "new", "min", "max",
+    }
+)
+
 # Bearer Authorization Token
 BEARER_TOKEN_REGEX = re.compile(r"(?i)\bBearer\s+([A-Za-z0-9_\-\.]{24,})\b")
 
@@ -579,6 +610,7 @@ def detect_secrets(text: str) -> list[Span]:
         LINEAR_API_KEY_REGEX,
         AZURE_CONN_STRING_REGEX,
         CONNECTION_STRING_REGEX,
+        URL_LOGIN_REGEX,
     )
 
     for regex in direct_patterns:
@@ -624,6 +656,32 @@ def detect_secrets(text: str) -> list[Span]:
 
     # 5. Quoted key/value pairs (JSON/dicts/logs) and JS const/let/var assignments
     spans.extend(_detect_quoted_and_js_secrets(text))
+
+    # 6. Passwords stated in natural-language sentences
+    for match in SENTENCE_PASSWORD_REGEX.finditer(text):
+        raw_val = match.group("val")
+        sep_str = match.group("sep").strip()
+        if _is_code_expression("password", raw_val, sep_str):
+            continue
+        trimmed = raw_val.rstrip(".,;:?")
+        if len(trimmed) < 3:
+            continue
+        low = trimmed.lower()
+        if low in _NON_SECRET_PROSE_WORDS or low in TRIVIAL_CONFIG_VALUES:
+            continue
+        if _PLACEHOLDER_TOKEN_RE.match(trimmed):
+            continue
+        if _is_code_expression("password", trimmed, sep_str):
+            continue
+        spans.append(
+            Span(
+                start=match.start("val"),
+                end=match.start("val") + len(trimmed),
+                type="SECRET",
+                source="rule",
+                score=0.95,
+            )
+        )
 
     return spans
 

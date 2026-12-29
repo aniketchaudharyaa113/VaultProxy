@@ -27,6 +27,7 @@ from vaultproxy.detectors.crypto import (
     detect_crypto_private_keys,
     detect_crypto_wallets,
 )
+from vaultproxy.detectors.dob import detect_dob
 from vaultproxy.detectors.email import EMAIL_REGEX, detect_email
 from vaultproxy.detectors.secrets import detect_secrets
 
@@ -351,6 +352,12 @@ GLOBAL_DETECTORS: tuple[DetectorSpec, ...] = (
         locale="global",
         detect_fn=detect_crypto_private_keys,
         confidence=1.0,
+    ),
+    DetectorSpec(
+        name="DOB",
+        locale="global",
+        detect_fn=detect_dob,
+        confidence=0.95,
     ),
     DetectorSpec(
         name="PASSPORT",

@@ -9,6 +9,7 @@ from importlib.metadata import entry_points
 from vaultproxy.config import settings
 from vaultproxy.detectors import Span
 from vaultproxy.detectors.base import DetectorSpec, parse_locales, run_detector
+from vaultproxy.detectors.encoded import detect_encoded_secrets
 from vaultproxy.detectors.normalize import normalize_for_detection
 from vaultproxy.detectors.packs.au import AU_DETECTORS
 from vaultproxy.detectors.packs.br import BR_DETECTORS
@@ -130,9 +131,16 @@ def run_rule_detectors(text: str, *, locales: str | None = None) -> list[Span]:
     normalized = normalize_for_detection(text)
     normalized_text = normalized.text
 
-    raw_spans: list[Span] = []
-    for spec in get_detectors_for_locales(locales):
-        raw_spans.extend(run_detector(spec, normalized_text))
+    active_specs = get_detectors_for_locales(locales)
+
+    def _run_specs(sample: str) -> list[Span]:
+        found: list[Span] = []
+        for spec in active_specs:
+            found.extend(run_detector(spec, sample))
+        return found
+
+    raw_spans: list[Span] = _run_specs(normalized_text)
+    raw_spans.extend(detect_encoded_secrets(normalized_text, _run_specs))
 
     denylist = _parse_exact_list(settings.VAULT_DENYLIST_EXACT)
     for term in sorted(set(denylist), key=len, reverse=True):
