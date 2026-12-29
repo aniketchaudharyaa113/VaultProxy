@@ -258,3 +258,15 @@ except ValidationError as exc:
         sys.exit(1)
     sys.stderr.write(f"Configuration error: {err_str}\n")
     sys.exit(1)
+
+
+def reload_settings() -> Settings:
+    """Re-read ``Settings`` from the current environment and update ``settings`` in place.
+
+    Preserves the singleton object identity so modules that executed
+    ``from vaultproxy.config import settings`` observe updated values.
+    """
+    fresh = Settings()
+    for field_name in Settings.model_fields:
+        setattr(settings, field_name, getattr(fresh, field_name))
+    return settings

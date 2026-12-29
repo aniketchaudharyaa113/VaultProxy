@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 import httpx
 
 from vaultproxy import __version__
-from vaultproxy.config import build_upstream_url, settings
+from vaultproxy.config import build_upstream_url, reload_settings, settings
 from vaultproxy.masking import MaskingEngine
 from vaultproxy.vault import RequestVault
 from vaultproxy.vision.ocr import VisionError
@@ -719,6 +719,9 @@ def cmd_run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+
+    if args.upstream or args.strict:
+        reload_settings()
 
     try:
         uvicorn.run(
