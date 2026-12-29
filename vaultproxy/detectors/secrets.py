@@ -569,52 +569,84 @@ def detect_secrets(text: str) -> list[Span]:
     .env lines."""
     spans: list[Span] = []
 
-    # 1. Direct Regex Pattern Matching
-    direct_patterns = (
-        AKIA_REGEX,
-        ASIA_REGEX,
-        GHP_REGEX,
-        GITHUB_PAT_REGEX,
-        GITHUB_OTHER_REGEX,
-        GITLAB_PAT_REGEX,
-        JWT_REGEX,
-        OPENAI_REGEX,
-        ANTHROPIC_REGEX,
-        GOOGLE_API_KEY_REGEX,
-        STRIPE_REGEX,
-        STRIPE_WEBHOOK_REGEX,
-        SLACK_TOKEN_REGEX,
-        SLACK_APP_TOKEN_REGEX,
-        SLACK_WEBHOOK_REGEX,
-        DIGITALOCEAN_TOKEN_REGEX,
-        HUGGINGFACE_REGEX,
-        PYPI_TOKEN_REGEX,
-        NPM_TOKEN_REGEX,
-        SENDGRID_REGEX,
-        TWILIO_REGEX,
-        SENTRY_DSN_REGEX,
-        CLOUDFLARE_TOKEN_REGEX,
-        VERCEL_TOKEN_REGEX,
-        GROQ_API_KEY_REGEX,
-        XAI_API_KEY_REGEX,
-        GOOGLE_OAUTH_SECRET_REGEX,
-        GOOGLE_OAUTH_TOKEN_REGEX,
-        DISCORD_BOT_TOKEN_REGEX,
-        TELEGRAM_BOT_TOKEN_REGEX,
-        SHOPIFY_TOKEN_REGEX,
-        DATABRICKS_PAT_REGEX,
-        SUPABASE_PAT_REGEX,
-        SUPABASE_SECRET_REGEX,
-        NOTION_TOKEN_REGEX,
-        REPLICATE_TOKEN_REGEX,
-        LINEAR_API_KEY_REGEX,
-        AZURE_CONN_STRING_REGEX,
-        CONNECTION_STRING_REGEX,
-        URL_LOGIN_REGEX,
+    # 1. Direct Regex Pattern Matching with exact literal pre-filters
+    # (100% equivalent to running every regex unconditionally, but avoids ~40 full
+    # scans when the required prefix characters are absent).
+    has_colon = ":" in text
+    has_eq = "=" in text
+    has_sep = has_colon or has_eq
+    has_scheme = has_colon and "://" in text
+
+    direct_patterns: tuple[tuple[tuple[str, ...], re.Pattern[str]], ...] = (
+        (("AKIA",), AKIA_REGEX),
+        (("ASIA",), ASIA_REGEX),
+        (("ghp_",), GHP_REGEX),
+        (("github_pat_",), GITHUB_PAT_REGEX),
+        (("gho_", "ghs_", "ghu_", "ghr_"), GITHUB_OTHER_REGEX),
+        (("glpat-",), GITLAB_PAT_REGEX),
+        (("eyJ",), JWT_REGEX),
+        (("sk-",), OPENAI_REGEX),
+        (("sk-ant-",), ANTHROPIC_REGEX),
+        (("AIza",), GOOGLE_API_KEY_REGEX),
+        (("sk_live_", "sk_test_", "rk_live_", "rk_test_"), STRIPE_REGEX),
+        (("whsec_",), STRIPE_WEBHOOK_REGEX),
+        (("xox",), SLACK_TOKEN_REGEX),
+        (("xapp-",), SLACK_APP_TOKEN_REGEX),
+        (("hooks.slack.com",), SLACK_WEBHOOK_REGEX),
+        (("dop_v1_",), DIGITALOCEAN_TOKEN_REGEX),
+        (("hf_",), HUGGINGFACE_REGEX),
+        (("pypi-AgEIcHlwaS5vcmc",), PYPI_TOKEN_REGEX),
+        (("npm_",), NPM_TOKEN_REGEX),
+        (("SG.",), SENDGRID_REGEX),
+        (("SK",), TWILIO_REGEX),
+        (("https://",), SENTRY_DSN_REGEX),
+        (("cfk_", "cfut_", "cfat_"), CLOUDFLARE_TOKEN_REGEX),
+        (("vcp_", "vca_"), VERCEL_TOKEN_REGEX),
+        (("gsk_",), GROQ_API_KEY_REGEX),
+        (("xai-",), XAI_API_KEY_REGEX),
+        (("GOCSPX-",), GOOGLE_OAUTH_SECRET_REGEX),
+        (("ya29.",), GOOGLE_OAUTH_TOKEN_REGEX),
+        (("M", "N"), DISCORD_BOT_TOKEN_REGEX),
+        ((":",), TELEGRAM_BOT_TOKEN_REGEX),
+        (("shp",), SHOPIFY_TOKEN_REGEX),
+        (("dapi",), DATABRICKS_PAT_REGEX),
+        (("sbp_",), SUPABASE_PAT_REGEX),
+        (("sb_secret_",), SUPABASE_SECRET_REGEX),
+        (("ntn_", "secret_"), NOTION_TOKEN_REGEX),
+        (("r8_",), REPLICATE_TOKEN_REGEX),
+        (("lin_api_",), LINEAR_API_KEY_REGEX),
     )
 
-    for regex in direct_patterns:
-        for match in regex.finditer(text):
+    for prefixes, regex in direct_patterns:
+        if any(p in text for p in prefixes):
+            for match in regex.finditer(text):
+                spans.append(
+                    Span(
+                        start=match.start(),
+                        end=match.end(),
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
+
+    text_lower: str | None = None
+    if has_eq:
+        text_lower = text.lower()
+        if "accountkey=" in text_lower:
+            for match in AZURE_CONN_STRING_REGEX.finditer(text):
+                spans.append(
+                    Span(
+                        start=match.start(),
+                        end=match.end(),
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
+
+    if has_scheme:
+        for match in CONNECTION_STRING_REGEX.finditer(text):
             spans.append(
                 Span(
                     start=match.start(),
@@ -624,64 +656,87 @@ def detect_secrets(text: str) -> list[Span]:
                     score=1.0,
                 )
             )
+        if "@" in text:
+            for match in URL_LOGIN_REGEX.finditer(text):
+                spans.append(
+                    Span(
+                        start=match.start(),
+                        end=match.end(),
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
 
     spans.extend(_detect_pem_private_keys(text))
 
     # 2. Bearer Authorization Tokens (mask token part only)
-    for match in BEARER_TOKEN_REGEX.finditer(text):
-        spans.append(
-            Span(
-                start=match.start(1),
-                end=match.end(1),
-                type="SECRET",
-                source="rule",
-                score=1.0,
-            )
-        )
+    if " " in text or "\t" in text or "\n" in text:
+        if text_lower is None:
+            text_lower = text.lower()
+        if "bearer" in text_lower:
+            for match in BEARER_TOKEN_REGEX.finditer(text):
+                spans.append(
+                    Span(
+                        start=match.start(1),
+                        end=match.end(1),
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
 
     # 3. AWS Secret Access Key patterns (mask key value only)
-    for match in AWS_SECRET_KEY_REGEX.finditer(text):
-        spans.append(
-            Span(
-                start=match.start(1),
-                end=match.end(1),
-                type="SECRET",
-                source="rule",
-                score=1.0,
-            )
-        )
+    if has_sep:
+        if text_lower is None:
+            text_lower = text.lower()
+        if "secret" in text_lower:
+            for match in AWS_SECRET_KEY_REGEX.finditer(text):
+                spans.append(
+                    Span(
+                        start=match.start(1),
+                        end=match.end(1),
+                        type="SECRET",
+                        source="rule",
+                        score=1.0,
+                    )
+                )
 
-    # 4. Environment Variables / Config Line Secrets
-    spans.extend(_detect_env_line_secrets(text))
+        # 4. Environment Variables / Config Line Secrets
+        spans.extend(_detect_env_line_secrets(text))
 
-    # 5. Quoted key/value pairs (JSON/dicts/logs) and JS const/let/var assignments
-    spans.extend(_detect_quoted_and_js_secrets(text))
+        # 5. Quoted key/value pairs (JSON/dicts/logs) and JS const/let/var assignments
+        spans.extend(_detect_quoted_and_js_secrets(text))
 
     # 6. Passwords stated in natural-language sentences
-    for match in SENTENCE_PASSWORD_REGEX.finditer(text):
-        raw_val = match.group("val")
-        sep_str = match.group("sep").strip()
-        if _is_code_expression("password", raw_val, sep_str):
-            continue
-        trimmed = raw_val.rstrip(".,;:?")
-        if len(trimmed) < 3:
-            continue
-        low = trimmed.lower()
-        if low in _NON_SECRET_PROSE_WORDS or low in TRIVIAL_CONFIG_VALUES:
-            continue
-        if _PLACEHOLDER_TOKEN_RE.match(trimmed):
-            continue
-        if _is_code_expression("password", trimmed, sep_str):
-            continue
-        spans.append(
-            Span(
-                start=match.start("val"),
-                end=match.start("val") + len(trimmed),
-                type="SECRET",
-                source="rule",
-                score=0.95,
-            )
-        )
+    if has_sep or " " in text or "\t" in text:
+        if text_lower is None:
+            text_lower = text.lower()
+        if "pass" in text_lower or "pwd" in text_lower:
+            for match in SENTENCE_PASSWORD_REGEX.finditer(text):
+                raw_val = match.group("val")
+                sep_str = match.group("sep").strip()
+                if _is_code_expression("password", raw_val, sep_str):
+                    continue
+                trimmed = raw_val.rstrip(".,;:?")
+                if len(trimmed) < 3:
+                    continue
+                low = trimmed.lower()
+                if low in _NON_SECRET_PROSE_WORDS or low in TRIVIAL_CONFIG_VALUES:
+                    continue
+                if _PLACEHOLDER_TOKEN_RE.match(trimmed):
+                    continue
+                if _is_code_expression("password", trimmed, sep_str):
+                    continue
+                spans.append(
+                    Span(
+                        start=match.start("val"),
+                        end=match.start("val") + len(trimmed),
+                        type="SECRET",
+                        source="rule",
+                        score=0.95,
+                    )
+                )
 
     return spans
 

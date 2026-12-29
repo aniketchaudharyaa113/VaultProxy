@@ -109,25 +109,30 @@ def _validate_btc_bech32(raw: str) -> bool:
 def detect_crypto_wallets(text: str) -> list[Span]:
     """Detect Bitcoin, Ethereum, and context-gated Solana wallet addresses."""
     spans: list[Span] = []
+    low = text.lower()
 
-    for m in BTC_LEGACY_RE.finditer(text):
-        payload = _b58check_decode(m.group(0))
-        if payload is not None and len(payload) == 21 and payload[0] in (0x00, 0x05):
-            spans.append(Span(m.start(), m.end(), "CRYPTO_WALLET", "rule", 1.0))
+    if "1" in text or "3" in text:
+        for m in BTC_LEGACY_RE.finditer(text):
+            payload = _b58check_decode(m.group(0))
+            if payload is not None and len(payload) == 21 and payload[0] in (0x00, 0x05):
+                spans.append(Span(m.start(), m.end(), "CRYPTO_WALLET", "rule", 1.0))
 
-    for m in BTC_BECH32_RE.finditer(text):
-        if _validate_btc_bech32(m.group(0)):
-            spans.append(Span(m.start(), m.end(), "CRYPTO_WALLET", "rule", 1.0))
+    if "bc1" in low:
+        for m in BTC_BECH32_RE.finditer(text):
+            if _validate_btc_bech32(m.group(0)):
+                spans.append(Span(m.start(), m.end(), "CRYPTO_WALLET", "rule", 1.0))
 
-    for m in ETH_ADDRESS_RE.finditer(text):
-        spans.append(Span(m.start(), m.end(), "CRYPTO_WALLET", "rule", 0.95))
+    if "0x" in text:
+        for m in ETH_ADDRESS_RE.finditer(text):
+            spans.append(Span(m.start(), m.end(), "CRYPTO_WALLET", "rule", 0.95))
 
-    for m in SOL_ADDR_RE.finditer(text):
-        if not has_context_word(text, m.start(), m.end(), _SOL_ADDR_CTX, (32, 16)):
-            continue
-        raw = _b58decode(m.group(0))
-        if raw is not None and len(raw) == 32:
-            spans.append(Span(m.start(), m.end(), "CRYPTO_WALLET", "rule", 0.9))
+    if any(cue in low for cue in _SOL_ADDR_CTX):
+        for m in SOL_ADDR_RE.finditer(text):
+            if not has_context_word(text, m.start(), m.end(), _SOL_ADDR_CTX, (32, 16)):
+                continue
+            raw = _b58decode(m.group(0))
+            if raw is not None and len(raw) == 32:
+                spans.append(Span(m.start(), m.end(), "CRYPTO_WALLET", "rule", 0.9))
 
     return spans
 
@@ -135,28 +140,33 @@ def detect_crypto_wallets(text: str) -> list[Span]:
 def detect_crypto_private_keys(text: str) -> list[Span]:
     """Detect Bitcoin WIF, Ethereum 0x/contextual 64-hex, and contextual Solana private keys."""
     spans: list[Span] = []
+    low = text.lower()
 
-    for m in BTC_WIF_RE.finditer(text):
-        payload = _b58check_decode(m.group(0))
-        if (
-            payload is not None
-            and payload[0] == 0x80
-            and (len(payload) == 33 or (len(payload) == 34 and payload[-1] == 0x01))
-        ):
-            spans.append(Span(m.start(), m.end(), "SECRET", "rule", 1.0))
+    if "5" in text or "K" in text or "L" in text:
+        for m in BTC_WIF_RE.finditer(text):
+            payload = _b58check_decode(m.group(0))
+            if (
+                payload is not None
+                and payload[0] == 0x80
+                and (len(payload) == 33 or (len(payload) == 34 and payload[-1] == 0x01))
+            ):
+                spans.append(Span(m.start(), m.end(), "SECRET", "rule", 1.0))
 
-    for m in ETH_PRIVKEY_0X_RE.finditer(text):
-        spans.append(Span(m.start(), m.end(), "SECRET", "rule", 0.95))
-
-    for m in BARE_HEX64_RE.finditer(text):
-        if has_context_word(text, m.start(), m.end(), _HEX_PRIV_CTX, (32, 16)):
-            spans.append(Span(m.start(), m.end(), "SECRET", "rule", 0.9))
-
-    for m in SOL_PRIV_RE.finditer(text):
-        if not has_context_word(text, m.start(), m.end(), _SOL_PRIV_CTX, (32, 16)):
-            continue
-        raw = _b58decode(m.group(0))
-        if raw is not None and len(raw) == 64:
+    if "0x" in text:
+        for m in ETH_PRIVKEY_0X_RE.finditer(text):
             spans.append(Span(m.start(), m.end(), "SECRET", "rule", 0.95))
+
+    if any(cue in low for cue in _HEX_PRIV_CTX):
+        for m in BARE_HEX64_RE.finditer(text):
+            if has_context_word(text, m.start(), m.end(), _HEX_PRIV_CTX, (32, 16)):
+                spans.append(Span(m.start(), m.end(), "SECRET", "rule", 0.9))
+
+    if any(cue in low for cue in _SOL_PRIV_CTX):
+        for m in SOL_PRIV_RE.finditer(text):
+            if not has_context_word(text, m.start(), m.end(), _SOL_PRIV_CTX, (32, 16)):
+                continue
+            raw = _b58decode(m.group(0))
+            if raw is not None and len(raw) == 64:
+                spans.append(Span(m.start(), m.end(), "SECRET", "rule", 0.95))
 
     return spans

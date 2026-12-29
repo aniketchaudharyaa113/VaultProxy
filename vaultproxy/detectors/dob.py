@@ -59,6 +59,9 @@ def _is_valid_birth_date(year: int, month: int, day: int) -> bool:
 
 def detect_dob(text: str) -> list[Span]:
     """Detect dates of birth preceded by an explicit DOB / birth-date / born cue."""
+    low = text.lower()
+    if not any(cue in low for cue in ("dob", "d.o.b", "birth", "born")):
+        return []
     spans: list[Span] = []
 
     for m in _DOB_ISO_RE.finditer(text):
