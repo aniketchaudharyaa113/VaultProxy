@@ -9,8 +9,7 @@ VaultProxy operates under two primary environment profiles configured by `VAULT_
 The SLM layer is controlled by `GEMMA_BACKEND`:
 - `off` (default): Only deterministic rule detectors run. Zero external calls or model overhead.
 - `ollama`: Uses a local Ollama instance at `OLLAMA_URL` with `GEMMA_MODEL`.
-- `gemini`: Uses Google Gemini API with `GEMINI_API_KEY`.
-Any unsupported or unknown backend value produces a clear error listing the allowed values without tracebacks.
+Any unsupported backend (including the removed `gemini` SLM backend, which sent unmasked text remotely) produces a clear error pointing to `ollama` or `off` without tracebacks. Gemini remains supported as an ordinary upstream provider via `UPSTREAM_BASE_URL`.
 
 ## Advanced Limits & SLM Chunking
 
@@ -28,7 +27,7 @@ When a request payload contains text exceeding the maximum input size (24,000 ch
    The proxy falls back to degraded mode (`degraded=true` in `X-Vault-Report`). Rule-based regex detectors continue scanning the full text, but SLM inspection is truncated after the 4th chunk.
 
 ## `/readyz` SLM Probe Cache TTL
-When `GEMMA_BACKEND` is `ollama` or `gemini`, `/readyz` calls `check_slm_readiness()`, which caches the reachability probe result for at most **10 seconds** to avoid spamming local Ollama or upstream APIs. If the circuit breaker transitions to `OPEN`, `/readyz` immediately reports `not_ready` (in `STRICT_MODE=true`) or `degraded` (in `STRICT_MODE=false`) without waiting for the cache TTL.
+When `GEMMA_BACKEND` is `ollama`, `/readyz` calls `check_slm_readiness()`, which caches the reachability probe result for at most **10 seconds** to avoid spamming local Ollama. If the circuit breaker transitions to `OPEN`, `/readyz` immediately reports `not_ready` (in `STRICT_MODE=true`) or `degraded` (in `STRICT_MODE=false`) without waiting for the cache TTL.
 
 ## Exact Allowlist & Denylist
 - `VAULT_ALLOWLIST_EXACT` (default `""`): Comma-separated exact literal strings skipped from deterministic rule masking (useful for known public placeholders).

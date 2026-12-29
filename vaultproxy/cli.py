@@ -160,7 +160,7 @@ UPSTREAM_BASE_URL=https://api.openai.com/v1
 # Upstream API key (passed to upstream in Authorization: Bearer header)
 UPSTREAM_API_KEY=
 
-# SLM (Small Language Model) backend for contextual NER: off (default), ollama, gemini
+# SLM (Small Language Model) backend for contextual NER: off (default), ollama (local only)
 GEMMA_BACKEND=off
 GEMMA_MODEL=gemma2:2b
 
@@ -734,16 +734,13 @@ async def run_doctor(port: int = 8000) -> int:
                 "(Fix hint: start Ollama or set GEMMA_BACKEND=off)"
             )
     elif backend == "gemini":
-        if settings.GEMINI_API_KEY:
-            print(f"{_tag('PASS')} GEMINI_API_KEY configured (value withheld)")
-        else:
-            print(
-                f"{_tag('FAIL')} GEMINI_API_KEY not configured for GEMMA_BACKEND=gemini "
-                "(Fix hint: set GEMINI_API_KEY or switch GEMMA_BACKEND=off)"
-            )
-            all_ok = False
+        print(
+            f"{_tag('FAIL')} GEMMA_BACKEND=gemini has been removed because it sent unmasked text to Google. "
+            "(Fix hint: switch GEMMA_BACKEND=ollama for local NER or GEMMA_BACKEND=off)"
+        )
+        all_ok = False
     else:
-        print(f"{_tag('FAIL')} Unknown GEMMA_BACKEND: {backend} (allowed: off, ollama, gemini)")
+        print(f"{_tag('FAIL')} Unknown GEMMA_BACKEND: {backend} (allowed: off, ollama)")
         all_ok = False
 
     # 7. Vision subsystem status

@@ -53,7 +53,7 @@ When apps, agents, and developers call cloud LLMs, sensitive data leaks easily t
 
 **VaultProxy** (`0.3.5`) is a local-first privacy proxy written in Python (`FastAPI`), packaged with:
 1. **An OpenAI-compatible HTTP proxy** (`vaultproxy run`) covering `/v1/chat/completions`, `/v1/responses`, Anthropic `/v1/messages`, and Azure OpenAI deployment pass-through routes (the last three are tested with mocked upstreams).
-2. **A modular detector engine** with Unicode normalization, checksum/context validators, **11 locale packs**, optional **Gemma SLM** (via Ollama or Gemini API), optional **Presidio** backend, and Python entry-point plugin discovery.
+2. **A modular detector engine** with Unicode normalization, checksum/context validators, **11 locale packs**, optional local **Gemma SLM** (via Ollama), optional **Presidio** backend, and Python entry-point plugin discovery.
 3. **Antardhan Vision** (optional `[vision,pdf]` extras): local OCR, typed redaction boxes, QR code and 1D/PDF417 barcode scanning/blocking, prompt-injection keyword checks, signature-label redaction, PDF inspection, and re-OCR self-verification on detected items.
 4. **A Python library** (`mask`, `restore`, `mask_image`) and **CLI / pre-commit scanner** (`vaultproxy check`, `vaultproxy scan`, `vaultproxy doctor`, `vaultproxy init`).
 5. **A local `/demo` Workbench** backed by a mock upstream so anyone can inspect raw vs. masked payloads before sending anything to a real provider.
@@ -90,7 +90,7 @@ flowchart TD
 
 1. **Auth, limits, and allowlist inspection (`vaultproxy/server.py`, `vaultproxy/content_inspector.py`):** enforces client bearer auth (required in `VAULT_PROFILE=production`), body-size limit (`MAX_BODY_BYTES`), and concurrency cap (`MAX_CONCURRENT_REQUESTS`). Every request content part — including `messages`, `input`, `system`, `tool_result`, and `function_call_output.output` — is checked against an allowlist. Unknown/uninspectable parts are blocked in `production` / `NON_TEXT_POLICY=block` / `STRICT_MODE=true` or flagged `degraded=true` with `X-Vault-Warning`.
 2. **Unicode normalization (`vaultproxy/detectors/normalize.py`):** strips zero-width format characters, folds full-width/NFKC characters and Unicode digits, normalizes NBSP, and maps guarded Cyrillic/Greek lookalikes **for detection only**, keeping an offset map so masking replaces the exact original characters.
-3. **Rule detectors, plugins & optional layers (`vaultproxy/detectors/registry.py`, `vaultproxy/gemma_layer.py`, `vaultproxy/detectors/presidio_backend.py`):** runs active `VAULT_LOCALES` packs plus any installed `vaultproxy.detectors` entry-point plugins, `VAULT_DENYLIST_EXACT` / `VAULT_ALLOWLIST_EXACT`, optional Presidio (`PRESIDIO_ENABLED=true`), and optional Gemma SLM (`GEMMA_BACKEND=ollama|gemini`) for unstructured names and addresses.
+3. **Rule detectors, plugins & optional layers (`vaultproxy/detectors/registry.py`, `vaultproxy/gemma_layer.py`, `vaultproxy/detectors/presidio_backend.py`):** runs active `VAULT_LOCALES` packs plus any installed `vaultproxy.detectors` entry-point plugins, `VAULT_DENYLIST_EXACT` / `VAULT_ALLOWLIST_EXACT`, optional Presidio (`PRESIDIO_ENABLED=true`), and optional local Gemma SLM (`GEMMA_BACKEND=ollama`) for unstructured names and addresses.
 4. **Antardhan Vision for images & PDFs (`vaultproxy/vision/`):** when `VISION_ENABLED=true`, images and PDFs are processed off the event loop (bounded by `VISION_CONCURRENCY_LIMIT`) via local OCR (`rapidocr` default; optional `tesseract` / `easyocr`), OCR-only glued-label/gap recovery, label-based `NAME`/`DOB`/`ADDRESS` detection, signature-stroke redaction, opt-in face redaction, QR/barcode decoding (`VISION_QR_POLICY`), prompt-injection keyword checks, and re-OCR self-verification on detected items.
 5. **Non-overlapping merge & ephemeral vault (`vaultproxy/merge.py`, `vaultproxy/vault.py`):** overlapping spans (e.g., rule + SLM) are merged deterministically so every covered character is masked. The proxy pre-scans the request to reserve existing `[TYPE_N]`-like literals so generated placeholders do not collide with user text. Vaults live only in memory for a single HTTP request.
 6. **Upstream forwarding & prompt instruction (`vaultproxy/server.py`):** sends the masked payload to `UPSTREAM_BASE_URL` (replacing client auth with `UPSTREAM_API_KEY` when configured) and adds a short instruction telling the model to preserve `[TYPE_N]` placeholders. Client-supplied Anthropic `thinking` / `redacted_thinking` blocks fail closed if rule detectors match raw sensitive data inside them.
@@ -129,7 +129,7 @@ VaultProxy/
 │   ├── restore.py              # Single-pass JSON & incremental-UTF-8 SSE stream restorer
 │   ├── merge.py                # Deterministic non-overlapping span merger
 │   ├── vault.py                # Per-request ephemeral token vault ([TYPE_N])
-│   ├── gemma_layer.py          # Optional Ollama / Gemini SLM entity extraction
+│   ├── gemma_layer.py          # Optional local Ollama SLM entity extraction
 │   ├── config.py               # Pydantic Settings (validated against README Section 6)
 │   ├── api.py                  # Public Python library: mask(), restore(), mask_image()
 │   ├── cli.py                  # CLI: run, init, doctor, check, scan, version
@@ -669,13 +669,13 @@ PYTHONPATH=. python tests/test_leak_scenarios.py
 | `UPSTREAM_API_KEY` | `""` | Upstream API key header forwarded by the proxy |
 | `VAULT_PROFILE` | `development` | Operating profile (`development` or `production`) |
 | `VAULT_AUTH_TOKEN` | `""` | Client bearer auth token (required in production, >= 24 chars) |
-| `GEMMA_BACKEND` | `off` | SLM detection backend (`off`, `ollama`, or `gemini`) |
+| `GEMMA_BACKEND` | `off` | Local SLM detection backend (`off` or `ollama`; `gemini` removed) |
 | `STRICT_MODE` | `False` | Fail-closed mode (HTTP 503 on inspection/SLM failures) |
 | `DEMO_MODE` | `False` | Enables `/demo/*` Workbench endpoints (refused in production) |
 | `OLLAMA_URL` | `http://localhost:11434` | Ollama service base URL |
 | `GEMMA_MODEL` | `gemma4:e2b` | Model identifier used for SLM detection |
 | `GEMMA_AUTODISCOVER` | `False` | Auto-discover first available Ollama model if configured model is missing |
-| `GEMINI_API_KEY` | `""` | Google Gemini API key when `GEMMA_BACKEND=gemini` |
+| `GEMINI_API_KEY` | `""` | Deprecated and unused (remote `GEMMA_BACKEND=gemini` removed; use `UPSTREAM_API_KEY` for Gemini upstream) |
 | `GEMMA_TIMEOUT_SECONDS` | `8.0` | Timeout in seconds for an individual SLM call |
 | `GEMMA_QUEUE_TIMEOUT_SECONDS` | `2.0` | Max queue wait time in seconds for an SLM slot |
 | `GEMMA_CONCURRENCY_LIMIT` | `4` | Maximum concurrent SLM inference requests |

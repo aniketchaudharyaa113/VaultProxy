@@ -10,7 +10,7 @@ VaultProxy is a local privacy proxy designed to reduce the risk of accidental PI
 - **Uninspectable Content Allowlist**: One shared inspector (`vaultproxy/content_inspector.py`) blocks audio, binary files, non-inline references, and unknown content part `type` values under `STRICT_MODE=true` or `NON_TEXT_POLICY=block` (default in production), or omits them with `degraded=true` and `X-Vault-Warning` in non-strict `allow` mode.
 - **Unicode Obfuscation**: Normalization for detection only (with offset map back to original characters) covers zero-width/invisible `Cf` chars, full-width ASCII, NBSP/Unicode spaces, Unicode `Nd` digits, and guarded Cyrillic/Greek homoglyphs.
 - **QR Code Inspection & Restriction**: Heuristic URL/redirect/nested/prompt-injection/sensitive-data flagging and `VISION_QR_POLICY` (`redact`, `block_suspicious`, or `block`), keeping raw QR payloads out of logs and `X-Vault-Report`.
-- **Unstructured Names & Addresses**: Optional local SLM (Gemma via Ollama or Gemini API) layer; defaults to `off`.
+- **Unstructured Names & Addresses**: Optional local SLM (Gemma via local Ollama) layer; defaults to `off`. Remote SLM backends are not supported.
 - **Log Hygiene & Restoration**: Raw sensitive values are omitted from application logs and `X-Vault-Report`; SSE stream and JSON responses restore `[TYPE_N]` tokens back to the client.
 
 ---

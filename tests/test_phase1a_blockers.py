@@ -258,8 +258,8 @@ def test_b11_retention_only_in_demo_mode():
 # ============================================================================
 # B12 Key in logs: Gemini API key in header, not in URL or logged exception
 # ============================================================================
-def test_b12_gemini_key_not_in_logs_or_url(caplog):
-    """B12: Gemini key sent in x-goog-api-key header, not in URL; never logged."""
+def test_b12_upstream_key_not_in_logs_or_url(caplog):
+    """B12: Upstream API key sent in Authorization header (not URL), never logged; Gemini SLM backend removed."""
     from vaultproxy.gemma_layer import circuit_breaker
 
     circuit_breaker.state = "CLOSED"
@@ -270,31 +270,49 @@ def test_b12_gemini_key_not_in_logs_or_url(caplog):
 
         fake_key = "AI" + "zaSyFakeKey1234567890SecretKeyToHide"
 
-        with patch.object(settings, "GEMMA_BACKEND", "gemini"), \
-             patch.object(settings, "GEMINI_API_KEY", fake_key), \
-             patch.object(settings, "STRICT_MODE", False), \
-             caplog.at_level(logging.DEBUG):
+        # 1. GEMMA_BACKEND=gemini must refuse without sending any request or key
+        with (
+            patch.object(settings, "GEMMA_BACKEND", "gemini"),
+            patch.object(settings, "GEMINI_API_KEY", fake_key),
+            patch.object(settings, "STRICT_MODE", False),
+            patch("httpx.AsyncClient.post") as mock_post,
+            caplog.at_level(logging.DEBUG),
+        ):
+            spans, degraded, used = await run_gemma_detection("some text")
+            assert spans == [] and degraded is True and used is False
+            assert mock_post.call_count == 0
+            for record in caplog.records:
+                assert fake_key not in record.getMessage()
 
-            # Mock post to capture requested URL and headers
-            captured_request = {}
+        # 2. Gemini as ordinary upstream keeps UPSTREAM_API_KEY in header only, never URL/logs
+        captured_request: dict = {}
 
-            async def fake_post(url, *args, **kwargs):
-                captured_request["url"] = str(url)
-                captured_request["headers"] = kwargs.get("headers", {})
-                raise httpx.ConnectError(f"Connection failed to {url}")
+        async def fake_send(req: httpx.Request, *args, **kwargs):
+            captured_request["url"] = str(req.url)
+            captured_request["headers"] = dict(req.headers)
+            raise httpx.ConnectError(f"Connection failed to {req.url}")
 
-            with patch("httpx.AsyncClient.post", side_effect=fake_post):
-                await run_gemma_detection("some text")
+        from fastapi.testclient import TestClient
 
-                # Check that fake_key was NOT in the URL
-                assert "key=" not in captured_request.get("url", "")
-                assert fake_key not in captured_request.get("url", "")
-                # Check that header contained the key
-                assert captured_request.get("headers", {}).get("x-goog-api-key") == fake_key
+        from vaultproxy.server import app
 
-                # Check caplog that fake_key was NEVER logged at any log level
-                for record in caplog.records:
-                    assert fake_key not in record.getMessage()
+        client = TestClient(app)
+        with (
+            patch.object(settings, "GEMMA_BACKEND", "off"),
+            patch.object(settings, "UPSTREAM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
+            patch.object(settings, "UPSTREAM_API_KEY", fake_key),
+            patch("httpx.AsyncClient.send", side_effect=fake_send),
+            caplog.at_level(logging.DEBUG),
+        ):
+            client.post(
+                "/v1/chat/completions",
+                json={"model": "gemini-2.5-flash", "messages": [{"role": "user", "content": "hi"}]},
+            )
+            assert "key=" not in captured_request.get("url", "")
+            assert fake_key not in captured_request.get("url", "")
+            assert captured_request.get("headers", {}).get("authorization") == f"Bearer {fake_key}"
+            for record in caplog.records:
+                assert fake_key not in record.getMessage()
 
     try:
         asyncio.run(_run())

@@ -149,8 +149,6 @@ async def demo_status(request: Request) -> dict[str, Any]:
         except (httpx.HTTPError, json.JSONDecodeError, ValueError, KeyError, TypeError) as exc:
             logger.debug("Demo Ollama status check failed (%s)", type(exc).__name__)
             reachable = False
-    elif backend == "gemini":
-        reachable = bool(settings.GEMINI_API_KEY)
     else:
         reachable = False
 

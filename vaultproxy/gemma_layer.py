@@ -151,15 +151,10 @@ async def check_slm_readiness() -> tuple[bool, str | None]:
         _last_probe_model = None
         return False, None
 
-    elif backend == "gemini":
-        if not settings.GEMINI_API_KEY:
-            _last_probe_ok = False
-            _last_probe_model = None
-            return False, None
-        _last_probe_ok = True
-        _last_probe_model = settings.GEMMA_MODEL
-        LAST_SLM_MODEL_NAME = settings.GEMMA_MODEL
-        return True, _last_probe_model
+    if backend == "gemini":
+        _last_probe_ok = False
+        _last_probe_model = None
+        return False, None
 
     _last_probe_ok = False
     _last_probe_model = None
@@ -265,6 +260,15 @@ async def run_gemma_detection(text: str) -> tuple[list[Span], bool, bool]:
     backend = settings.GEMMA_BACKEND.lower()
     if backend == "off":
         return [], False, False
+    if backend == "gemini":
+        msg = (
+            "GEMMA_BACKEND='gemini' has been removed because it sent unmasked text to Google. "
+            "Use GEMMA_BACKEND='ollama' (local) or 'off'."
+        )
+        logger.error(msg)
+        if settings.STRICT_MODE:
+            raise GemmaLayerError(msg)
+        return [], True, False
 
     if not circuit_breaker.allow_request():
         logger.warning("Circuit breaker is OPEN.")
@@ -346,44 +350,6 @@ async def run_gemma_detection(text: str) -> tuple[list[Span], bool, bool]:
 
                 if not valid_parse:
                     raise ValueError("Unparseable or schema-violating JSON from SLM.")
-
-                LAST_SLM_MODEL_NAME = model_to_use
-                LAST_SLM_LATENCY_MS = (time.perf_counter() - t0) * 1000
-                circuit_breaker.record_success()
-                return spans, False, True
-
-            elif backend == "gemini":
-                model_to_use = settings.GEMMA_MODEL
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_to_use}:generateContent"
-                headers = {"x-goog-api-key": settings.GEMINI_API_KEY}
-                payload = {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "temperature": settings.GEMMA_TEMPERATURE,
-                        "maxOutputTokens": settings.GEMMA_MAX_TOKENS,
-                        "responseMimeType": "application/json",
-                    },
-                }
-                resp = await client.post(url, headers=headers, json=payload)
-                resp.raise_for_status()
-                res_data = resp.json()
-                candidates = res_data.get("candidates")
-                if not isinstance(candidates, list) or not candidates:
-                    raise ValueError("Gemini SLM response returned no candidates.")
-                first_cand = candidates[0] if isinstance(candidates[0], dict) else {}
-                parts = first_cand.get("content", {}).get("parts")
-                if not isinstance(parts, list) or not parts:
-                    raise ValueError("Gemini SLM response returned no content parts.")
-                raw_json = parts[0].get("text", "") if isinstance(parts[0], dict) else ""
-                src_label = get_source_label(model_to_use)
-                spans, valid_parse = parse_gemma_json(
-                    raw_json, text, source_label=src_label
-                )
-
-                if not valid_parse:
-                    raise ValueError(
-                        "Unparseable or schema-violating JSON from Gemini SLM."
-                    )
 
                 LAST_SLM_MODEL_NAME = model_to_use
                 LAST_SLM_LATENCY_MS = (time.perf_counter() - t0) * 1000

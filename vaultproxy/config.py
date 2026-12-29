@@ -118,8 +118,14 @@ class Settings(BaseSettings):
     @field_validator("GEMMA_BACKEND")
     @classmethod
     def validate_gemma_backend(cls, v: str) -> str:
-        valid_backends = {"off", "ollama", "gemini"}
         v_lower = v.lower()
+        if v_lower == "gemini":
+            raise ValueError(
+                "GEMMA_BACKEND='gemini' has been removed because it sent unmasked text to Google. "
+                "Use GEMMA_BACKEND='ollama' (local) or 'off'. "
+                "Gemini remains supported as an ordinary UPSTREAM_BASE_URL provider."
+            )
+        valid_backends = {"off", "ollama"}
         if v_lower not in valid_backends:
             allowed = ", ".join(sorted(valid_backends))
             raise ValueError(
@@ -220,10 +226,17 @@ try:
     settings = Settings()
 except ValidationError as exc:
     err_str = str(exc)
+    if "GEMMA_BACKEND='gemini' has been removed" in err_str:
+        sys.stderr.write(
+            "Configuration error: GEMMA_BACKEND='gemini' has been removed because it sent unmasked text to Google. "
+            "Fix: set GEMMA_BACKEND=ollama (local) or GEMMA_BACKEND=off. "
+            "To use Gemini as your LLM provider, set UPSTREAM_BASE_URL to Gemini's OpenAI-compatible endpoint.\n"
+        )
+        sys.exit(1)
     if "Invalid GEMMA_BACKEND" in err_str:
         backend_val = os.getenv("GEMMA_BACKEND", "")
         sys.stderr.write(
-            f"Configuration error: Invalid GEMMA_BACKEND '{backend_val}'. Allowed values are: off, ollama, gemini.\n"
+            f"Configuration error: Invalid GEMMA_BACKEND '{backend_val}'. Allowed values are: off, ollama.\n"
         )
         sys.exit(1)
     if "Invalid VISION_OCR_BACKEND" in err_str:
