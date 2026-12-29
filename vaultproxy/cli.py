@@ -127,7 +127,39 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="Output results in JSON format"
     )
 
-    # 6. version
+    # 6. wrap
+    wrap_parser = subparsers.add_parser(
+        "wrap",
+        help="Start VaultProxy locally, run a coding agent pointed at it, and clean up on exit",
+    )
+    wrap_parser.add_argument(
+        "agent",
+        choices=("claude", "claude-code", "codex"),
+        help="Agent CLI to wrap (claude, claude-code, or codex)",
+    )
+    wrap_parser.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="Local proxy port (default: 0 for an ephemeral free port)",
+    )
+    wrap_parser.add_argument(
+        "--upstream",
+        default=None,
+        help="Override UPSTREAM_BASE_URL for the wrapped session",
+    )
+    wrap_parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Enable STRICT_MODE for the wrapped session",
+    )
+    wrap_parser.add_argument(
+        "agent_args",
+        nargs=argparse.REMAINDER,
+        help="Arguments passed through to the agent CLI (use -- before flags)",
+    )
+
+    # 7. version
     subparsers.add_parser("version", help="Print VaultProxy version")
 
     return parser
@@ -890,6 +922,19 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_scan(args)
     elif args.command == "doctor":
         return cmd_doctor(args)
+    elif args.command == "wrap":
+        from vaultproxy.wrap import run_wrapped_agent
+
+        passthrough = list(args.agent_args or [])
+        if passthrough and passthrough[0] == "--":
+            passthrough = passthrough[1:]
+        return run_wrapped_agent(
+            args.agent,
+            passthrough,
+            port=args.port,
+            upstream=args.upstream,
+            strict=args.strict,
+        )
     elif args.command == "run":
         return cmd_run(args)
     else:
