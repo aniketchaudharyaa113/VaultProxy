@@ -32,6 +32,33 @@ SENDGRID_REGEX = re.compile(r"\bSG\.[a-zA-Z0-9_\-\.]{32,80}\b")
 TWILIO_REGEX = re.compile(r"\bSK[0-9a-fA-F]{32}\b")
 SENTRY_DSN_REGEX = re.compile(r"\bhttps:\/\/[a-f0-9]{32}@[a-zA-Z0-9_\.\-]+\/[0-9]+\b")
 
+# Official provider prefix citations (Phase 2.1):
+# - Google OAuth client secret: GOCSPX- (Google Cloud OAuth 2.0)
+# - Google OAuth access token: ya29. (Google OAuth 2.0)
+# - Discord bot token: 3 dot-separated base64url segments
+# - Telegram bot token: <8-10 digit bot_id>:<35 chars> (https://core.telegram.org/bots/api)
+# - Shopify: shpat_, shpss_, shpca_, shppa_ + 32 hex (https://shopify.dev/docs/apps/build/authentication-authorization)
+# - Databricks PAT: dapi + 32 hex (https://docs.databricks.com/en/dev-tools/auth/pat.html)
+# - Supabase: sbp_ + 32-64 hex; sb_secret_ + 32+ chars (https://supabase.com/docs/guides/api/api-keys)
+# - Notion: ntn_ + 40-50 alnum; legacy secret_ + 43 alnum (https://developers.notion.com/reference/authentication)
+# - Replicate: r8_ + 37 alnum (https://replicate.com/docs/reference/http)
+# - Linear: lin_api_ + 40 alnum (https://developers.linear.app/docs/graphql/working-with-the-graphql-api)
+GOOGLE_OAUTH_SECRET_REGEX = re.compile(r"\bGOCSPX-[A-Za-z0-9_\-]{24,}\b")
+GOOGLE_OAUTH_TOKEN_REGEX = re.compile(r"\bya29\.[A-Za-z0-9_\-]{20,}\b")
+DISCORD_BOT_TOKEN_REGEX = re.compile(
+    r"(?<![A-Za-z0-9_\-])[MN][A-Za-z0-9_\-]{23,25}\.[A-Za-z0-9_\-]{6}\.[A-Za-z0-9_\-]{27,38}(?![A-Za-z0-9_\-])"
+)
+TELEGRAM_BOT_TOKEN_REGEX = re.compile(
+    r"(?<!\d)\d{8,10}:[A-Za-z0-9_\-]{35}(?![A-Za-z0-9_\-])"
+)
+SHOPIFY_TOKEN_REGEX = re.compile(r"\bshp(?:at|ss|ca|pa)_[0-9a-fA-F]{32}\b")
+DATABRICKS_PAT_REGEX = re.compile(r"\bdapi[0-9a-fA-F]{32}\b")
+SUPABASE_PAT_REGEX = re.compile(r"\bsbp_[0-9a-fA-F]{32,64}\b")
+SUPABASE_SECRET_REGEX = re.compile(r"\bsb_secret_[A-Za-z0-9_\-]{32,}\b")
+NOTION_TOKEN_REGEX = re.compile(r"\b(?:ntn_[A-Za-z0-9]{40,50}|secret_[A-Za-z0-9]{43})\b")
+REPLICATE_TOKEN_REGEX = re.compile(r"\br8_[A-Za-z0-9]{37}\b")
+LINEAR_API_KEY_REGEX = re.compile(r"\blin_api_[A-Za-z0-9]{40}\b")
+
 # Official provider prefix citations:
 # - Cloudflare: cfk_, cfut_, cfat_ (https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
 # - Vercel: vcp_, vca_ (https://vercel.com/docs/rest-api/authentication)
@@ -539,6 +566,17 @@ def detect_secrets(text: str) -> list[Span]:
         VERCEL_TOKEN_REGEX,
         GROQ_API_KEY_REGEX,
         XAI_API_KEY_REGEX,
+        GOOGLE_OAUTH_SECRET_REGEX,
+        GOOGLE_OAUTH_TOKEN_REGEX,
+        DISCORD_BOT_TOKEN_REGEX,
+        TELEGRAM_BOT_TOKEN_REGEX,
+        SHOPIFY_TOKEN_REGEX,
+        DATABRICKS_PAT_REGEX,
+        SUPABASE_PAT_REGEX,
+        SUPABASE_SECRET_REGEX,
+        NOTION_TOKEN_REGEX,
+        REPLICATE_TOKEN_REGEX,
+        LINEAR_API_KEY_REGEX,
         AZURE_CONN_STRING_REGEX,
         CONNECTION_STRING_REGEX,
     )

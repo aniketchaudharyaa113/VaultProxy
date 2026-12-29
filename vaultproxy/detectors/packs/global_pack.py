@@ -23,6 +23,10 @@ import re
 from vaultproxy.detectors import Span
 from vaultproxy.detectors.base import DetectorSpec
 from vaultproxy.detectors.card import CARD_CANDIDATE_REGEX, detect_card, validate_luhn
+from vaultproxy.detectors.crypto import (
+    detect_crypto_private_keys,
+    detect_crypto_wallets,
+)
 from vaultproxy.detectors.email import EMAIL_REGEX, detect_email
 from vaultproxy.detectors.secrets import detect_secrets
 
@@ -333,6 +337,19 @@ GLOBAL_DETECTORS: tuple[DetectorSpec, ...] = (
         name="PASSPORT_MRZ",
         locale="global",
         detect_fn=detect_mrz,
+        confidence=1.0,
+    ),
+    DetectorSpec(
+        name="CRYPTO_WALLET",
+        locale="global",
+        detect_fn=detect_crypto_wallets,
+        confidence=1.0,
+    ),
+    DetectorSpec(
+        name="CRYPTO_PRIVATE_KEY",
+        entity_type="SECRET",
+        locale="global",
+        detect_fn=detect_crypto_private_keys,
         confidence=1.0,
     ),
     DetectorSpec(
