@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import re
 
-from vaultproxy.detectors.base import DetectorSpec
+from vaultproxy.detectors import Span
+from vaultproxy.detectors.base import DetectorSpec, has_context_word
 
 _UK_NINO_RE = re.compile(
     r"(?<![A-Za-z0-9])([A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z][ ]?\d{2}[ ]?\d{2}[ ]?\d{2}[ ]?[A-D])(?![A-Za-z0-9])",
@@ -54,6 +55,24 @@ def validate_uk_nhs(raw: str) -> bool:
     return check == (ord(digits[9]) - 48)
 
 
+_UK_NHS_CTX = ("nhs", "health", "patient", "medical", "clinic", "hospital", "gp")
+
+
+def detect_uk_nhs(text: str) -> list[Span]:
+    """Detect UK NHS numbers; require context words for unspaced 10-digit runs."""
+    spans: list[Span] = []
+    for match in _UK_NHS_RE.finditer(text):
+        raw = match.group(1)
+        start, end = match.start(1), match.end(1)
+        if not validate_uk_nhs(raw):
+            continue
+        is_formatted = (" " in raw) or ("-" in raw)
+        if not is_formatted and not has_context_word(text, start, end, _UK_NHS_CTX, (40, 24)):
+            continue
+        spans.append(Span(start=start, end=end, type="UK_NHS", source="rule", score=0.95))
+    return spans
+
+
 UK_DETECTORS: tuple[DetectorSpec, ...] = (
     DetectorSpec(
         name="UK_NINO",
@@ -67,6 +86,7 @@ UK_DETECTORS: tuple[DetectorSpec, ...] = (
         locale="uk",
         regex=_UK_NHS_RE,
         validator=validate_uk_nhs,
+        detect_fn=detect_uk_nhs,
         confidence=0.95,
     ),
 )

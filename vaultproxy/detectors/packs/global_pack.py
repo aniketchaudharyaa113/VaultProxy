@@ -75,9 +75,9 @@ def validate_iban(raw: str) -> bool:
 
 
 # ITU-T E.164: leading '+', country code [1-9], 7..15 total digits (with optional
-# common spacing/hyphen grouping).
+# common spacing, hyphen, dot, or single newline grouping).
 E164_REGEX = re.compile(
-    r"(?<![A-Za-z0-9+])(\+[1-9](?:[ -]?\d){6,14})(?![A-Za-z0-9])"
+    r"(?<![A-Za-z0-9+])(\+[1-9](?:(?:[ .-]|\r?\n)?\d){6,14})(?![A-Za-z0-9])"
 )
 
 
@@ -101,6 +101,32 @@ IPV4_REGEX = re.compile(
 _VERSION_CUE_BEFORE_RE = re.compile(
     r"(?i)\b(?:v|ver|version|semver|release|tag|pkg|app|chart|kernel|build|sdk|api|fw|firmware|rev)\s*$"
 )
+
+
+_RFC5737_NETS = (
+    ipaddress.IPv4Network("192.0.2.0/24"),
+    ipaddress.IPv4Network("198.51.100.0/24"),
+    ipaddress.IPv4Network("203.0.113.0/24"),
+)
+_RFC3849_NET = ipaddress.IPv6Network("2001:db8::/32")
+
+
+def is_doc_ipv4(raw: str) -> bool:
+    """Return True iff ``raw`` falls inside RFC 5737 documentation IPv4 ranges."""
+    try:
+        addr = ipaddress.IPv4Address(raw)
+        return any(addr in net for net in _RFC5737_NETS)
+    except ValueError:
+        return False
+
+
+def is_doc_ipv6(raw: str) -> bool:
+    """Return True iff ``raw`` falls inside the RFC 3849 documentation IPv6 range."""
+    addr_part = raw.split("%", 1)[0]
+    try:
+        return ipaddress.IPv6Address(addr_part) in _RFC3849_NET
+    except ValueError:
+        return False
 
 
 def detect_ipv4(text: str) -> list[Span]:

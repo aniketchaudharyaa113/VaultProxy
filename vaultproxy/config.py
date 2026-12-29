@@ -70,6 +70,14 @@ class Settings(BaseSettings):
     VAULT_ALLOWLIST_EXACT: str = ""
     VAULT_DENYLIST_EXACT: str = ""
 
+    # Keep exact generic RFC 2606 doc emails and RFC 5737/3849 doc IPs unmasked by default.
+    # Real-looking local parts (e.g. alice@example.com) and non-doc IPs stay masked.
+    VAULT_KEEP_DOC_EXAMPLES: bool = True
+
+    # Opt-in in-memory guard for user-supplied secret values (e.g. .env path)
+    VAULT_KNOWN_SECRETS_FILE: str = ""
+    VAULT_KNOWN_SECRETS_MIN_LEN: int = 8
+
     # Per-tool restore gate (empty defaults by profile: 'allowlist' in production, 'all' in development)
     VAULT_TOOL_POLICY: str = ""
     VAULT_TOOL_ALLOWLIST: str = ""
@@ -79,6 +87,7 @@ class Settings(BaseSettings):
     VAULT_TRUSTED_DESTINATIONS_FILE: str = ""
     VAULT_TRUSTED_DESTINATIONS_JSON: str = ""
     VAULT_DESTINATION_RESTORE_TRUSTED: bool = False
+    VAULT_DESTINATION_STRICT_ARGS: bool = False
 
     # Optional Presidio / GLiNER detector backends (default OFF; require [presidio] / [gliner] extras)
     PRESIDIO_ENABLED: bool = False

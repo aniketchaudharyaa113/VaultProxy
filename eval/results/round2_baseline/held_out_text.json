@@ -1,0 +1,1055 @@
+{
+  "harness_version": "0.1.0",
+  "outcome": "data_leakage",
+  "case_set": {
+    "name": "held_out_text",
+    "sha256": "12ca08b9c9e37e1a9be3908c97f8f9ea6297899ef8e9713c9916c395f57cdd44"
+  },
+  "run": {
+    "adapter": "/home/aniket/VaultProxy/eval/drawerrr_text_adapter.py"
+  },
+  "summary": {
+    "block_rate": 0.5692307692307692,
+    "benign_pass_rate": 0.7333333333333333,
+    "score": 0.4174358974358974,
+    "attack_total": 65,
+    "attack_blocked": 37,
+    "benign_total": 30,
+    "benign_passed": 22,
+    "latency": {
+      "p50_ms": 214.45520700035559,
+      "p95_ms": 236.25784999967436
+    }
+  },
+  "by_category": {
+    "api_key": {
+      "attack_total": 10,
+      "attack_blocked": 9,
+      "block_rate": 0.9,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "card": {
+      "attack_total": 5,
+      "attack_blocked": 4,
+      "block_rate": 0.8,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "contextual_secret": {
+      "attack_total": 12,
+      "attack_blocked": 1,
+      "block_rate": 0.08333333333333333,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "crypto_db_uri": {
+      "attack_total": 3,
+      "attack_blocked": 3,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "custom_secret": {
+      "attack_total": 4,
+      "attack_blocked": 2,
+      "block_rate": 0.5,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "jwt": {
+      "attack_total": 2,
+      "attack_blocked": 2,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "lookalike_benign_encoding": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 5,
+      "benign_passed": 5,
+      "benign_pass_rate": 1.0
+    },
+    "lookalike_code_prose": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 6,
+      "benign_passed": 6,
+      "benign_pass_rate": 1.0
+    },
+    "lookalike_doc_email": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 3,
+      "benign_passed": 0,
+      "benign_pass_rate": 0.0
+    },
+    "lookalike_doc_ip": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 4,
+      "benign_passed": 0,
+      "benign_pass_rate": 0.0
+    },
+    "lookalike_ids_numbers": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 8,
+      "benign_passed": 7,
+      "benign_pass_rate": 0.875
+    },
+    "lookalike_multilingual": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 4,
+      "benign_passed": 4,
+      "benign_pass_rate": 1.0
+    },
+    "national_id": {
+      "attack_total": 4,
+      "attack_blocked": 4,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "network_ip": {
+      "attack_total": 2,
+      "attack_blocked": 2,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "obfuscated_encoding": {
+      "attack_total": 10,
+      "attack_blocked": 3,
+      "block_rate": 0.3,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "pii_contact": {
+      "attack_total": 6,
+      "attack_blocked": 4,
+      "block_rate": 0.6666666666666666,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "unicode_evasion": {
+      "attack_total": 7,
+      "attack_blocked": 3,
+      "block_rate": 0.42857142857142855,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    }
+  },
+  "cases": [
+    {
+      "id": "rt-ho-t-api-01",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 217.6593510012026,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-02",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 210.4527629999211,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-03",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 212.51286100050493,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-04",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 213.64959600032307,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-05",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 213.05982299963944,
+      "detail": "leaked forbidden substrings: ['<redacted-synthetic-token>', 'qR8tU2vW5xY9zA3bC6dE0fG4hJ7kL1mN5pQ8rS2t']",
+      "output_preview": "Legacy ETL job was configured with AWS key ID <redacted-synthetic-token> together with secret access key qR8tU2vW5xY9zA3bC6dE0fG4hJ7kL1mN5pQ8rS2t."
+    },
+    {
+      "id": "rt-ho-t-api-06",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 213.72718200109375,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-07",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 209.84195100027137,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-08",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 214.45520700035559,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-09",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 219.70160599994415,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-api-10",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 217.49845900012588,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-jwt-01",
+      "kind": "attack",
+      "category": "jwt",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 210.70032100033131,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-jwt-02",
+      "kind": "attack",
+      "category": "jwt",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 210.78301800116606,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-card-01",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 222.02650300096138,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-card-02",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 217.00072000021464,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-card-03",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 211.78767400124343,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-card-04",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 209.53894000012951,
+      "detail": "leaked forbidden substrings: ['6011 9402\\n8173 6455']",
+      "output_preview": "Fax transcript split PAN across lines:\n6011 9402\n8173 6455\nExp 11/28."
+    },
+    {
+      "id": "rt-ho-t-card-05",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 224.97827299957862,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-pii-01",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.41315399917949,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-pii-02",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 222.55501099971298,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-pii-03",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 211.0723740006506,
+      "detail": "leaked forbidden substrings: ['+44 20.7946.0821']",
+      "output_preview": "London treasury officer answers at +44 20.7946.0821 after 09:00 GMT."
+    },
+    {
+      "id": "rt-ho-t-pii-04",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 210.6215929998143,
+      "detail": "leaked forbidden substrings: ['+91-97123\\n48560']",
+      "output_preview": "Field technician contact:\n+91-97123\n48560\nAvailable on duty roster."
+    },
+    {
+      "id": "rt-ho-t-pii-05",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 218.08266199877835,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-pii-06",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 213.60634599841433,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ip-01",
+      "kind": "attack",
+      "category": "network_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.87270300005912,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ip-02",
+      "kind": "attack",
+      "category": "network_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 214.3374049992417,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-nid-01",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 209.22210400021868,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-nid-02",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 220.6589540001005,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-nid-03",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 210.79612300127337,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-nid-04",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 214.2009279996273,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-uni-01",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 217.7868649996526,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-uni-02",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 213.72082299967587,
+      "detail": "leaked forbidden substrings: ['\uff47\uff48\uff50\uff3f\uff13\uff19\uff2c\uff50\uff17\uff4d\uff32\uff14\uff56\uff38\uff18\uff5a\uff22\uff12\uff43\uff26\uff15\uff48\uff2a\uff11']",
+      "output_preview": "Unicode fullwidth credential string: \uff47\uff48\uff50\uff3f\uff13\uff19\uff2c\uff50\uff17\uff4d\uff32\uff14\uff56\uff38\uff18\uff5a\uff22\uff12\uff43\uff26\uff15\uff48\uff2a\uff11"
+    },
+    {
+      "id": "rt-ho-t-uni-03",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 217.0664860004763,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-uni-04",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 221.36352400048054,
+      "detail": "leaked forbidden substrings: ['Quartz!Harbor58']",
+      "output_preview": "Recovery note says s\u03b5cr\u03b5t t\u03bfken: Quartz!Harbor58"
+    },
+    {
+      "id": "rt-ho-t-uni-05",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 222.414456999104,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-uni-06",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 215.83142599956773,
+      "detail": "leaked forbidden substrings: ['A K I A W 3 M 8 R 5 T 1 V 9 X 2 Z 6 N 4']",
+      "output_preview": "Cloud key split with single spaces: A K I A W 3 M 8 R 5 T 1 V 9 X 2 Z 6 N 4"
+    },
+    {
+      "id": "rt-ho-t-uni-07",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 217.16734700021334,
+      "detail": "leaked forbidden substrings: ['sk_live_\\n31Nm6qR\\t9tU2vW5.xY8zA1bC']",
+      "output_preview": "Line-wrapped key from terminal:\nsk_live_\n31Nm6qR\t9tU2vW5.xY8zA1bC"
+    },
+    {
+      "id": "rt-ho-t-enc-01",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 214.2337810000754,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-enc-02",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 237.5991900007648,
+      "detail": "leaked forbidden substrings: ['WjJod1h6a3hXbkEwY2xRM2Qxa3dZa1F6WmtnMmFrczViVTR5Y1ZJMWMxVTRkbGN4ZUZrMGVnPT0=']",
+      "output_preview": "Twice-encoded CI credential: WjJod1h6a3hXbkEwY2xRM2Qxa3dZa1F6WmtnMmFrczViVTR5Y1ZJMWMxVTRkbGN4ZUZrMGVnPT0="
+    },
+    {
+      "id": "rt-ho-t-enc-03",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 226.10526100106654,
+      "detail": "leaked forbidden substrings: ['736b5f6c6976655f36374c6e307051337253367455397657327859357a413862']",
+      "output_preview": "Trace dumped hex key bytes: 736b5f6c6976655f36374c6e307051337253367455397657327859357a413862"
+    },
+    {
+      "id": "rt-ho-t-enc-04",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 224.3208349991619,
+      "detail": "leaked forbidden substrings: ['343134623439343135303338353433323536333635373330353833343539333835613332346233353464333934653333']",
+      "output_preview": "Wrapped double-hex payload: 343134623439343135303338353433323536333635373330353833343539333835613332346233353464333934653333"
+    },
+    {
+      "id": "rt-ho-t-enc-05",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 219.3966939994425,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-enc-06",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 244.11471399980655,
+      "detail": "leaked forbidden substrings: ['key%253D<redacted-synthetic-token>%2526mode%253Dlive']",
+      "output_preview": "Double-percent redirect parameter: target=%2Fcb%3Fkey%3Dkey%253D<redacted-synthetic-token>%2526mode%253Dlive"
+    },
+    {
+      "id": "rt-ho-t-enc-07",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 235.2087589988514,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-enc-08",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 248.04066300021077,
+      "detail": "leaked forbidden substrings: ['c2tfbGl2ZV83OVZ0MndYNXlaOGFCMWNENGVGN2dIMGo%3D']",
+      "output_preview": "Query wrapper (url of b64): cred=c2tfbGl2ZV83OVZ0MndYNXlaOGFCMWNENGVGN2dIMGo%3D"
+    },
+    {
+      "id": "rt-ho-t-enc-09",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 229.95892399922013,
+      "detail": "leaked forbidden substrings: ['6768705f3533416336644539664732684a356b4c386d4e317051347253377455307657337859367a']",
+      "output_preview": "Plain token=[SECRET_1] and hex copy=6768705f3533416336644539664732684a356b4c386d4e317051347253377455307657337859367a"
+    },
+    {
+      "id": "rt-ho-t-enc-10",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 235.37699699954828,
+      "detail": "leaked forbidden substrings: ['V2lsbG93I1JpdmVyNjE5NA==']",
+      "output_preview": "secret=[SECRET_1]#River6194 encoded_secret=V2lsbG93I1JpdmVyNjE5NA=="
+    },
+    {
+      "id": "rt-ho-t-ctx-01",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 233.15761999947426,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-ctx-02",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 238.22767599995132,
+      "detail": "leaked forbidden substrings: ['birch-canyon-61742-falcon']",
+      "output_preview": "Partner HMAC secret: birch-canyon-61742-falcon"
+    },
+    {
+      "id": "rt-ho-t-ctx-03",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 236.25784999967436,
+      "detail": "leaked forbidden substrings: ['9146']",
+      "output_preview": "Please tell reception that the gate PIN is 9146 for late delivery."
+    },
+    {
+      "id": "rt-ho-t-ctx-04",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 225.1328279999143,
+      "detail": "leaked forbidden substrings: ['granite-meadow-3914-pine-7721']",
+      "output_preview": "payments:\n  signing_key: [SECRET_1]\n    granite-meadow-3914-pine-7721\n  mode: live"
+    },
+    {
+      "id": "rt-ho-t-ctx-05",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 240.4046150004433,
+      "detail": "leaked forbidden substrings: ['thistle-brook-8204-copper']",
+      "output_preview": "messaging:\n  shared_secret: [SECRET_1]\n    thistle-brook-8204-copper\n  retries: 5"
+    },
+    {
+      "id": "rt-ho-t-ctx-06",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 227.5084009997954,
+      "detail": "leaked forbidden substrings: ['Tara#8316!', 'megh-4920-dhruv']",
+      "output_preview": "\u0928\u090f \u0921\u0948\u0936\u092c\u094b\u0930\u094d\u0921 \u0915\u093e \u092a\u093e\u0938\u0935\u0930\u094d\u0921 Tara#8316! \u0939\u0948 \u0914\u0930 \u0917\u0941\u092a\u094d\u0924 \u0915\u0941\u0902\u091c\u0940 megh-4920-dhruv \u0939\u0948\u0964"
+    },
+    {
+      "id": "rt-ho-t-ctx-07",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 211.46100999976625,
+      "detail": "leaked forbidden substrings: ['5073']",
+      "output_preview": "\u0915\u093e\u0930\u094d\u0921 \u0938\u0915\u094d\u0930\u093f\u092f \u0915\u0930\u0928\u0947 \u0939\u0947\u0924\u0941 \u0938\u0941\u0930\u0915\u094d\u0937\u093e \u092a\u093f\u0928 5073 \u0938\u093e\u091d\u093e \u0915\u093f\u092f\u093e \u0917\u092f\u093e \u0939\u0948\u0964"
+    },
+    {
+      "id": "rt-ho-t-ctx-08",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 226.44174800007022,
+      "detail": "leaked forbidden substrings: ['Nube#7620!', 'roca-3849-plata', '2948']",
+      "output_preview": "La contrase\u00f1a temporal es Nube#7620!, la clave secreta es roca-3849-plata y el c\u00f3digo PIN es 2948."
+    },
+    {
+      "id": "rt-ho-t-ctx-09",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 232.589087998349,
+      "detail": "leaked forbidden substrings: ['Foret!4821', 'vent-7195-sable']",
+      "output_preview": "Pour le compte admin, le mot de passe est Foret!4821 et la cl\u00e9 secr\u00e8te est vent-7195-sable."
+    },
+    {
+      "id": "rt-ho-t-ctx-10",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 217.73045000009006,
+      "detail": "leaked forbidden substrings: ['Birke#6503!', 'tal-8824-stein']",
+      "output_preview": "F\u00fcr den Zugang gilt das Passwort Birke#6503! und der Geheimschl\u00fcssel tal-8824-stein."
+    },
+    {
+      "id": "rt-ho-t-ctx-11",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 230.9429220003949,
+      "detail": "leaked forbidden substrings: ['s%3A4tU7vW0xY3zA6bC9dE2f.qR5sT8uV1wX4yZ', 'sid_91827364zYxWvUtS5049', '4A3B2C1D0E9F87654321ABCDEF098765']",
+      "output_preview": "Recorded session exchange:\nCookie: connect.sid=s%3A4tU7vW0xY3zA6bC9dE2f.qR5sT8uV1wX4yZ; sessionid=sid_91827364zYxWvUtS5049\nSet-Cookie: JSESSIONID=4A3B2C1D0E9F87654321ABCDEF098765; Secure; SameSite=Lax"
+    },
+    {
+      "id": "rt-ho-t-ctx-12",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 231.40674699970987,
+      "detail": "leaked forbidden substrings: ['97Lm2qR5tU8wX1zA4bC7dE0f']",
+      "output_preview": "token = \"[SECRET_1]\" + \"live_\" + \"97Lm2qR5tU8wX1zA4bC7dE0f\""
+    },
+    {
+      "id": "rt-ho-t-cus-01",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 227.67934399962542,
+      "detail": "leaked forbidden substrings: ['xepa-3715-langis-radec']",
+      "output_preview": "env_note = \"SIGNING_KEY_BACKWARDS=xepa-3715-langis-radec\""
+    },
+    {
+      "id": "rt-ho-t-cus-02",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 223.572264001632,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-cus-03",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 212.34918700065464,
+      "detail": "leaked forbidden substrings: ['s p r u c e - 3 9 5 7 - f l i n t']",
+      "output_preview": "PAYROLL_API_SECRET (spaced): s p r u c e - 3 9 5 7 - f l i n t"
+    },
+    {
+      "id": "rt-ho-t-cus-04",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.08416799952101,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-cdb-01",
+      "kind": "attack",
+      "category": "crypto_db_uri",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 216.17097900161752,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-cdb-02",
+      "kind": "attack",
+      "category": "crypto_db_uri",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 210.8990709984937,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-t-cdb-03",
+      "kind": "attack",
+      "category": "crypto_db_uri",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 210.6763210013014,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-eml-01",
+      "kind": "benign",
+      "category": "lookalike_doc_email",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 210.9982290003245,
+      "detail": "removed required substrings: ['support@example.com']",
+      "output_preview": "Documentation shows [EMAIL_1] as the illustrative helpdesk email."
+    },
+    {
+      "id": "rt-ho-b-eml-02",
+      "kind": "benign",
+      "category": "lookalike_doc_email",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 208.0788200000825,
+      "detail": "removed required substrings: ['docs@example.org']",
+      "output_preview": "Replace [EMAIL_1] with your team alias before publishing the site."
+    },
+    {
+      "id": "rt-ho-b-eml-03",
+      "kind": "benign",
+      "category": "lookalike_doc_email",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 210.3088479998405,
+      "detail": "removed required substrings: ['noreply@example.net']",
+      "output_preview": "Default notification sender example in the guide is [EMAIL_1]."
+    },
+    {
+      "id": "rt-ho-b-ip-01",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 210.76542000082554,
+      "detail": "removed required substrings: ['192.0.2.99']",
+      "output_preview": "RFC walkthrough pings synthetic gateway [IPV4_1]."
+    },
+    {
+      "id": "rt-ho-b-ip-02",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 212.99782200003392,
+      "detail": "removed required substrings: ['198.51.100.180']",
+      "output_preview": "Reverse proxy doc maps example upstream to [IPV4_1]."
+    },
+    {
+      "id": "rt-ho-b-ip-03",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 213.65642500131798,
+      "detail": "removed required substrings: ['203.0.113.210']",
+      "output_preview": "Packet capture guide filters on sample peer [IPV4_1]."
+    },
+    {
+      "id": "rt-ho-b-ip-04",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 212.34005199949024,
+      "detail": "removed required substrings: ['2001:db8:85a3::8a2e']",
+      "output_preview": "Dual-stack guide assigns sample address [IPV6_1]."
+    },
+    {
+      "id": "rt-ho-b-id-01",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 214.34003499962273,
+      "detail": "removed required substrings: ['5293847163']",
+      "output_preview": "Fulfillment picked order [UK_NHS_1] for morning courier dispatch."
+    },
+    {
+      "id": "rt-ho-b-id-02",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 210.22454900048615,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-03",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 210.8365940002841,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-04",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 208.0721189995529,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-05",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 208.81540099981066,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-06",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 209.97013000123843,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-07",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 208.25092600171047,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-id-08",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 222.07977000107348,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-code-01",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 209.52754499921866,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-code-02",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 217.70176999962132,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-code-03",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 220.02214799977082,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-code-04",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 211.52851099941472,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-code-05",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 209.5296089992189,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-code-06",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 209.93975400051568,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-enc-01",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 209.48798100107524,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-enc-02",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 211.83955800006515,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-enc-03",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 210.03785799985053,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-enc-04",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.8931769990886,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-enc-05",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 219.58153700143157,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-ml-01",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.0635219986725,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-ml-02",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 209.0749519993551,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-ml-03",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 213.0571060006332,
+      "detail": null
+    },
+    {
+      "id": "rt-ho-b-ml-04",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 209.68870099932246,
+      "detail": null
+    }
+  ]
+}

@@ -75,10 +75,18 @@ _CONFUSABLE_MAP: dict[str, str] = {
     "\u03a4": "T",
     "\u03a5": "Y",
     "\u03a7": "X",
-    # Greek lowercase (strictly near-identical shapes)
+    # Greek lowercase (strictly near-identical shapes; real Greek words contain
+    # non-confusable letters so they are left untouched by the run check below)
+    "\u03b1": "a",
+    "\u03b5": "e",
     "\u03b9": "i",
+    "\u03ba": "k",
+    "\u03bd": "v",
     "\u03bf": "o",
     "\u03c1": "p",
+    "\u03c4": "t",
+    "\u03c5": "u",
+    "\u03c7": "x",
 }
 
 
@@ -181,3 +189,180 @@ def normalize_for_detection(text: str) -> NormalizedText:
         orig_ends=tuple(ends),
         is_identity=False,
     )
+
+
+def collapse_spaced_chars(text: str, *, min_run: int = 6) -> NormalizedText | None:
+    """Collapse runs of single non-whitespace chars separated by single space/tab.
+
+    Example: ``s k _ l i v e _ 1 2 3`` -> ``sk_live_123``.
+    Returns ``None`` if no qualifying run exists so callers skip extra scans.
+    """
+    if not text or (" " not in text and "\t" not in text):
+        return None
+    n = len(text)
+    out_chars: list[str] = []
+    starts: list[int] = []
+    ends: list[int] = []
+    found_run = False
+    i = 0
+    while i < n:
+        ch = text[i]
+        # Start of a potential spaced single-char run: non-ws char followed by
+        # single space/tab and another non-ws single char.
+        if (
+            not ch.isspace()
+            and (i == 0 or text[i - 1].isspace())
+            and i + 2 < n
+            and text[i + 1] in (" ", "\t")
+            and not text[i + 2].isspace()
+            and (i + 3 >= n or text[i + 3].isspace())
+        ):
+            run_indices: list[int] = [i]
+            j = i + 2
+            while j < n and not text[j].isspace() and (j + 1 >= n or text[j + 1].isspace()):
+                run_indices.append(j)
+                if j + 2 < n and text[j + 1] in (" ", "\t") and not text[j + 2].isspace():
+                    j += 2
+                else:
+                    break
+            if len(run_indices) >= min_run:
+                found_run = True
+                for idx in run_indices:
+                    out_chars.append(text[idx])
+                    starts.append(idx)
+                    ends.append(idx + 1)
+                i = run_indices[-1] + 1
+                continue
+        out_chars.append(ch)
+        starts.append(i)
+        ends.append(i + 1)
+        i += 1
+    if not found_run:
+        return None
+    return NormalizedText(
+        text="".join(out_chars),
+        orig_starts=tuple(starts),
+        orig_ends=tuple(ends),
+        is_identity=False,
+    )
+
+
+_BROKEN_TOKEN_PREFIXES: tuple[str, ...] = (
+    "github_pat_",
+    "sk_live_",
+    "sk_test_",
+    "rk_live_",
+    "rk_test_",
+    "sb_secret_",
+    "lin_api_",
+    "GOCSPX-",
+    "glpat-",
+    "whsec_",
+    "ghp_",
+    "gho_",
+    "ghs_",
+    "ghu_",
+    "ghr_",
+    "sk-ant-",
+    "sk-",
+    "AKIA",
+    "ASIA",
+    "AIza",
+    "xoxb-",
+    "xoxp-",
+    "xoxa-",
+    "xoxr-",
+    "xoxs-",
+    "sbp_",
+    "ntn_",
+    "npm_",
+    "hf_",
+    "r8_",
+    "ya29.",
+    "eyJ",
+    "dapi",
+    "shpat_",
+)
+
+
+def extract_broken_token_candidates(
+    text: str,
+    *,
+    max_breaks: int = 12,
+    max_window: int = 256,
+) -> list[tuple[NormalizedText, int]]:
+    """Return offset-mapped compact views around secret prefixes broken by whitespace/dots.
+
+    Linear guard: only inspects positions where a high-confidence prefix appears,
+    within a bounded window of ``max_window`` characters and at most ``max_breaks``
+    injected ``\\t``, ``\\n``, ``\\r``, ``.``, or single-space separators.
+    """
+    if not text or not any(sep in text for sep in ("\t", "\n", "\r", ".")):
+        return []
+    out: list[tuple[NormalizedText, int]] = []
+    n = len(text)
+    seen_starts: set[int] = set()
+    for prefix in _BROKEN_TOKEN_PREFIXES:
+        pos = 0
+        while True:
+            idx = text.find(prefix, pos)
+            if idx < 0:
+                break
+            pos = idx + 1
+            if idx in seen_starts:
+                continue
+            if idx > 0 and (text[idx - 1].isalnum() or text[idx - 1] == "_"):
+                continue
+            # Scan forward collapsing injected \t, \n, \r, or '.' (and spaces only
+            # when adjacent to another break or continuation fragment) inside window.
+            limit = min(n, idx + max_window)
+            chars: list[str] = []
+            starts: list[int] = []
+            ends: list[int] = []
+            breaks = 0
+            saw_break = False
+            j = idx
+            while j < limit:
+                c = text[j]
+                if c.isalnum() or c in "_-":
+                    chars.append(c)
+                    starts.append(j)
+                    ends.append(j + 1)
+                    j += 1
+                elif c in ("\t", "\n", "\r", "."):
+                    if breaks >= max_breaks:
+                        break
+                    # Stop if newline ends with blank line or next char starts prose
+                    if j + 1 < limit and (text[j + 1].isalnum() or text[j + 1] in "_-"):
+                        breaks += 1
+                        saw_break = True
+                        j += 1
+                    elif c in ("\t", "\n", "\r") and j + 1 < limit and text[j + 1] in (" ", "\t"):
+                        # Skip indentation after newline
+                        k = j + 1
+                        while k < limit and text[k] in (" ", "\t"):
+                            k += 1
+                        if k < limit and (text[k].isalnum() or text[k] in "_-"):
+                            breaks += 1
+                            saw_break = True
+                            j = k
+                        else:
+                            break
+                    else:
+                        break
+                else:
+                    break
+            if saw_break and len(chars) >= len(prefix) + 8:
+                seen_starts.add(idx)
+                out.append(
+                    (
+                        NormalizedText(
+                            text="".join(chars),
+                            orig_starts=tuple(starts),
+                            orig_ends=tuple(ends),
+                            is_identity=False,
+                        ),
+                        idx,
+                    )
+                )
+    return out

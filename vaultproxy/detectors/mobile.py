@@ -3,11 +3,15 @@ import re
 from vaultproxy.detectors import Span
 
 # Indian mobile: optional +91, 91, or 0 prefix; 10 digits starting with [6-9];
-# optional consistent/single space, hyphen, or dot separator.
+# optional consistent/single space, hyphen, dot, or single newline separator.
+# Uses (?<![A-Za-z0-9]) so trailing digits inside hex/session tokens never match.
 MOBILE_REGEX = re.compile(
-    r"(?<!\d)(?<!\.)(?:\+?91[ .-]?|0)?[6-9]\d{3,5}[ .-]?\d{4,6}(?!\d)(?!\.\d)"
+    r"(?<![A-Za-z0-9])(?<!\.)(?:\+?91(?:[ .-]|\r?\n)?|0)?[6-9]\d{3,5}(?:[ .-]|\r?\n)?\d{4,6}(?![A-Za-z0-9])(?!\.\d)"
 )
 _CURRENCY_BEFORE_RE = re.compile(r"(?i)(?:\b(?:rs\.?|inr|usd|eur|gbp)|[$€£₹])\s*$")
+_ORDER_REF_BEFORE_RE = re.compile(
+    r"(?i)\b(?:order|invoice|inv|ref|reference|ticket|tracking|shipment|sku|po|txn|transaction|receipt|case|account)\s*(?:no\.?|number|id|#|:)?\s*$"
+)
 
 
 def _is_hyphenated_serial_segment(text: str, start: int, end: int) -> bool:
@@ -36,6 +40,15 @@ def detect_mobile(text: str) -> list[Span]:
             (start >= 2 and text[start - 1] == "." and text[start - 2].isdigit())
             or (end + 1 < len(text) and text[end] == "." and text[end + 1].isdigit())
         ):
+            continue
+
+        # Reject bare unformatted 10-digit order/invoice/reference numbers.
+        is_unformatted_bare = (
+            raw.isdigit()
+            and len(raw) == 10
+            and _ORDER_REF_BEFORE_RE.search(text[max(0, start - 28) : start]) is not None
+        )
+        if is_unformatted_bare:
             continue
 
         digits_only = re.sub(r"\D", "", raw)

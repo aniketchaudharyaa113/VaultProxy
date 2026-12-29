@@ -187,8 +187,9 @@ def _make_capturing_mock_send(captured: list[dict]):
 
 
 def test_demo_vision_run_text_pdf():
+    # Use a real-looking local part (generic sample@example.com is kept by VAULT_KEEP_DOC_EXAMPLES=True).
     pdf_bytes = _make_text_pdf_bytes(
-        "Customer PAN is ABCPB1234F and email is sample@example.com."
+        "Customer PAN is ABCPB1234F and email is maya.kapoor@example.com."
     )
     captured: list[dict] = []
     with (
@@ -215,13 +216,13 @@ def test_demo_vision_run_text_pdf():
     assert "[PAN_1]" in page["masked_text"]
     assert "[EMAIL_1]" in page["masked_text"]
     assert "ABCPB1234F" not in page["masked_text"]
-    assert "sample@example.com" not in page["masked_text"]
+    assert "maya.kapoor@example.com" not in page["masked_text"]
     assert body["receipt"]["vision"]["masked_entities"]["PAN"] == 1
     assert body["receipt"]["vision"]["masked_entities"]["EMAIL"] == 1
     assert len(captured) == 1
     upstream_raw = json.dumps(captured[0])
     assert "ABCPB1234F" not in upstream_raw
-    assert "sample@example.com" not in upstream_raw
+    assert "maya.kapoor@example.com" not in upstream_raw
     assert "data:application/pdf" not in upstream_raw
     assert "ABCPB1234F" in body["restored_reply"]
 

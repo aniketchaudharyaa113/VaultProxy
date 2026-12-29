@@ -61,8 +61,8 @@ GOLDEN_TEST_INPUTS = [
     ("Code ICIC0001122 active", "[IFSC_1]", "ICIC0001122"),
     ("Invalid IFSC SBIN1123456 (5th char not zero) should fail", "SBIN1123456", None),
 
-    # Email
-    ("Email me at user@example.com", "[EMAIL_1]", "user@example.com"),
+    # Email (uses real-looking local part; exact generic user@example.com is kept by VAULT_KEEP_DOC_EXAMPLES=True)
+    ("Email me at alice@example.com", "[EMAIL_1]", "alice@example.com"),
     ("Contact support@company.co.in today", "[EMAIL_1]", "support@company.co.in"),
     ("Email test.user+tag@domain.org valid", "[EMAIL_1]", "test.user+tag@domain.org"),
     ("Admin admin@sub.domain.com active", "[EMAIL_1]", "admin@sub.domain.com"),
@@ -80,7 +80,7 @@ GOLDEN_TEST_INPUTS = [
     ("Gujarati Mobile: ૯૮૭૬૫૪૩૨૧૦ test", "[MOBILE_1]", "૯૮૭૬૫૪૩૨૧૦"),
 
     # Mixed & Multi-entity
-    ("User user@example.com with PAN ABCPB1234F and phone 9876543210", "[EMAIL_1]", "user@example.com"),
+    ("User alice@example.com with PAN ABCPB1234F and phone 9876543210", "[EMAIL_1]", "alice@example.com"),
     ("Aadhaar 367598341203 and IFSC SBIN0001234 plus UPI pay@ybl", "[AADHAAR_1]", "367598341203"),
     ("Same PAN twice: ABCPB1234F and ABCPB1234F", "[PAN_1]", "ABCPB1234F"),
     ("Multiple distinct emails a@b.com and c@d.com", "[EMAIL_1]", "a@b.com"),

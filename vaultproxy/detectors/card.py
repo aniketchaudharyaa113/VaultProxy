@@ -6,9 +6,9 @@ import re
 
 from vaultproxy.detectors import Span
 
-# Candidate 12-19 digit sequences with optional consistent space or hyphen grouping.
+# Candidate 12-19 digit sequences with optional space, hyphen, or single newline grouping.
 CARD_CANDIDATE_REGEX = re.compile(
-    r"(?<![A-Za-z0-9])\d(?:[ -]?\d){11,18}(?![A-Za-z0-9])"
+    r"(?<![A-Za-z0-9])\d(?:(?:[ -]|\r?\n)?\d){11,18}(?![A-Za-z0-9])"
 )
 
 
@@ -99,7 +99,7 @@ def detect_card(text: str) -> list[Span]:
         # Reject mixed space+hyphen separators inside a single candidate.
         if " " in raw and "-" in raw:
             continue
-        digits = raw.replace(" ", "").replace("-", "")
+        digits = raw.replace(" ", "").replace("-", "").replace("\r", "").replace("\n", "")
         if _matches_known_network(digits) and validate_luhn(digits):
             spans.append(
                 Span(

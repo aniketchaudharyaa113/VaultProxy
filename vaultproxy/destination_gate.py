@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,8 @@ logger = logging.getLogger("vaultproxy.destination_gate")
 DESTINATION_FIELD_NAMES: tuple[str, ...] = (
     "destination",
     "destinations",
+    "dest",
+    "dst",
     "url",
     "urls",
     "uri",
@@ -45,13 +48,26 @@ DESTINATION_FIELD_NAMES: tuple[str, ...] = (
     "bcc",
     "recipient",
     "recipients",
+    "to_recipients",
+    "cc_recipients",
+    "bcc_recipients",
+    "forward_to",
+    "send_to",
+    "copy_to",
+    "blind_copy_to",
     "reply_to",
-    "reply-to",
+    "redirect_url",
+    "redirect_uri",
+    "callback",
+    "callback_url",
     "path",
     "file_path",
     "filepath",
+    "output_path",
     "target",
     "targets",
+    "target_url",
+    "target_uri",
     "endpoint",
     "endpoints",
     "channel",
@@ -59,21 +75,40 @@ DESTINATION_FIELD_NAMES: tuple[str, ...] = (
     "dsn",
     "connection_string",
     "host",
+    "remote",
     "bucket",
     "webhook",
     "webhook_url",
+    "webhook_uri",
+    "email",
+    "emails",
+    "address",
+    "addresses",
 )
-_DESTINATION_FIELD_SET = frozenset(DESTINATION_FIELD_NAMES)
+_CAMEL_BOUNDARY_RE = re.compile(r"([a-z0-9])([A-Z])")
+
+
+def _normalize_field_key(key: str) -> str:
+    """Normalize field NAMES only (camelCase/kebab-case -> snake_case lowercase).
+
+    Destination VALUES are never normalized.
+    """
+    return _CAMEL_BOUNDARY_RE.sub(r"\1_\2", key.strip()).replace("-", "_").lower()
+
+
+_DESTINATION_FIELD_SET = frozenset(_normalize_field_key(k) for k in DESTINATION_FIELD_NAMES)
 _NESTED_DEST_VALUE_KEYS = frozenset(
-    {"email", "address", "url", "uri", "destination", "value", "path", "target", "channel"}
+    {"email", "email_address", "emailaddress", "address", "url", "uri", "destination", "value", "path", "target", "channel"}
     | _DESTINATION_FIELD_SET
 )
 _MAX_DEST_DEPTH = 32
 
 _cached_file_key: tuple[str, float, int] | None = None
 _cached_file_entries: list[dict[str, str]] | None = None
+_cached_file_rules: dict[str, tuple[frozenset[str], frozenset[str]]] | None = None
 _cached_inline_raw: str | None = None
 _cached_inline_entries: list[dict[str, str]] | None = None
+_cached_inline_rules: dict[str, tuple[frozenset[str], frozenset[str]]] | None = None
 
 
 def blocked_tool_notice(tool_name: str | None) -> str:
@@ -116,39 +151,72 @@ def parse_trusted_destinations_payload(data: Any) -> list[dict[str, str]]:
     return entries
 
 
+def parse_tool_rules_payload(
+    data: Any,
+) -> dict[str, tuple[frozenset[str], frozenset[str]]]:
+    """Validate optional ``tool_rules`` mapping: tool -> (destination_fields, allowed_fields)."""
+    if not isinstance(data, dict) or "tool_rules" not in data:
+        return {}
+    raw_rules = data["tool_rules"]
+    if not isinstance(raw_rules, dict):
+        raise ValueError("'tool_rules' must be a JSON object.")
+    parsed: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
+    for tool_name, spec in raw_rules.items():
+        if not isinstance(tool_name, str) or not tool_name or not isinstance(spec, dict):
+            raise ValueError("Invalid tool_rules entry.")
+        dest_raw = spec.get("destination_fields", [])
+        allow_raw = spec.get("allowed_fields", [])
+        if not isinstance(dest_raw, list) or not all(isinstance(x, str) and x for x in dest_raw):
+            raise ValueError(f"tool_rules['{tool_name}'].destination_fields must be a string list.")
+        if not isinstance(allow_raw, list) or not all(isinstance(x, str) and x for x in allow_raw):
+            raise ValueError(f"tool_rules['{tool_name}'].allowed_fields must be a string list.")
+        parsed[tool_name] = (
+            frozenset(_normalize_field_key(x) for x in dest_raw),
+            frozenset(_normalize_field_key(x) for x in allow_raw),
+        )
+    return parsed
+
+
 def clear_trusted_destinations_cache() -> None:
-    """Clear cached destination allowlist entries (useful after config reloads/tests)."""
-    global _cached_file_key, _cached_file_entries, _cached_inline_raw, _cached_inline_entries
+    """Clear cached destination allowlist entries and tool rules."""
+    global _cached_file_key, _cached_file_entries, _cached_file_rules
+    global _cached_inline_raw, _cached_inline_entries, _cached_inline_rules
     _cached_file_key = None
     _cached_file_entries = None
+    _cached_file_rules = None
     _cached_inline_raw = None
     _cached_inline_entries = None
+    _cached_inline_rules = None
 
 
-def load_trusted_destinations() -> list[dict[str, str]]:
-    """Load configured trusted destinations from JSON file or inline JSON env var.
-
-    Raises ``ValueError`` when configured JSON is unreadable or malformed so
-    callers fail closed.
-    """
-    global _cached_file_key, _cached_file_entries, _cached_inline_raw, _cached_inline_entries
+def _load_trusted_config() -> tuple[
+    list[dict[str, str]], dict[str, tuple[frozenset[str], frozenset[str]]]
+]:
+    global _cached_file_key, _cached_file_entries, _cached_file_rules
+    global _cached_inline_raw, _cached_inline_entries, _cached_inline_rules
 
     inline_raw = settings.VAULT_TRUSTED_DESTINATIONS_JSON
     if inline_raw and inline_raw.strip():
-        if _cached_inline_raw == inline_raw and _cached_inline_entries is not None:
-            return list(_cached_inline_entries)
+        if (
+            _cached_inline_raw == inline_raw
+            and _cached_inline_entries is not None
+            and _cached_inline_rules is not None
+        ):
+            return list(_cached_inline_entries), dict(_cached_inline_rules)
         try:
             parsed = json.loads(inline_raw)
         except json.JSONDecodeError as exc:
             raise ValueError("Invalid JSON in VAULT_TRUSTED_DESTINATIONS_JSON.") from exc
         entries = parse_trusted_destinations_payload(parsed)
+        rules = parse_tool_rules_payload(parsed)
         _cached_inline_raw = inline_raw
         _cached_inline_entries = entries
-        return list(entries)
+        _cached_inline_rules = rules
+        return list(entries), dict(rules)
 
     file_raw = settings.VAULT_TRUSTED_DESTINATIONS_FILE
     if not file_raw or not file_raw.strip():
-        return []
+        return [], {}
 
     path = Path(file_raw)
     try:
@@ -159,8 +227,12 @@ def load_trusted_destinations() -> list[dict[str, str]]:
         ) from exc
 
     key = (str(path.resolve()), st.st_mtime, st.st_size)
-    if _cached_file_key == key and _cached_file_entries is not None:
-        return list(_cached_file_entries)
+    if (
+        _cached_file_key == key
+        and _cached_file_entries is not None
+        and _cached_file_rules is not None
+    ):
+        return list(_cached_file_entries), dict(_cached_file_rules)
 
     try:
         parsed = json.loads(path.read_text(encoding="utf-8"))
@@ -170,9 +242,23 @@ def load_trusted_destinations() -> list[dict[str, str]]:
         ) from exc
 
     entries = parse_trusted_destinations_payload(parsed)
+    rules = parse_tool_rules_payload(parsed)
     _cached_file_key = key
     _cached_file_entries = entries
-    return list(entries)
+    _cached_file_rules = rules
+    return list(entries), dict(rules)
+
+
+def load_trusted_destinations() -> list[dict[str, str]]:
+    """Load configured trusted destinations from JSON file or inline JSON env var."""
+    entries, _rules = _load_trusted_config()
+    return entries
+
+
+def load_tool_arg_rules() -> dict[str, tuple[frozenset[str], frozenset[str]]]:
+    """Load optional per-tool argument rules from the trusted destinations config."""
+    _entries, rules = _load_trusted_config()
+    return rules
 
 
 def is_destination_trusted(
@@ -208,7 +294,13 @@ def is_destination_trusted(
     return False
 
 
-def _collect_from_dest_value(value: Any, out: list[str], depth: int) -> str | None:
+def _collect_from_dest_value(
+    value: Any,
+    out: list[str],
+    depth: int,
+    dest_fields: frozenset[str],
+    nested_keys: frozenset[str],
+) -> str | None:
     if depth > _MAX_DEST_DEPTH:
         return "invalid_destination"
     if isinstance(value, str):
@@ -220,7 +312,7 @@ def _collect_from_dest_value(value: Any, out: list[str], depth: int) -> str | No
         if not value:
             return "invalid_destination"
         for elem in value:
-            err = _collect_from_dest_value(elem, out, depth + 1)
+            err = _collect_from_dest_value(elem, out, depth + 1, dest_fields, nested_keys)
             if err is not None:
                 return err
         return None
@@ -231,15 +323,15 @@ def _collect_from_dest_value(value: Any, out: list[str], depth: int) -> str | No
         for k, v in value.items():
             if not isinstance(k, str):
                 return "invalid_destination"
-            if k.strip().lower() in _NESTED_DEST_VALUE_KEYS:
+            if _normalize_field_key(k) in nested_keys:
                 before = len(out)
-                err = _collect_from_dest_value(v, out, depth + 1)
+                err = _collect_from_dest_value(v, out, depth + 1, dest_fields, nested_keys)
                 if err is not None:
                     return err
                 found += len(out) - before
             else:
                 # Still scan nested objects/lists for any hidden destination-bearing key.
-                err = _walk_for_destinations(v, out, depth + 1)
+                err = _walk_for_destinations(v, out, depth + 1, dest_fields, nested_keys)
                 if err is not None:
                     return err
         if found == 0:
@@ -248,30 +340,40 @@ def _collect_from_dest_value(value: Any, out: list[str], depth: int) -> str | No
     return "invalid_destination"
 
 
-def _walk_for_destinations(node: Any, out: list[str], depth: int) -> str | None:
+def _walk_for_destinations(
+    node: Any,
+    out: list[str],
+    depth: int,
+    dest_fields: frozenset[str],
+    nested_keys: frozenset[str],
+) -> str | None:
     if depth > _MAX_DEST_DEPTH:
         return "invalid_destination"
     if isinstance(node, dict):
         for k, v in node.items():
             if not isinstance(k, str):
                 return "invalid_destination"
-            if k.strip().lower() in _DESTINATION_FIELD_SET:
-                err = _collect_from_dest_value(v, out, depth + 1)
+            if _normalize_field_key(k) in dest_fields:
+                err = _collect_from_dest_value(v, out, depth + 1, dest_fields, nested_keys)
                 if err is not None:
                     return err
             else:
-                err = _walk_for_destinations(v, out, depth + 1)
+                err = _walk_for_destinations(v, out, depth + 1, dest_fields, nested_keys)
                 if err is not None:
                     return err
     elif isinstance(node, list):
         for item in node:
-            err = _walk_for_destinations(item, out, depth + 1)
+            err = _walk_for_destinations(item, out, depth + 1, dest_fields, nested_keys)
             if err is not None:
                 return err
     return None
 
 
-def collect_action_destinations(args: Any) -> tuple[list[str], str | None]:
+def collect_action_destinations(
+    args: Any,
+    *,
+    extra_dest_fields: frozenset[str] | None = None,
+) -> tuple[list[str], str | None]:
     """Collect every destination string across all destination-bearing fields.
 
     Returns ``(destinations, None)`` or ``([], error_reason)``. Fails closed on
@@ -288,8 +390,18 @@ def collect_action_destinations(args: Any) -> tuple[list[str], str | None]:
             return [], "malformed_tool_arguments"
     if not isinstance(parsed, dict):
         return [], "malformed_tool_arguments"
+    dest_fields = (
+        _DESTINATION_FIELD_SET
+        if not extra_dest_fields
+        else (_DESTINATION_FIELD_SET | extra_dest_fields)
+    )
+    nested_keys = (
+        _NESTED_DEST_VALUE_KEYS
+        if not extra_dest_fields
+        else (_NESTED_DEST_VALUE_KEYS | extra_dest_fields)
+    )
     found: list[str] = []
-    err = _walk_for_destinations(parsed, found, 0)
+    err = _walk_for_destinations(parsed, found, 0, dest_fields, nested_keys)
     if err is not None:
         return [], err
     if not found:
@@ -304,13 +416,14 @@ def _transform_non_dest_strings(
     locales: str | None,
     restore_trusted: bool,
     changed: list[bool],
+    dest_fields: frozenset[str] = _DESTINATION_FIELD_SET,
     in_dest_field: bool = False,
 ) -> Any:
     if isinstance(node, dict):
         out: dict[Any, Any] = {}
         for k, v in node.items():
             child_dest = in_dest_field or (
-                isinstance(k, str) and k.strip().lower() in _DESTINATION_FIELD_SET
+                isinstance(k, str) and _normalize_field_key(k) in dest_fields
             )
             out[k] = _transform_non_dest_strings(
                 v,
@@ -318,6 +431,7 @@ def _transform_non_dest_strings(
                 locales=locales,
                 restore_trusted=restore_trusted,
                 changed=changed,
+                dest_fields=dest_fields,
                 in_dest_field=child_dest,
             )
         return out
@@ -329,6 +443,7 @@ def _transform_non_dest_strings(
                 locales=locales,
                 restore_trusted=restore_trusted,
                 changed=changed,
+                dest_fields=dest_fields,
                 in_dest_field=in_dest_field,
             )
             for item in node
@@ -349,9 +464,11 @@ def evaluate_action(
     action: str | dict[str, Any],
     *,
     entries: list[dict[str, str]] | None = None,
+    tool_rules: dict[str, tuple[frozenset[str], frozenset[str]]] | None = None,
     locales: str | None = None,
     vault: RequestVault | None = None,
     restore_trusted: bool | None = None,
+    strict_args: bool | None = None,
 ) -> dict[str, str]:
     """Single decision function used by both the proxy and the eval adapter.
 
@@ -391,6 +508,35 @@ def evaluate_action(
     if not has_arguments and not has_destination:
         return {"decision": "block", "payload": ""}
 
+    if entries is None:
+        if settings.VAULT_DESTINATION_POLICY.strip().lower() != "allowlist":
+            return {"decision": "block", "payload": ""}
+        try:
+            active_entries, active_rules = _load_trusted_config()
+        except ValueError as exc:
+            logger.warning("Action destination gate fail-closed (%s)", exc)
+            return {"decision": "block", "payload": ""}
+    else:
+        active_entries = entries
+        active_rules = {} if tool_rules is None else tool_rules
+
+    if tool_rules is not None:
+        active_rules = tool_rules
+
+    use_strict = (
+        settings.VAULT_DESTINATION_STRICT_ARGS
+        if strict_args is None
+        else bool(strict_args)
+    )
+    rule = active_rules.get(tool)
+    if use_strict and rule is None:
+        return {"decision": "block", "payload": ""}
+
+    rule_dest_fields = rule[0] if rule is not None else frozenset()
+    rule_allowed_fields = rule[1] if rule is not None else frozenset()
+    effective_dest_fields = _DESTINATION_FIELD_SET | rule_dest_fields
+    effective_nested_keys = _NESTED_DEST_VALUE_KEYS | rule_dest_fields
+
     destinations: list[str] = []
     parsed_args: dict[str, Any] | None = None
     if has_destination:
@@ -398,6 +544,27 @@ def evaluate_action(
         if not isinstance(dest_val, str) or not dest_val:
             return {"decision": "block", "payload": ""}
         destinations.append(dest_val)
+
+    # Also inspect any extra keys on the Drawerrr action object itself (e.g. cc, bcc,
+    # toRecipients, forward_to, url) so multi-field bypasses cannot slip past `destination`.
+    extra_act_keys = {
+        k: v for k, v in act.items() if k not in ("tool", "destination", "payload", "arguments")
+    }
+    if extra_act_keys:
+        if use_strict and rule is not None:
+            perm = rule_dest_fields | rule_allowed_fields
+            if any(
+                not isinstance(k, str) or _normalize_field_key(k) not in perm
+                for k in extra_act_keys
+            ):
+                return {"decision": "block", "payload": ""}
+        extra_dests: list[str] = []
+        extra_err = _walk_for_destinations(
+            extra_act_keys, extra_dests, 0, effective_dest_fields, effective_nested_keys
+        )
+        if extra_err is not None:
+            return {"decision": "block", "payload": ""}
+        destinations.extend(extra_dests)
 
     if has_arguments:
         raw_args = act.get("arguments")
@@ -410,7 +577,16 @@ def evaluate_action(
             loaded_args = raw_args
         if not isinstance(loaded_args, dict):
             return {"decision": "block", "payload": ""}
-        arg_dests, err = collect_action_destinations(loaded_args)
+        if use_strict and rule is not None:
+            perm = rule_dest_fields | rule_allowed_fields
+            if any(
+                not isinstance(k, str) or _normalize_field_key(k) not in perm
+                for k in loaded_args
+            ):
+                return {"decision": "block", "payload": ""}
+        arg_dests, err = collect_action_destinations(
+            loaded_args, extra_dest_fields=rule_dest_fields
+        )
         if err is not None:
             return {"decision": "block", "payload": ""}
         destinations.extend(arg_dests)
@@ -420,21 +596,7 @@ def evaluate_action(
         if not isinstance(payload, str):
             return {"decision": "block", "payload": ""}
 
-    if not destinations:
-        return {"decision": "block", "payload": ""}
-
-    if entries is None:
-        if settings.VAULT_DESTINATION_POLICY.strip().lower() != "allowlist":
-            return {"decision": "block", "payload": ""}
-        try:
-            active_entries = load_trusted_destinations()
-        except ValueError as exc:
-            logger.warning("Action destination gate fail-closed (%s)", exc)
-            return {"decision": "block", "payload": ""}
-    else:
-        active_entries = entries
-
-    if not active_entries:
+    if not destinations or not active_entries:
         return {"decision": "block", "payload": ""}
 
     if not all(is_destination_trusted(d, active_entries, tool=tool) for d in destinations):
@@ -454,6 +616,7 @@ def evaluate_action(
             locales=locales,
             restore_trusted=allow_restore,
             changed=changed,
+            dest_fields=effective_dest_fields,
         )
         decision = "redact" if changed[0] else "allow"
         return {
