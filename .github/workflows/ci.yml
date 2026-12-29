@@ -8,7 +8,7 @@ on:
 
 jobs:
   test:
-    name: Test (Python ${{ matrix.python-version }})
+    name: Test Full + Vision (Linux, Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -32,7 +32,7 @@ jobs:
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          pip install -e ".[dev,dev-vision]"
 
       - name: Run Ruff Lint Checks
         run: |
@@ -48,7 +48,7 @@ jobs:
 
       - name: Run Pytest Suite with Coverage
         run: |
-          pytest
+          pytest --ignore=tests/e2e
 
       - name: Run Multi-Platform Packaging Tests
         run: |
@@ -76,6 +76,88 @@ jobs:
       - name: Run Offline Failure Cases Reproducibility Suite
         run: |
           python examples/failure_cases.py
+
+  test-core-os:
+    name: Test Core Text-Only (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: "3.13"
+          - os: windows-latest
+            python-version: "3.12"
+          - os: macos-latest
+            python-version: "3.12"
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: "pip"
+
+      - name: Install Core + Text Dev Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run Core Text-Only Tests
+        run: |
+          pytest --no-cov --ignore=tests/vision --ignore=tests/e2e --ignore=tests/test_content_inspector_matrix.py --ignore=tests/test_leak_matrix.py --ignore=tests/test_demo_api.py --ignore=tests/test_placeholder_collisions.py --ignore=tests/test_tool_output_inspection.py --ignore=tests/test_hardening_regressions.py
+
+  wheel-clean-install:
+    name: Clean Wheel Install Smoke Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Build Wheel and Install in Fresh Venv Outside Repo
+        run: |
+          python -m pip install --upgrade pip
+          pip wheel --no-deps -w /tmp/vp-dist .
+          python -m venv /tmp/vp-clean-venv
+          /tmp/vp-clean-venv/bin/pip install /tmp/vp-dist/vaultproxy-*.whl
+          cd /tmp
+          /tmp/vp-clean-venv/bin/python -c "import vaultproxy; print(vaultproxy.__version__)"
+          /tmp/vp-clean-venv/bin/vaultproxy version
+          /tmp/vp-clean-venv/bin/vaultproxy --help
+          /tmp/vp-clean-venv/bin/vaultproxy check "API_KEY=sk-proj-abc123def456ghi789jkl012mno345pqr"
+
+  browser-e2e:
+    name: Console Browser & Keyboard E2E
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install VaultProxy and Playwright
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" playwright
+          playwright install --with-deps chromium
+
+      - name: Run Console Browser & Keyboard Tests
+        run: |
+          pytest tests/e2e --no-cov
 
   node-wrapper:
     name: Node.js CLI Wrapper Check (Node ${{ matrix.node-version }})

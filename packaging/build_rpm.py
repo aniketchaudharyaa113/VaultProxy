@@ -16,13 +16,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _read_package_version() -> str:
-    import re
+    import tomllib
 
-    init_text = (REPO_ROOT / "vaultproxy" / "__init__.py").read_text(encoding="utf-8")
-    match = re.search(r'__version__\s*=\s*"([^"]+)"', init_text)
-    if not match:
-        raise RuntimeError("Could not determine version from vaultproxy/__init__.py")
-    return match.group(1)
+    data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    version = data.get("project", {}).get("version")
+    if not isinstance(version, str) or not version:
+        raise RuntimeError("Could not determine version from pyproject.toml")
+    return version
 
 
 VERSION = _read_package_version()
