@@ -80,13 +80,67 @@ TEXT_PART_TYPES = frozenset({"text", "input_text", "output_text", "refusal"})
 IMAGE_PART_TYPES = frozenset({"image_url", "input_image", "image"})
 FILE_PART_TYPES = frozenset({"file", "input_file", "document"})
 AUDIO_PART_TYPES = frozenset({"input_audio"})
-PASSTHROUGH_STRUCTURAL_BLOCKS = frozenset({"tool_use"})
-CONTAINER_PART_TYPES = frozenset({"tool_result"})
+PASSTHROUGH_STRUCTURAL_BLOCKS = frozenset(
+    {
+        "tool_use",
+        "server_tool_use",
+        "mcp_tool_use",
+        "tool_reference",
+        "web_search_result",
+        "web_search_tool_result_error",
+        "web_fetch_tool_result_error",
+        "code_execution_result",
+        "code_execution_tool_result_error",
+        "bash_code_execution_result",
+        "bash_code_execution_tool_result_error",
+        "text_editor_code_execution_view_result",
+        "text_editor_code_execution_create_result",
+        "text_editor_code_execution_str_replace_result",
+        "text_editor_code_execution_tool_result_error",
+        "advisor_result",
+        "advisor_redacted_result",
+        "compaction",
+    }
+)
+CONTAINER_PART_TYPES = frozenset(
+    {
+        "tool_result",
+        "web_search_tool_result",
+        "web_fetch_tool_result",
+        "web_fetch_result",
+        "code_execution_tool_result",
+        "bash_code_execution_tool_result",
+        "text_editor_code_execution_tool_result",
+        "mcp_tool_result",
+        "tool_search_tool_result",
+        "advisor_tool_result",
+    }
+)
 
 # Top-level items inside Responses API ``input[]`` that are message/call wrappers
 # rather than raw content parts.
 RESPONSES_INPUT_ITEM_TYPES = frozenset(
-    {"message", "function_call", "function_call_output", "reasoning", "item_reference"}
+    {
+        "message",
+        "function_call",
+        "function_call_output",
+        "reasoning",
+        "item_reference",
+        "web_search_call",
+        "file_search_call",
+        "code_interpreter_call",
+        "mcp_call",
+        "mcp_list_tools",
+        "mcp_approval_request",
+        "mcp_approval_response",
+        "local_shell_call",
+        "local_shell_call_output",
+        "custom_tool_call",
+        "custom_tool_call_output",
+        "compaction",
+        "computer_call",
+        "computer_call_output",
+    }
 )
 
 _DATA_URI_RE = re.compile(
@@ -593,6 +647,22 @@ async def _inspect_content_part(
             new_item["summary"] = await _inspect_reasoning_summary(
                 part["summary"], route_style, vault, result
             )
+        if ptype == "code_interpreter_call" and isinstance(part.get("outputs"), list):
+            inspected_outputs: list[Any] = []
+            for out_item in part["outputs"]:
+                if isinstance(out_item, dict) and out_item.get("type") == "logs":
+                    inspected_outputs.append(out_item)
+                elif isinstance(out_item, dict) and "type" in out_item:
+                    rep = await _inspect_content_part(
+                        out_item, route_style, vault, result
+                    )
+                    if isinstance(rep, list):
+                        inspected_outputs.extend(rep)
+                    else:
+                        inspected_outputs.append(rep)
+                else:
+                    inspected_outputs.append(out_item)
+            new_item["outputs"] = inspected_outputs
         return [new_item]
 
     if ptype in TEXT_PART_TYPES:

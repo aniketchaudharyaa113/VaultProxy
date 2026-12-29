@@ -6,6 +6,29 @@ from vaultproxy.detectors import Span
 
 _EXISTING_TOKEN_RE = re.compile(r"\[[A-Za-z][A-Za-z0-9_]*_\d+\]")
 
+# Provider-signed or encrypted fields that must be round-tripped verbatim.
+OPAQUE_PROTECTED_KEYS: frozenset[str] = frozenset(
+    {
+        "encrypted_content",
+        "encrypted_index",
+        "signature",
+        "thought_signature",
+        "redacted_data",
+    }
+)
+OPAQUE_DATA_BLOCK_TYPES: frozenset[str] = frozenset(
+    {"redacted_thinking", "advisor_redacted_result"}
+)
+
+
+def is_opaque_protected_field(parent: dict[str, Any], key: Any) -> bool:
+    """Return True if ``parent[key]`` is an encrypted/signature field that must never be edited."""
+    if not isinstance(key, str):
+        return False
+    if key in OPAQUE_PROTECTED_KEYS:
+        return True
+    return key == "data" and parent.get("type") in OPAQUE_DATA_BLOCK_TYPES
+
 
 class RequestVault:
     """Per-request vault mapping raw values to typed tokens (and vice versa)."""

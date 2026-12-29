@@ -7,7 +7,7 @@ from typing import Any
 
 from vaultproxy.config import settings
 from vaultproxy.notify import emit_deny_event
-from vaultproxy.vault import RequestVault
+from vaultproxy.vault import RequestVault, is_opaque_protected_field
 
 logger = logging.getLogger("vaultproxy.restore")
 
@@ -976,6 +976,9 @@ def _restore_nested_strings_gated(
 
             out: dict[Any, Any] = {}
             for k, v in node.items():
+                if is_opaque_protected_field(node, k):
+                    out[k] = v
+                    continue
                 new_k = restore_text(k, vault) if isinstance(k, str) else k
                 child_idx = idx_hint if k == "item" else None
                 out[new_k] = _walk(v, k, child_idx, inside_approved_tool)
@@ -1016,12 +1019,14 @@ def _restore_nested_strings(obj: Any, vault: RequestVault, parent_key: str = "")
     if isinstance(obj, dict):
         if obj.get("type") in ("thinking", "redacted_thinking"):
             return obj
-        return {
-            (restore_text(k, vault) if isinstance(k, str) else k): _restore_nested_strings(
-                v, vault, k
-            )
-            for k, v in obj.items()
-        }
+        out: dict[Any, Any] = {}
+        for k, v in obj.items():
+            if is_opaque_protected_field(obj, k):
+                out[k] = v
+                continue
+            new_k = restore_text(k, vault) if isinstance(k, str) else k
+            out[new_k] = _restore_nested_strings(v, vault, k)
+        return out
     if isinstance(obj, list):
         return [_restore_nested_strings(item, vault, parent_key) for item in obj]
     if isinstance(obj, str):

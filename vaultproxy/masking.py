@@ -9,7 +9,7 @@ from vaultproxy.detectors.registry import run_rule_detectors
 from vaultproxy.detectors.secrets import sensitive_value_span
 from vaultproxy.gemma_layer import GemmaLayerError, run_gemma_detection
 from vaultproxy.merge import merge_spans
-from vaultproxy.vault import RequestVault
+from vaultproxy.vault import RequestVault, is_opaque_protected_field
 
 SLM_CHUNK_CHARS = 6000
 SLM_OVERLAP_CHARS = 300
@@ -318,6 +318,8 @@ class MaskingEngine:
                         v, str
                     ):
                         continue
+                    if is_opaque_protected_field(obj, k):
+                        continue
                     if _is_vision_data_uri(k, v, path, obj):
                         continue
                     if k == "arguments" and isinstance(v, str):
@@ -550,6 +552,8 @@ class MaskingEngine:
                     elif is_exact_structural_allowlist_position(k, path) and isinstance(
                         v, str
                     ):
+                        res[new_k] = v
+                    elif is_opaque_protected_field(obj, k):
                         res[new_k] = v
                     elif _is_vision_data_uri(k, v, path, obj):
                         res[new_k] = v
