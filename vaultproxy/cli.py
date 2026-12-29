@@ -103,6 +103,9 @@ def build_parser() -> argparse.ArgumentParser:
     doctor_parser.add_argument(
         "--port", type=int, default=8000, help="Port to verify (default: 8000)"
     )
+    doctor_parser.add_argument(
+        "--json", action="store_true", help="Output diagnostics in JSON format"
+    )
 
     # 4. check
     check_parser = subparsers.add_parser(
@@ -757,30 +760,60 @@ def _check_port_free(host: str, port: int) -> bool:
             return False
 
 
-async def run_doctor(port: int = 8000) -> int:
-    print("=== VaultProxy Doctor Diagnostics ===")
+async def run_doctor(port: int = 8000, *, json_output: bool = False) -> int:
+    checks: list[dict[str, str]] = []
+    notes: list[str] = []
     all_ok = True
+
+    def _record(
+        name: str,
+        status: str,
+        message: str,
+        *,
+        cause: str = "",
+        fix: str = "",
+    ) -> None:
+        nonlocal all_ok
+        entry: dict[str, str] = {"name": name, "status": status, "message": message}
+        if cause:
+            entry["cause"] = cause
+        if fix:
+            entry["fix"] = fix
+        checks.append(entry)
+        if status == "FAIL":
+            all_ok = False
 
     # 1. Python version
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
     if sys.version_info >= (3, 11):  # noqa: UP036
-        print(f"{_tag('PASS')} Python version: {py_ver}")
+        _record("python_version", "PASS", f"Python version: {py_ver}")
     else:
-        print(f"{_tag('FAIL')} Python version: {py_ver} (Python >= 3.11 required)")
-        all_ok = False
+        _record(
+            "python_version",
+            "FAIL",
+            f"Python version: {py_ver} (Python >= 3.11 required)",
+            cause=f"Running unsupported Python {py_ver}.",
+            fix="Install Python 3.11 or 3.12 and recreate the virtual environment.",
+        )
 
     # 2. Port free
     if _check_port_free("127.0.0.1", port):
-        print(f"{_tag('PASS')} Port {port}: Free")
+        _record("port", "PASS", f"Port {port}: Free")
     else:
-        print(f"{_tag('WARN')} Port {port}: In use (Fix hint: free the port or specify --port <port>)")
+        _record(
+            "port",
+            "WARN",
+            f"Port {port}: In use",
+            cause=f"Another process is already bound to 127.0.0.1:{port}.",
+            fix="Stop the process using that port or run `vaultproxy run --port <other_port>`.",
+        )
 
     # 3. UPSTREAM_BASE_URL form & reachability
     upstream_url = settings.UPSTREAM_BASE_URL
     if upstream_url:
         parsed = urlparse(upstream_url)
         if parsed.scheme in ("http", "https") and parsed.netloc:
-            print(f"{_tag('PASS')} UPSTREAM_BASE_URL format: Valid ({upstream_url})")
+            _record("upstream_url", "PASS", f"UPSTREAM_BASE_URL format: Valid ({upstream_url})")
             models_url = build_upstream_url(upstream_url, "models")
             try:
                 headers = {}
@@ -789,55 +822,76 @@ async def run_doctor(port: int = 8000) -> int:
                 async with httpx.AsyncClient(timeout=2.0) as client:
                     resp = await client.get(models_url, headers=headers)
                     if resp.status_code in (200, 401, 403):
-                        print(f"{_tag('PASS')} Upstream endpoint responds (status {resp.status_code})")
+                        _record("upstream_reachability", "PASS", f"Upstream endpoint responds (status {resp.status_code})")
                     else:
-                        print(f"{_tag('WARN')} Upstream endpoint returned status {resp.status_code} at {models_url}")
+                        _record(
+                            "upstream_reachability",
+                            "WARN",
+                            f"Upstream endpoint returned status {resp.status_code} at {models_url}",
+                            cause=f"HTTP {resp.status_code} from {models_url}.",
+                            fix="Verify UPSTREAM_BASE_URL points to a compatible API base URL.",
+                        )
             except httpx.HTTPError as e:
-                print(
-                    f"{_tag('WARN')} Upstream reachability probe failed: {type(e).__name__} "
-                    f"(Fix hint: verify upstream is running at {models_url})"
+                _record(
+                    "upstream_reachability",
+                    "WARN",
+                    f"Upstream reachability probe failed: {type(e).__name__}",
+                    cause=f"{type(e).__name__} contacting {models_url}.",
+                    fix=f"Verify upstream is running and reachable at {models_url}.",
                 )
         else:
-            print(
-                f"{_tag('FAIL')} UPSTREAM_BASE_URL format invalid: {upstream_url} "
-                "(Fix hint: use http:// or https:// followed by host[:port])"
+            _record(
+                "upstream_url",
+                "FAIL",
+                f"UPSTREAM_BASE_URL format invalid: {upstream_url}",
+                cause="URL must use http:// or https:// and include a host.",
+                fix="Set UPSTREAM_BASE_URL to e.g. https://api.openai.com/v1 in .env.",
             )
-            all_ok = False
     else:
-        print(f"{_tag('WARN')} UPSTREAM_BASE_URL is not set (Fix hint: set UPSTREAM_BASE_URL in .env)")
+        _record(
+            "upstream_url",
+            "WARN",
+            "UPSTREAM_BASE_URL is not set",
+            cause="Missing UPSTREAM_BASE_URL configuration.",
+            fix="Set UPSTREAM_BASE_URL in .env or pass --upstream to `vaultproxy run`.",
+        )
 
     # 4. Upstream key present (never printed)
     if settings.UPSTREAM_API_KEY:
-        print(f"{_tag('PASS')} UPSTREAM_API_KEY is configured (value withheld)")
+        _record("upstream_api_key", "PASS", "UPSTREAM_API_KEY is configured (value withheld)")
     else:
-        print(f"{_tag('INFO')} UPSTREAM_API_KEY is not set (optional for mock/local upstreams)")
+        _record("upstream_api_key", "INFO", "UPSTREAM_API_KEY is not set (optional for local upstreams or pass-through mode)")
 
     # 5. Auth token
     token = settings.VAULT_AUTH_TOKEN
     is_prod = settings.VAULT_PROFILE.lower() == "production"
     if token:
         if len(token) >= 24:
-            print(f"{_tag('PASS')} VAULT_AUTH_TOKEN configured ({len(token)} chars)")
+            _record("vault_auth_token", "PASS", f"VAULT_AUTH_TOKEN configured ({len(token)} chars)")
         else:
-            print(
-                f"{_tag('FAIL')} VAULT_AUTH_TOKEN too short ({len(token)} chars; min 24 required). "
-                "(Fix hint: run 'vaultproxy init' or set a token >=24 chars)"
+            _record(
+                "vault_auth_token",
+                "FAIL",
+                f"VAULT_AUTH_TOKEN too short ({len(token)} chars; min 24 required).",
+                cause=f"Token length {len(token)} is below the 24-character minimum.",
+                fix="Run `vaultproxy init` or set a random VAULT_AUTH_TOKEN (>= 24 chars).",
             )
-            all_ok = False
     else:
         if is_prod:
-            print(
-                f"{_tag('FAIL')} VAULT_AUTH_TOKEN required in production profile "
-                "(Fix hint: set VAULT_AUTH_TOKEN in .env)"
+            _record(
+                "vault_auth_token",
+                "FAIL",
+                "VAULT_AUTH_TOKEN required in production profile",
+                cause="VAULT_PROFILE=production requires client authentication.",
+                fix="Set VAULT_AUTH_TOKEN (>= 24 chars) in .env or your environment.",
             )
-            all_ok = False
         else:
-            print(f"{_tag('INFO')} VAULT_AUTH_TOKEN not set (development profile allows unauthenticated access)")
+            _record("vault_auth_token", "INFO", "VAULT_AUTH_TOKEN not set (development profile allows unauthenticated access)")
 
     # 6. SLM reachable & model check
     backend = settings.GEMMA_BACKEND.lower()
     if backend == "off":
-        print(f"{_tag('PASS')} GEMMA_BACKEND=off (rules-only mode, offline)")
+        _record("slm_backend", "PASS", "GEMMA_BACKEND=off (rules-only mode, offline)")
     elif backend == "ollama":
         ollama_url = settings.OLLAMA_URL.rstrip("/")
         try:
@@ -849,43 +903,66 @@ async def run_doctor(port: int = 8000) -> int:
                 models = [m.get("name", "") for m in resp.json().get("models", [])]
                 model_present = any(settings.GEMMA_MODEL in name for name in models)
                 if model_present:
-                    print(
-                        f"{_tag('PASS')} Ollama reachable at {ollama_url}, "
-                        f"model '{settings.GEMMA_MODEL}' installed (latency: {t_latency:.1f}ms)"
+                    _record(
+                        "slm_backend",
+                        "PASS",
+                        f"Ollama reachable at {ollama_url}, model '{settings.GEMMA_MODEL}' installed (latency: {t_latency:.1f}ms)",
                     )
                 else:
-                    print(
-                        f"{_tag('WARN')} Ollama reachable, but model '{settings.GEMMA_MODEL}' not found. "
-                        f"(Fix hint: run 'ollama pull {settings.GEMMA_MODEL}')"
+                    _record(
+                        "slm_backend",
+                        "WARN",
+                        f"Ollama reachable, but model '{settings.GEMMA_MODEL}' not found.",
+                        cause=f"Model '{settings.GEMMA_MODEL}' is missing from Ollama /api/tags.",
+                        fix=f"Run `ollama pull {settings.GEMMA_MODEL}` or change GEMMA_MODEL.",
                     )
 
                 concurrency = getattr(settings, "GEMMA_CONCURRENCY_LIMIT", 4)
                 latency_sec = max(t_latency / 1000.0, 0.05)
                 est_throughput = concurrency / latency_sec
-                print(
-                    f"{_tag('INFO')} SLM concurrency limit: {concurrency} slots, "
-                    f"estimated max throughput: {est_throughput:.1f} req/s"
+                notes.append(
+                    f"SLM concurrency limit: {concurrency} slots, estimated max throughput: {est_throughput:.1f} req/s"
                 )
                 if settings.STRICT_MODE:
-                    print(
-                        f"{_tag('WARN')} STRICT_MODE is ON: incoming requests exceeding SLM throughput will be refused with 503."
+                    _record(
+                        "slm_strict_capacity",
+                        "WARN",
+                        "STRICT_MODE is ON: requests exceeding SLM throughput will return 503.",
+                        cause="Fail-closed strict mode rejects SLM queue timeouts.",
+                        fix="Scale GEMMA_CONCURRENCY_LIMIT or disable STRICT_MODE if soft degradation is acceptable.",
                     )
             else:
-                print(f"{_tag('WARN')} Ollama returned status {resp.status_code} at {ollama_url}")
+                _record(
+                    "slm_backend",
+                    "WARN",
+                    f"Ollama returned status {resp.status_code} at {ollama_url}",
+                    cause=f"Unexpected HTTP {resp.status_code} from local Ollama.",
+                    fix="Check Ollama logs or switch GEMMA_BACKEND=off.",
+                )
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
-            print(
-                f"{_tag('WARN')} Ollama unreachable at {ollama_url}: {type(e).__name__} "
-                "(Fix hint: start Ollama or set GEMMA_BACKEND=off)"
+            _record(
+                "slm_backend",
+                "WARN",
+                f"Ollama unreachable at {ollama_url}: {type(e).__name__}",
+                cause=f"{type(e).__name__} contacting {ollama_url}.",
+                fix="Start Ollama or set GEMMA_BACKEND=off.",
             )
     elif backend == "gemini":
-        print(
-            f"{_tag('FAIL')} GEMMA_BACKEND=gemini has been removed because it sent unmasked text to Google. "
-            "(Fix hint: switch GEMMA_BACKEND=ollama for local NER or GEMMA_BACKEND=off)"
+        _record(
+            "slm_backend",
+            "FAIL",
+            "GEMMA_BACKEND=gemini has been removed because it sent unmasked text to Google.",
+            cause="Remote SLM backend leaked unmasked text before masking.",
+            fix="Switch GEMMA_BACKEND=ollama (local) or GEMMA_BACKEND=off.",
         )
-        all_ok = False
     else:
-        print(f"{_tag('FAIL')} Unknown GEMMA_BACKEND: {backend} (allowed: off, ollama)")
-        all_ok = False
+        _record(
+            "slm_backend",
+            "FAIL",
+            f"Unknown GEMMA_BACKEND: {backend} (allowed: off, ollama)",
+            cause=f"Unsupported GEMMA_BACKEND value '{backend}'.",
+            fix="Set GEMMA_BACKEND to 'off' or 'ollama'.",
+        )
 
     # 7. Vision subsystem status
     if settings.VISION_ENABLED:
@@ -894,19 +971,27 @@ async def run_doctor(port: int = 8000) -> int:
         has_pil = importlib.util.find_spec("PIL") is not None
         has_rapid = importlib.util.find_spec("rapidocr_onnxruntime") is not None
         if has_pil and (settings.VISION_OCR_BACKEND != "rapidocr" or has_rapid):
-            print(
-                f"{_tag('PASS')} VISION_ENABLED=true (backend={settings.VISION_OCR_BACKEND}, "
-                f"self_verify={settings.VISION_SELF_VERIFY}, qr_scan={settings.VISION_QR_SCAN})"
+            _record(
+                "vision",
+                "PASS",
+                f"VISION_ENABLED=true (backend={settings.VISION_OCR_BACKEND}, self_verify={settings.VISION_SELF_VERIFY}, qr_scan={settings.VISION_QR_SCAN})",
             )
         else:
-            print(
-                f"{_tag('WARN')} VISION_ENABLED=true but optional vision dependencies are missing "
-                "(Fix hint: pip install \"vaultproxy[vision] @ git+https://github.com/aniketchaudharyaa113/VaultProxy\")"
+            _record(
+                "vision",
+                "WARN",
+                "VISION_ENABLED=true but optional vision dependencies are missing",
+                cause="Required OCR/image packages are not installed.",
+                fix='Install extras with `pip install "vaultproxy[vision]"` or set VISION_ENABLED=false.',
             )
     else:
-        print(f"{_tag('INFO')} VISION_ENABLED=false (images governed by NON_TEXT_POLICY={settings.effective_non_text_policy})")
+        _record(
+            "vision",
+            "INFO",
+            f"VISION_ENABLED=false (images governed by NON_TEXT_POLICY={settings.effective_non_text_policy})",
+        )
 
-    # 7. Production profile checks
+    # 8. Production profile checks
     if is_prod:
         prod_issues = []
         if settings.DEMO_MODE:
@@ -915,12 +1000,39 @@ async def run_doctor(port: int = 8000) -> int:
         if token and any(s in token.lower() for s in placeholder_substrings):
             prod_issues.append(f"VAULT_AUTH_TOKEN contains placeholder text: '{token[:8]}...'")
         if prod_issues:
-            print("[FAIL] Production profile validation issues:")
-            for issue in prod_issues:
-                print(f"  - {issue}")
-            all_ok = False
+            _record(
+                "production_profile",
+                "FAIL",
+                "; ".join(prod_issues),
+                cause="One or more production safety constraints were violated.",
+                fix="Set DEMO_MODE=false and generate a random VAULT_AUTH_TOKEN with `vaultproxy init`.",
+            )
         else:
-            print("[PASS] Production profile validation checks passed")
+            _record("production_profile", "PASS", "Production profile validation checks passed")
+
+    if json_output:
+        import json as _json
+
+        payload = {
+            "ok": all_ok,
+            "port": port,
+            "profile": settings.VAULT_PROFILE,
+            "locales": settings.VAULT_LOCALES,
+            "tool_policy": settings.effective_tool_policy,
+            "checks": checks,
+            "notes": notes,
+        }
+        print(_json.dumps(payload, indent=2))
+        return 0 if all_ok else 1
+
+    print("=== VaultProxy Doctor Diagnostics ===")
+    for c in checks:
+        line = f"{_tag(c['status'])} {c['message']}"
+        if "fix" in c:
+            line += f" (Fix hint: {c['fix']})"
+        print(line)
+    for note in notes:
+        print(f"{_tag('INFO')} {note}")
 
     print("--------------------------------------")
     if all_ok:
@@ -929,13 +1041,14 @@ async def run_doctor(port: int = 8000) -> int:
         if settings.DEMO_MODE:
             print(f"Demo Workbench: http://127.0.0.1:{port}/demo/console/")
         return 0
-    else:
-        print("Doctor Result: ISSUES FOUND (See fix hints above)")
-        return 1
+    print("Doctor Result: ISSUES FOUND (See fix hints above)")
+    return 1
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
-    return asyncio.run(run_doctor(port=args.port))
+    return asyncio.run(
+        run_doctor(port=args.port, json_output=bool(getattr(args, "json", False)))
+    )
 
 
 _SDK_SNIPPETS: dict[str, str] = {
