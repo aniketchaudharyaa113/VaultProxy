@@ -691,6 +691,13 @@ def _read_pty_until(master_fd: int, needle: bytes, timeout: float = 1.5) -> byte
     return bytes(buf)
 
 
+_requires_openpty = pytest.mark.skipif(
+    not hasattr(os, "openpty"),
+    reason="os.openpty() is only available on Unix (Python os module docs)",
+)
+
+
+@_requires_openpty
 def test_pty_timeout_leaves_no_reader_discards_late_input_and_next_prompt_works_sync(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -758,6 +765,7 @@ def test_pty_timeout_leaves_no_reader_discards_late_input_and_next_prompt_works_
         # end sync PTY test
 
 
+@_requires_openpty
 def test_pty_timeout_leaves_no_reader_discards_late_input_and_next_prompt_works_async(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -825,6 +833,7 @@ def test_pty_timeout_leaves_no_reader_discards_late_input_and_next_prompt_works_
         # end sync PTY test
 
 
+@_requires_openpty
 def test_unsupported_tty_platform_fails_closed_without_spawning_reader(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
