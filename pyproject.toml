@@ -59,6 +59,11 @@ presidio = [
 gliner = [
     "gliner>=0.2.0",
 ]
+# Optional demo workbench metadata extra (core server never imports demo_api
+# unless DEMO_MODE=true; vision/PDF demo tabs also require [vision] and [pdf]).
+demo = [
+    "httpx>=0.27.0",
+]
 # Text-only development dependencies (supports Python 3.11+ without vision/OCR).
 dev = [
     "pytest>=8.0.0",

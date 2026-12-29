@@ -22,8 +22,7 @@ from vaultproxy.content_inspector import (
     UninspectableContentError,
     inspect_request_content,
 )
-from vaultproxy.demo_api import _resolve_repo_path
-from vaultproxy.demo_api import router as demo_router
+from vaultproxy.demo_common import resolve_repo_path as _resolve_repo_path
 from vaultproxy.gemma_layer import GemmaLayerError, circuit_breaker
 from vaultproxy.health import is_authenticated_request
 from vaultproxy.health import router as health_router
@@ -106,8 +105,48 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 app = FastAPI(title="VaultProxy", lifespan=lifespan)
-app.include_router(demo_router)
 app.include_router(health_router)
+_demo_mounted = False
+
+
+def _ensure_demo_mounted() -> bool:
+    """Lazily import and mount demo API + console only when DEMO_MODE is enabled."""
+    global _demo_mounted
+    if _demo_mounted:
+        return True
+    if not settings.DEMO_MODE or settings.VAULT_PROFILE.lower() == "production":
+        return False
+    try:
+        from vaultproxy.demo_api import router as demo_router
+    except ImportError as exc:
+        logger.warning("Demo API extra not installed (%s).", type(exc).__name__)
+        return False
+    app.include_router(demo_router)
+    demo_console_dir = _resolve_repo_path("demo", "console")
+    if demo_console_dir.is_dir():
+        app.mount(
+            "/demo/console",
+            _NoCacheStaticFiles(directory=str(demo_console_dir), html=True),
+            name="console_static",
+        )
+    _demo_mounted = True
+    return True
+
+
+@app.middleware("http")
+async def lazy_demo_loader(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    path = request.url.path
+    if path.startswith("/demo/") and path != "/demo/last":
+        if not settings.DEMO_MODE or settings.VAULT_PROFILE.lower() == "production":
+            return JSONResponse(status_code=404, content={"detail": "Demo mode disabled."})
+        if not _ensure_demo_mounted():
+            return JSONResponse(
+                status_code=404,
+                content={"detail": "Demo API is unavailable. Install optional demo/vision extras."},
+            )
+    return await call_next(request)
 
 
 @app.exception_handler(HTTPException)
@@ -176,13 +215,8 @@ class _NoCacheStaticFiles(StaticFiles):
         return response
 
 
-_DEMO_CONSOLE_DIR = _resolve_repo_path("demo", "console")
-if _DEMO_CONSOLE_DIR.is_dir():
-    app.mount(
-        "/demo/console",
-        _NoCacheStaticFiles(directory=str(_DEMO_CONSOLE_DIR), html=True),
-        name="console_static",
-    )
+# Demo console static files are mounted lazily in _ensure_demo_mounted()
+# so core server startup never imports vaultproxy.demo_api or vision code.
 
 HOP_BY_HOP_HEADERS = {
     "host",

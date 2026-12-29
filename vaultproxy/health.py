@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
 from vaultproxy.config import settings
-from vaultproxy.demo_api import _resolve_repo_path
+from vaultproxy.demo_common import resolve_repo_path as _resolve_repo_path
 
 router = APIRouter()
 
