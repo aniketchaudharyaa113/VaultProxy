@@ -814,6 +814,7 @@ PYTHONPATH=. python tests/test_leak_scenarios.py
 | `VAULT_DESTINATION_POLICY` | `""` | Opt-in destination allowlist gate for tool calls / agent actions (`""` / `off` or `allowlist`) |
 | `VAULT_TRUSTED_DESTINATIONS_FILE` | `""` | Path to JSON file defining trusted destinations (`exact` or `prefix`, case-sensitive, no normalization) |
 | `VAULT_TRUSTED_DESTINATIONS_JSON` | `""` | Inline JSON trusted-destination allowlist override (same schema as file) |
+| `VAULT_DESTINATION_RESTORE_TRUSTED` | `False` | When `VAULT_DESTINATION_POLICY=allowlist`, whether trusted destinations restore real values (`True`) or stay masked (`False`, default) |
 
 </details>
 

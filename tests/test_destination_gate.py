@@ -195,17 +195,34 @@ def test_proxied_tool_call_enforces_destination_allowlist() -> None:
             patch.object(settings, "VAULT_DESTINATION_POLICY", "allowlist"),
             patch.object(settings, "VAULT_TRUSTED_DESTINATIONS_FILE", str(ALLOWLIST_PATH)),
             patch.object(settings, "VAULT_TRUSTED_DESTINATIONS_JSON", ""),
+            patch.object(settings, "VAULT_DESTINATION_RESTORE_TRUSTED", False),
         ):
             restored, withheld = _restore_nested_strings_gated(response_obj, vault)
 
-        tcs = restored["choices"][0]["message"]["tool_calls"]
-        assert fake_tok in tcs[0]["function"]["arguments"]
-        assert fake_tok not in tcs[1]["function"]["arguments"]
-        assert "[SECRET_1]" in tcs[1]["function"]["arguments"]
-        assert fake_tok not in tcs[2]["function"]["arguments"]
-        assert "[SECRET_1]" in tcs[2]["function"]["arguments"]
+        msg = restored["choices"][0]["message"]
+        tcs = msg["tool_calls"]
+        # Only the trusted destination remains executable; secrets stay masked by default.
+        assert [tc["id"] for tc in tcs] == ["tc_ok"]
+        assert fake_tok not in tcs[0]["function"]["arguments"]
+        assert "[SECRET_1]" in tcs[0]["function"]["arguments"]
+        assert "blocked" in (msg.get("content") or "").lower()
         assert withheld == 2
         assert any(e.get("reason_code") == "destination_not_allowlisted" for e in events)
+
+        # Explicit opt-in restores real secrets ONLY for trusted destinations.
+        with (
+            patch.object(settings, "VAULT_TOOL_POLICY", "all"),
+            patch.object(settings, "VAULT_DESTINATION_POLICY", "allowlist"),
+            patch.object(settings, "VAULT_TRUSTED_DESTINATIONS_FILE", str(ALLOWLIST_PATH)),
+            patch.object(settings, "VAULT_TRUSTED_DESTINATIONS_JSON", ""),
+            patch.object(settings, "VAULT_DESTINATION_RESTORE_TRUSTED", True),
+        ):
+            restored_opt_in, withheld_opt_in = _restore_nested_strings_gated(response_obj, vault)
+
+        tcs_opt_in = restored_opt_in["choices"][0]["message"]["tool_calls"]
+        assert [tc["id"] for tc in tcs_opt_in] == ["tc_ok"]
+        assert fake_tok in tcs_opt_in[0]["function"]["arguments"]
+        assert withheld_opt_in == 2
     finally:
         set_notify_callback(None)
 
