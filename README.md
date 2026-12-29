@@ -819,6 +819,8 @@ PYTHONPATH=. python tests/test_leak_scenarios.py
 | `VAULT_TRUSTED_DESTINATIONS_FILE` | `""` | Path to JSON file defining trusted destinations (`exact` or `prefix`, case-sensitive, no normalization) |
 | `VAULT_TRUSTED_DESTINATIONS_JSON` | `""` | Inline JSON trusted-destination allowlist override (same schema as file) |
 | `VAULT_DESTINATION_RESTORE_TRUSTED` | `False` | When `VAULT_DESTINATION_POLICY=allowlist`, whether trusted destinations restore real values (`True`) or stay masked (`False`, default) |
+| `VAULT_KNOWN_SECRETS_FILE` | `""` | Opt-in path to a `.env` or newline-delimited secrets file held in memory only; covers only the listed values across plain and obfuscated forms |
+| `VAULT_KNOWN_SECRETS_MIN_LEN` | `8` | Minimum character length for values loaded from `VAULT_KNOWN_SECRETS_FILE` (shorter/common values are ignored) |
 
 </details>
 

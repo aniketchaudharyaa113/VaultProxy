@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     VAULT_ALLOWLIST_EXACT: str = ""
     VAULT_DENYLIST_EXACT: str = ""
 
+    # Opt-in in-memory guard for user-supplied secret values (e.g. .env path)
+    VAULT_KNOWN_SECRETS_FILE: str = ""
+    VAULT_KNOWN_SECRETS_MIN_LEN: int = 8
+
     # Per-tool restore gate (empty defaults by profile: 'allowlist' in production, 'all' in development)
     VAULT_TOOL_POLICY: str = ""
     VAULT_TOOL_ALLOWLIST: str = ""

@@ -32,6 +32,7 @@ from vaultproxy.detectors.packs.india import INDIA_DETECTORS
 from vaultproxy.detectors.packs.sg import SG_DETECTORS
 from vaultproxy.detectors.packs.uk import UK_DETECTORS
 from vaultproxy.detectors.packs.us import US_DETECTORS
+from vaultproxy.known_secrets import detect_known_secrets, known_secrets_cache_tag
 
 logger = logging.getLogger("vaultproxy.detectors.registry")
 
@@ -78,6 +79,8 @@ def _detection_cache_key(text: str, locales_raw: str) -> str:
     h.update(settings.VAULT_ALLOWLIST_EXACT.encode("utf-8"))
     h.update(b"\x00")
     h.update(settings.VAULT_DENYLIST_EXACT.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(known_secrets_cache_tag().encode("utf-8"))
     h.update(b"\x00")
     h.update(text.encode("utf-8", errors="surrogatepass"))
     return h.hexdigest()
@@ -224,6 +227,9 @@ def run_rule_detectors(text: str, *, locales: str | None = None) -> list[Span]:
                         raw_spans.append(mapped_sp)
 
     raw_spans.extend(detect_encoded_mirrors(normalized_text, raw_spans))
+
+    if settings.VAULT_KNOWN_SECRETS_FILE:
+        raw_spans.extend(detect_known_secrets(normalized_text))
 
     denylist = _parse_exact_list(settings.VAULT_DENYLIST_EXACT)
     for term in sorted(set(denylist), key=len, reverse=True):
