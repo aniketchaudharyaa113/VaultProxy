@@ -44,7 +44,7 @@ vaultproxy init --preset agent-safe
 Install the CLI/library directly from GitHub (Python 3.11+; optional `[vision,pdf]` requires Python 3.11–3.12 today):
 
 ```bash
-pip install "git+https://github.com/aniketchaudharyaa113/VaultProxy.git@final"
+pip install "git+https://github.com/aniketchaudharyaa113/VaultProxy.git@main"
 vaultproxy init --preset developer
 vaultproxy check "PAN ABCPB1234F, email alice@example.com"
 ```

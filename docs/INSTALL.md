@@ -1,6 +1,6 @@
 # VaultProxy Installation, Demo Workbench, and Docker Guide
 
-> **Version note:** PyPI currently hosts `0.3.5`, which predates the PR #13–#15 and final-round fixes. Until a human maintainer publishes `0.4.0` to PyPI, install from GitHub (`@final` for this PR, or `@main` once merged).
+> **Version note:** PyPI currently hosts `0.3.5`, which predates the PR #13–#15 and final-round fixes. Until a human maintainer publishes `0.4.0` to PyPI, install from GitHub (`@main`).
 
 Run all install commands in your **terminal shell**, not inside Python (`>>>`). If you see a `SyntaxError` after typing `pip` or `uv`, type `exit()` first to leave Python and run the command in your terminal.
 
@@ -15,7 +15,7 @@ Run all install commands in your **terminal shell**, not inside Python (`>>>`). 
 Install [uv](https://docs.astral.sh/uv/) if you do not already have it, then install VaultProxy as an isolated command-line tool:
 
 ```bash
-uv tool install --python 3.12 "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy.git@final"
+uv tool install --python 3.12 "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy.git@main"
 vaultproxy version
 ```
 
@@ -43,7 +43,7 @@ Activate the virtual environment for your shell:
 Then install the package:
 
 ```bash
-uv pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy.git@final"
+uv pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy.git@main"
 ```
 
 If you prefer standard `pip` instead of `uv`, create the virtual environment with `python3.12 -m venv` (because `uv venv` does not include `pip`), activate it as shown above, and install with `python -m pip`:
@@ -51,7 +51,7 @@ If you prefer standard `pip` instead of `uv`, create the virtual environment wit
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate   # fish: source .venv/bin/activate.fish | Win PS: .venv\Scripts\Activate.ps1
-python -m pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy.git@final"
+python -m pip install "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy.git@main"
 ```
 
 For core text-only use on Python 3.11+, drop `[vision,pdf]`.
@@ -62,7 +62,7 @@ Arch Linux manages system Python packages through `pacman`, so running `pip inst
 
 ```bash
 sudo pacman -S uv
-uv tool install --python 3.12 "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy.git@final"
+uv tool install --python 3.12 "vaultproxy[vision,pdf] @ git+https://github.com/aniketchaudharyaa113/VaultProxy.git@main"
 ```
 
 ## 5. Windows
@@ -73,7 +73,7 @@ In PowerShell or Command Prompt (using the Python launcher for Python 3.12):
 
 ```powershell
 py -3.12 -m venv vp
-vp\Scripts\pip install "git+https://github.com/aniketchaudharyaa113/VaultProxy.git@final"
+vp\Scripts\pip install "git+https://github.com/aniketchaudharyaa113/VaultProxy.git@main"
 vp\Scripts\vaultproxy check "PAN ABCPB1234F"
 ```
 
