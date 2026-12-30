@@ -77,6 +77,10 @@ jobs:
         run: |
           python examples/failure_cases.py
 
+      - name: Run End-to-End Multi-Channel Leak Suite
+        run: |
+          python eval/e2e/run_e2e_leaks.py
+
   test-core-os:
     name: Test Core Text-Only (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
