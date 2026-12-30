@@ -106,7 +106,7 @@ The demo uses a **bundled mock upstream server** (`demo/mock_upstream.py`) that 
 ### Clone and install (with your venv active)
 
 ```bash
-git clone -b final https://github.com/aniketchaudharyaa113/VaultProxy.git
+git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
 cd VaultProxy
 uv venv --python 3.12 .venv
 source .venv/bin/activate   # fish: source .venv/bin/activate.fish | Win PS: .venv\Scripts\Activate.ps1

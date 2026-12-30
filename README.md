@@ -3,7 +3,7 @@
 VaultProxy sits between your app (or coding agent) and a cloud AI provider to mask secrets and personal data before they leave your machine.
 It replaces matching items with placeholders like `[PAN_1]` and `[EMAIL_1]` outbound, restores them on your side when requested, and optionally blocks untrusted tool destinations or scans model replies for fresh secrets.
 
-> **Pre-release status (`0.3.5` on PyPI; branch `final` here).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it or choosing a preset does not make a deployment compliant.
+> **Pre-release status (`0.3.5` on PyPI; `main` is newer).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it or choosing a preset does not make a deployment compliant.
 
 ## Jury: start here (2 minutes)
 
@@ -12,7 +12,7 @@ Runs entirely locally with **fake data and a mock upstream** — no real AI prov
 > **Install from GitHub, not PyPI:** PyPI currently only has `0.3.5`, which predates the PR #13–#15 and final-round leak fixes. Until a human maintainer publishes `0.4.0`, install from GitHub:
 
 ```bash
-git clone -b final https://github.com/aniketchaudharyaa113/VaultProxy.git
+git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
 cd VaultProxy
 python3.12 -m venv .venv
 source .venv/bin/activate   # Windows PowerShell: .venv\Scripts\Activate.ps1
