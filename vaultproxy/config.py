@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     VAULT_TOOL_POLICY: str = ""
     VAULT_TOOL_ALLOWLIST: str = ""
 
+    # Opt-in reply scan: scan model replies/errors for fresh secrets BEFORE restoring placeholders
+    VAULT_SCAN_REPLIES: bool = False
+
     # Opt-in destination allowlist gate for agent actions and proxied tool calls
     VAULT_DESTINATION_POLICY: str = ""
     VAULT_TRUSTED_DESTINATIONS_FILE: str = ""

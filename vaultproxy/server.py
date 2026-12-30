@@ -41,6 +41,7 @@ from vaultproxy.restore import (
     process_anthropic_sse_stream,
     process_responses_sse_stream,
     process_sse_stream,
+    scan_reply_text,
 )
 from vaultproxy.stats import record_masked_counts
 from vaultproxy.vault import RequestVault
@@ -914,7 +915,12 @@ async def chat_completions(request: Request) -> Response:
                         "Passing through non-JSON upstream body (%s)",
                         type(exc).__name__,
                     )
-                    restored_content = content
+                    if settings.VAULT_SCAN_REPLIES:
+                        restored_content = scan_reply_text(
+                            content.decode("utf-8", errors="replace")
+                        ).encode("utf-8")
+                    else:
+                        restored_content = content
                 else:
                     restored_json, tools_withheld_ns = restore_json_payload_gated(
                         resp_json, vault
@@ -1206,7 +1212,12 @@ async def _proxy_generic_llm_post(
             try:
                 resp_json = json.loads(content.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
-                restored_content = content
+                if settings.VAULT_SCAN_REPLIES:
+                    restored_content = scan_reply_text(
+                        content.decode("utf-8", errors="replace")
+                    ).encode("utf-8")
+                else:
+                    restored_content = content
             else:
                 restored_json, tools_withheld_ns = restore_json_payload_gated(
                     resp_json, vault

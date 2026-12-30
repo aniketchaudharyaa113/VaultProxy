@@ -92,6 +92,63 @@ def is_tool_restore_allowed(tool_name: str | None) -> bool:
     return tool_name in allowlist
 
 
+_REPLY_SKIP_SCAN_KEYS = frozenset(
+    {
+        "id",
+        "object",
+        "model",
+        "role",
+        "type",
+        "status",
+        "finish_reason",
+        "stop_reason",
+        "event",
+        "media_type",
+        "tool_call_id",
+        "name",
+    }
+)
+_EXISTING_PLACEHOLDER_RE = re.compile(r"^\[[A-Za-z][A-Za-z0-9_]*_\d+\]$")
+
+
+def scan_reply_text(text: str) -> str:
+    """Scan model reply text for fresh secrets BEFORE placeholder restoration.
+
+    Replaces detected spans with ``[REDACTED_<TYPE>]`` while leaving VaultProxy
+    placeholders (``[PAN_1]``, ``[SECRET_1]``, ...) intact so user values restored
+    afterward are never re-masked. Never logs raw matched values.
+    """
+    if not text:
+        return text
+    from vaultproxy.detectors.registry import run_rule_detectors
+    from vaultproxy.merge import merge_spans
+
+    spans = merge_spans(run_rule_detectors(text))
+    if not spans:
+        return text
+    out: list[str] = []
+    cursor = 0
+    for sp in spans:
+        if sp.start < cursor:
+            continue
+        snippet = text[sp.start : sp.end]
+        if _EXISTING_PLACEHOLDER_RE.match(snippet):
+            continue
+        out.append(text[cursor : sp.start])
+        out.append(f"[REDACTED_{sp.type}]")
+        cursor = sp.end
+    if cursor == 0:
+        return text
+    out.append(text[cursor:])
+    return "".join(out)
+
+
+def _scan_and_restore_text(text: str, vault: RequestVault) -> str:
+    if settings.VAULT_SCAN_REPLIES:
+        text = scan_reply_text(text)
+    return restore_text(text, vault)
+
+
 def restore_text(text: str, vault: RequestVault) -> str:
     """Restore tokens in text in a single regex pass (case-insensitive)."""
     if not text or not vault.token_to_value:
@@ -334,10 +391,23 @@ async def process_sse_stream(
     withheld_keys: set[tuple[str, int, int]] = set()
     buffered_tcs: dict[tuple[int, int], dict[str, Any]] = {}
     buffered_fcs: dict[int, dict[str, Any]] = {}
+    buffered_reply_text: dict[int, list[str]] = {}
     pending_finish: dict[int, str] = {}
     allowed_by_choice: dict[int, bool] = {}
     last_model = model_name
     line_buffer = ""
+
+    def _flush_buffered_reply_text() -> list[str]:
+        if not buffered_reply_text:
+            return []
+        events: list[str] = []
+        for c_idx in list(buffered_reply_text.keys()):
+            parts = buffered_reply_text.pop(c_idx)
+            if not parts:
+                continue
+            cleaned = _scan_and_restore_text("".join(parts), vault)
+            events.append(_emit_chat_chunk(c_idx, {"content": cleaned}))
+        return events
 
     def _emit_chat_chunk(c_idx: int, delta_dict: dict[str, Any], finish: str | None = None) -> str:
         chunk = {
@@ -488,6 +558,7 @@ async def process_sse_stream(
         nonlocal last_model
         if payload == "[DONE]":
             out = _flush_restorer_events(restorers, model_name)
+            out.extend(_flush_buffered_reply_text())
             out.extend(_flush_buffered_chat_tools())
             out.append("data: [DONE]\n\n")
             return out
@@ -522,8 +593,13 @@ async def process_sse_stream(
                 if not isinstance(delta, dict):
                     delta = {}
                 if "content" in delta and isinstance(delta["content"], str):
-                    r = get_restorer(c_idx, 0, "content", json_escape=False)
-                    delta["content"] = r.feed(delta["content"])
+                    if settings.VAULT_SCAN_REPLIES:
+                        buffered_reply_text.setdefault(c_idx, []).append(delta["content"])
+                        delta.pop("content", None)
+                        suppress_chunk = True
+                    else:
+                        r = get_restorer(c_idx, 0, "content", json_escape=False)
+                        delta["content"] = r.feed(delta["content"])
                 if "tool_calls" in delta and isinstance(delta["tool_calls"], list):
                     if gate_on:
                         for t_idx, tc in enumerate(delta["tool_calls"]):
@@ -624,17 +700,17 @@ async def process_sse_stream(
                                 json_escape=True,
                             )
                             fc["arguments"] = r.feed(raw_fc_args)
-                if gate_on and c.get("finish_reason") is not None and (
-                    c.get("finish_reason") in ("tool_calls", "function_call")
-                    or buffered_tcs
-                    or buffered_fcs
+                if c.get("finish_reason") is not None and (
+                    (gate_on and (c.get("finish_reason") in ("tool_calls", "function_call") or buffered_tcs or buffered_fcs))
+                    or (settings.VAULT_SCAN_REPLIES and c_idx in buffered_reply_text)
                 ):
                     pending_finish[c_idx] = str(c["finish_reason"])
                     c["finish_reason"] = None
                     emitted_events.extend(_flush_restorer_events(restorers, last_model))
+                    emitted_events.extend(_flush_buffered_reply_text())
                     emitted_events.extend(_flush_buffered_chat_tools())
                     suppress_chunk = True
-            if gate_on and suppress_chunk:
+            if (gate_on or settings.VAULT_SCAN_REPLIES) and suppress_chunk:
                 has_visible_content = any(
                     isinstance(c, dict)
                     and (
@@ -688,6 +764,8 @@ async def process_sse_stream(
         if not done_emitted:
             for event in _flush_restorer_events(restorers, model_name):
                 yield event
+            for event in _flush_buffered_reply_text():
+                yield event
             for event in _flush_buffered_chat_tools():
                 yield event
 
@@ -720,8 +798,28 @@ async def process_responses_sse_stream(
     withheld_items: set[str] = set()
     buffered_items: dict[str, dict[str, Any]] = {}
     buffered_idx_to_id: dict[int, str] = {}
+    buffered_resp_text: dict[tuple[str, int, int], list[str]] = {}
     line_buffer = ""
     pending_event_line: str | None = None
+
+    def _flush_buffered_resp_text(key: tuple[str, int, int] | None = None) -> list[str]:
+        keys = [key] if key is not None and key in buffered_resp_text else (list(buffered_resp_text.keys()) if key is None else [])
+        out_evs: list[str] = []
+        for k in keys:
+            parts = buffered_resp_text.pop(k, [])
+            if not parts:
+                continue
+            item_id_k, out_idx_k, c_idx_k = k
+            cleaned = _scan_and_restore_text("".join(parts), vault)
+            ev_obj = {
+                "type": "response.output_text.delta",
+                "item_id": item_id_k,
+                "output_index": out_idx_k,
+                "content_index": c_idx_k,
+                "delta": cleaned,
+            }
+            out_evs.append(f"event: response.output_text.delta\ndata: {json.dumps(ev_obj)}\n\n")
+        return out_evs
 
     def _finalize_buffered_response_item(key_id: str, done_item: dict[str, Any] | None = None) -> list[str]:
         from vaultproxy.destination_gate import blocked_tool_notice, evaluate_tool_call
@@ -985,6 +1083,9 @@ async def process_responses_sse_stream(
                         obj["item"] = _restore_nested_strings(item, vault)
             return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "response.output_text.delta" and isinstance(obj.get("delta"), str):
+            if settings.VAULT_SCAN_REPLIES:
+                buffered_resp_text.setdefault((item_id, out_idx, c_idx), []).append(obj["delta"])
+                return []
             obj["delta"] = get_r(item_id, out_idx, c_idx, "text", False).feed(obj["delta"])
             return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "response.function_call_arguments.delta" and isinstance(obj.get("delta"), str):
@@ -1010,9 +1111,9 @@ async def process_responses_sse_stream(
                 )
             return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "response.output_text.done":
-            flushed = _flush_all_events()
+            flushed = [*_flush_all_events(), *_flush_buffered_resp_text((item_id, out_idx, c_idx))]
             if isinstance(obj.get("text"), str):
-                obj["text"] = restore_text(obj["text"], vault)
+                obj["text"] = _scan_and_restore_text(obj["text"], vault)
             return [*flushed, _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type in (
             "response.function_call_arguments.done",
@@ -1038,7 +1139,7 @@ async def process_responses_sse_stream(
                 obj = _restore_nested_strings(obj, vault)
             return [*flushed, _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "response.completed" or ev_type.endswith(".done"):
-            flushed = _flush_all_events()
+            flushed = [*_flush_all_events(), *_flush_buffered_resp_text()]
             restored_obj, _ = _restore_nested_strings_gated(
                 obj,
                 vault,
@@ -1067,12 +1168,16 @@ async def process_responses_sse_stream(
                 yield ev
         for ev in _flush_all_events():
             yield ev
+        for ev in _flush_buffered_resp_text():
+            yield ev
         for k_id in list(buffered_items.keys()):
             for ev in _finalize_buffered_response_item(k_id):
                 yield ev
     except Exception as exc:
         logger.warning("Responses SSE stream interrupted (%s)", type(exc).__name__)
         for ev in _flush_all_events():
+            yield ev
+        for ev in _flush_buffered_resp_text():
             yield ev
         for k_id in list(buffered_items.keys()):
             for ev in _finalize_buffered_response_item(k_id):
@@ -1097,9 +1202,26 @@ async def process_anthropic_sse_stream(
     block_decisions: dict[int, bool] = {}
     withheld_blocks: set[int] = set()
     buffered_blocks: dict[int, dict[str, Any]] = {}
+    buffered_anth_text: dict[int, list[str]] = {}
     allowed_tool_blocks = 0
     line_buffer = ""
     pending_event_line: str | None = None
+
+    def _flush_buffered_anth_text(target_idx: int | None = None) -> list[str]:
+        keys = [target_idx] if target_idx is not None and target_idx in buffered_anth_text else (list(buffered_anth_text.keys()) if target_idx is None else [])
+        out_evs: list[str] = []
+        for k in keys:
+            parts = buffered_anth_text.pop(k, [])
+            if not parts:
+                continue
+            cleaned = _scan_and_restore_text("".join(parts), vault)
+            ev_obj = {
+                "type": "content_block_delta",
+                "index": k,
+                "delta": {"type": "text_delta", "text": cleaned},
+            }
+            out_evs.append(f"event: content_block_delta\ndata: {json.dumps(ev_obj)}\n\n")
+        return out_evs
 
     def _finalize_buffered_anthropic_block(b_idx: int) -> list[str]:
         nonlocal allowed_tool_blocks
@@ -1237,7 +1359,7 @@ async def process_anthropic_sse_stream(
                 flushed_ev = []
                 for b_idx in list(buffered_blocks.keys()):
                     flushed_ev.extend(_finalize_buffered_anthropic_block(b_idx))
-                return [*flushed_ev, *_flush_index(None), _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
+                return [*flushed_ev, *_flush_index(None), *_flush_buffered_anth_text(None), _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
         if ev_type == "content_block_start":
             cb = obj.get("content_block")
@@ -1267,6 +1389,9 @@ async def process_anthropic_sse_stream(
             d_type = delta.get("type")
             if d_type == "text_delta" and isinstance(delta.get("text"), str):
                 if block_decisions.get(idx) is not False:
+                    if settings.VAULT_SCAN_REPLIES:
+                        buffered_anth_text.setdefault(idx, []).append(delta["text"])
+                        return []
                     delta["text"] = get_r(idx, "text", False).feed(delta["text"])
             elif d_type in ("thinking_delta", "signature_delta", "citations_delta"):
                 pass
@@ -1302,9 +1427,9 @@ async def process_anthropic_sse_stream(
                     obj["delta"] = _restore_nested_strings(delta, vault)
             return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "content_block_stop":
-            return [*_flush_index(idx), _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
+            return [*_flush_index(idx), *_flush_buffered_anth_text(idx), _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         if ev_type == "message_stop":
-            return [*_flush_index(None), _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
+            return [*_flush_index(None), *_flush_buffered_anth_text(None), _emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
         return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
     utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -1322,12 +1447,16 @@ async def process_anthropic_sse_stream(
                 yield ev
         for ev in _flush_index(None):
             yield ev
+        for ev in _flush_buffered_anth_text(None):
+            yield ev
         for b_idx in list(buffered_blocks.keys()):
             for ev in _finalize_buffered_anthropic_block(b_idx):
                 yield ev
     except Exception as exc:
         logger.warning("Anthropic SSE stream interrupted (%s)", type(exc).__name__)
         for ev in _flush_index(None):
+            yield ev
+        for ev in _flush_buffered_anth_text(None):
             yield ev
         for b_idx in list(buffered_blocks.keys()):
             for ev in _finalize_buffered_anthropic_block(b_idx):
@@ -1645,6 +1774,8 @@ def _restore_nested_strings_gated(
                     return restore_json_text(node, vault)
                 except (json.JSONDecodeError, ValueError):
                     pass
+            if settings.VAULT_SCAN_REPLIES and pkey not in _REPLY_SKIP_SCAN_KEYS:
+                return _scan_and_restore_text(node, vault)
             return restore_text(node, vault)
         return node
 
