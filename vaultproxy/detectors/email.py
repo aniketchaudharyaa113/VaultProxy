@@ -23,6 +23,12 @@ _GENERIC_DOC_LOCAL_PARTS = frozenset(
         "someone",
         "nobody",
         "support",
+        "docs",
+        "doc",
+        "dev",
+        "help",
+        "hello",
+        "mail",
     }
 )
 

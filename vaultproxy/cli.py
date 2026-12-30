@@ -83,9 +83,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     init_parser.add_argument(
         "--preset",
-        choices=("developer", "india", "us", "gdpr"),
+        choices=("developer", "india", "us", "gdpr", "agent-safe"),
         default=None,
-        help="Configuration preset (developer, india, us, gdpr). Note: presets do not make anyone compliant.",
+        help="Configuration preset (developer, india, us, gdpr, agent-safe). Note: presets do not make anyone compliant.",
     )
     init_parser.add_argument(
         "--provider",

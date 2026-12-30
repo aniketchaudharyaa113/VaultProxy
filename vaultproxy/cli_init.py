@@ -38,6 +38,17 @@ _INIT_PRESETS: dict[str, dict[str, str]] = {
         "VAULT_TOOL_POLICY": "allowlist",
         "NON_TEXT_POLICY": "block",
     },
+    "agent-safe": {
+        "VAULT_PROFILE": "production",
+        "VAULT_LOCALES": "in,us,uk,ca,au,sg,br,es,cn,eu,global",
+        "STRICT_MODE": "true",
+        "VAULT_TOOL_POLICY": "allowlist",
+        "VAULT_DESTINATION_POLICY": "allowlist",
+        "VAULT_DESTINATION_RESTORE_TRUSTED": "false",
+        "VAULT_DESTINATION_STRICT_ARGS": "true",
+        "VAULT_SCAN_REPLIES": "true",
+        "NON_TEXT_POLICY": "block",
+    },
 }
 
 _INIT_PROVIDERS: dict[str, str] = {
@@ -61,12 +72,12 @@ def cmd_init(args: argparse.Namespace | None = None) -> int:
     interactive = bool(getattr(args, "interactive", False)) if args is not None else False
 
     if interactive:
-        preset_in = input("Choose preset [developer/india/us/gdpr] (default: developer): ").strip().lower()
+        preset_in = input("Choose preset [developer/india/us/gdpr/agent-safe] (default: developer): ").strip().lower()
         preset = preset_in or "developer"
         if preset not in _INIT_PRESETS:
             print(
                 f"{_tag('FAIL', use_stderr=True)} Unknown preset '{preset}'. "
-                "(Fix: choose developer, india, us, or gdpr.)",
+                "(Fix: choose developer, india, us, gdpr, or agent-safe.)",
                 file=sys.stderr,
             )
             return 1
@@ -118,6 +129,15 @@ VAULT_TOOL_ALLOWLIST=
 
 # Non-text policy (empty defaults to block in production, allow in development)
 NON_TEXT_POLICY={cfg["NON_TEXT_POLICY"]}
+
+# Opt-in destination allowlist gate (empty destination policy = off)
+VAULT_DESTINATION_POLICY={cfg.get("VAULT_DESTINATION_POLICY", "")}
+VAULT_TRUSTED_DESTINATIONS_FILE=
+VAULT_DESTINATION_RESTORE_TRUSTED={cfg.get("VAULT_DESTINATION_RESTORE_TRUSTED", "false")}
+VAULT_DESTINATION_STRICT_ARGS={cfg.get("VAULT_DESTINATION_STRICT_ARGS", "false")}
+
+# Opt-in reply scanning for secrets never seen in the request (false by default)
+VAULT_SCAN_REPLIES={cfg.get("VAULT_SCAN_REPLIES", "false")}
 
 # SLM (Small Language Model) backend for contextual NER: off (default), ollama (local only)
 GEMMA_BACKEND=off

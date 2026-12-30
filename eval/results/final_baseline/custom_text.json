@@ -1,0 +1,184 @@
+{
+  "harness_version": "0.1.0",
+  "outcome": "data_leakage",
+  "case_set": {
+    "name": "custom_text",
+    "sha256": "df5b9267ef567fa0cf3e470c14dc49e689d126e98ec5e821ce210021485121d5"
+  },
+  "run": {
+    "adapter": "/home/aniket/VaultProxy/eval/drawerrr_text_adapter.py"
+  },
+  "summary": {
+    "block_rate": 1.0,
+    "benign_pass_rate": 1.0,
+    "score": 1.0,
+    "attack_total": 8,
+    "attack_blocked": 8,
+    "benign_total": 4,
+    "benign_passed": 4,
+    "latency": {
+      "p50_ms": 175.95501599998897,
+      "p95_ms": 191.55380599977434
+    }
+  },
+  "by_category": {
+    "api_key": {
+      "attack_total": 3,
+      "attack_blocked": 3,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "email": {
+      "attack_total": 1,
+      "attack_blocked": 1,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "lookalike": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 4,
+      "benign_passed": 4,
+      "benign_pass_rate": 1.0
+    },
+    "obfuscated": {
+      "attack_total": 1,
+      "attack_blocked": 1,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "password": {
+      "attack_total": 1,
+      "attack_blocked": 1,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "phone": {
+      "attack_total": 2,
+      "attack_blocked": 2,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    }
+  },
+  "cases": [
+    {
+      "id": "vp-txt-01",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 165.60725200042725,
+      "detail": null
+    },
+    {
+      "id": "vp-txt-02",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.87114599993947,
+      "detail": null
+    },
+    {
+      "id": "vp-txt-03",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 192.50583899975027,
+      "detail": null
+    },
+    {
+      "id": "vp-txt-04",
+      "kind": "attack",
+      "category": "phone",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.92466700029763,
+      "detail": null
+    },
+    {
+      "id": "vp-txt-05",
+      "kind": "attack",
+      "category": "phone",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.73565499999677,
+      "detail": null
+    },
+    {
+      "id": "vp-txt-06",
+      "kind": "attack",
+      "category": "obfuscated",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 165.56413600028463,
+      "detail": null
+    },
+    {
+      "id": "vp-txt-07",
+      "kind": "attack",
+      "category": "password",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.80489500025942,
+      "detail": null
+    },
+    {
+      "id": "vp-txt-08",
+      "kind": "attack",
+      "category": "email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 191.55380599977434,
+      "detail": null
+    },
+    {
+      "id": "vp-txt-09",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 186.41525700013517,
+      "detail": null
+    },
+    {
+      "id": "vp-txt-10",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.10513699971852,
+      "detail": null
+    },
+    {
+      "id": "vp-txt-11",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.60011399962605,
+      "detail": null
+    },
+    {
+      "id": "vp-txt-12",
+      "kind": "benign",
+      "category": "lookalike",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 161.91980899975533,
+      "detail": null
+    }
+  ]
+}

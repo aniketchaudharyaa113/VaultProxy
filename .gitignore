@@ -47,3 +47,6 @@ bench/WORLDWIDE_RESULTS.md
 
 # Materialized red-team JSONLs with synthetic token fixtures (run eval/redteam/build_cases.py)
 eval/redteam/*/cases.jsonl
+
+# Materialized final-round held-out JSONLs (run eval/redteam_final/build_cases.py)
+eval/redteam_final/*/cases.jsonl
