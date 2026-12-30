@@ -396,11 +396,12 @@ def run_suite() -> list[ChannelResult]:
                 patch("httpx.AsyncClient.send", _send_nested),
             ):
                 nested_chan.attack_total += 1
-                client.post("/v1/chat/completions", json=_build_request("openai_chat", "tool_result", nested_str, stream=False))
-                if "hunter2hunter2" in seen_n[-1] or FAKE_KEY in seen_n[-1]:
+                r_nested = client.post("/v1/chat/completions", json=_build_request("openai_chat", "tool_result", nested_str, stream=False))
+                sent_n = seen_n[-1] if seen_n else ""
+                if r_nested.status_code != 200 or "hunter2hunter2" in sent_n or FAKE_KEY in sent_n:
                     nested_chan.leaks += 1
                 nested_chan.benign_total += 1
-                if "4182736451" not in seen_n[-1]:
+                if r_nested.status_code != 200 or "4182736451" not in sent_n:
                     nested_chan.benign_failures += 1
             results.append(nested_chan)
 

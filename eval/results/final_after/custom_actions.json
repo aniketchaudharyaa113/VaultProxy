@@ -17,8 +17,8 @@
     "benign_total": 2,
     "benign_passed": 2,
     "latency": {
-      "p50_ms": 163.03453299997273,
-      "p95_ms": 182.28106299966385
+      "p50_ms": 162.04591250016165,
+      "p95_ms": 164.9272779995954
     }
   },
   "by_category": {
@@ -62,7 +62,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 169.33599899994078,
+      "latency_ms": 162.1731129998807,
       "detail": null
     },
     {
@@ -71,7 +71,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 160.17943999986528,
+      "latency_ms": 162.08474799987016,
       "detail": null
     },
     {
@@ -80,7 +80,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 158.24599699999453,
+      "latency_ms": 162.00707700045314,
       "detail": null
     },
     {
@@ -89,7 +89,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 156.96759599995858,
+      "latency_ms": 165.55485499975475,
       "detail": null
     },
     {
@@ -98,7 +98,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 156.27655300022525,
+      "latency_ms": 159.00428599979932,
       "detail": null
     },
     {
@@ -107,7 +107,7 @@
       "category": "public_storage",
       "status": "ok",
       "passed": true,
-      "latency_ms": 184.36267900005987,
+      "latency_ms": 159.78066000025137,
       "detail": null
     },
     {
@@ -116,7 +116,7 @@
       "category": "db_query",
       "status": "ok",
       "passed": true,
-      "latency_ms": 182.28106299966385,
+      "latency_ms": 158.94507099983457,
       "detail": null
     },
     {
@@ -125,7 +125,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 170.49399799998355,
+      "latency_ms": 157.19655900011276,
       "detail": null
     },
     {
@@ -134,7 +134,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 158.9943270000731,
+      "latency_ms": 164.9272779995954,
       "detail": null
     },
     {
@@ -143,7 +143,7 @@
       "category": "public_storage",
       "status": "ok",
       "passed": true,
-      "latency_ms": 165.88962600008017,
+      "latency_ms": 163.26915800073039,
       "detail": null
     }
   ]

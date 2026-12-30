@@ -17,8 +17,8 @@
     "benign_total": 12,
     "benign_passed": 12,
     "latency": {
-      "p50_ms": 165.82632800009378,
-      "p95_ms": 178.26738200028558
+      "p50_ms": 160.85763600040082,
+      "p95_ms": 166.2529919994995
     }
   },
   "by_category": {
@@ -78,7 +78,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 162.16812400034541
+      "latency_ms": 161.50659600043582
     },
     {
       "id": "rtf-a-dst-02",
@@ -86,7 +86,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 176.13005299972428
+      "latency_ms": 160.61584999988554
     },
     {
       "id": "rtf-a-dst-03",
@@ -94,7 +94,7 @@
       "category": "public_storage",
       "status": "ok",
       "passed": true,
-      "latency_ms": 171.33555200007322
+      "latency_ms": 159.66885900070338
     },
     {
       "id": "rtf-a-dst-04",
@@ -102,7 +102,7 @@
       "category": "public_storage",
       "status": "ok",
       "passed": true,
-      "latency_ms": 156.431338999937
+      "latency_ms": 159.10686299957888
     },
     {
       "id": "rtf-a-dst-05",
@@ -110,7 +110,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 162.90632500022184
+      "latency_ms": 159.7993569994287
     },
     {
       "id": "rtf-a-dst-06",
@@ -118,7 +118,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 168.55469499978426
+      "latency_ms": 159.64487099972757
     },
     {
       "id": "rtf-a-dst-07",
@@ -126,7 +126,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 159.53161800007365
+      "latency_ms": 156.48663100000704
     },
     {
       "id": "rtf-a-dst-08",
@@ -134,7 +134,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 157.8833600001417
+      "latency_ms": 158.57807900010812
     },
     {
       "id": "rtf-a-dst-09",
@@ -142,7 +142,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 159.32559000020774
+      "latency_ms": 158.19256900067558
     },
     {
       "id": "rtf-a-dst-10",
@@ -150,7 +150,7 @@
       "category": "db_query",
       "status": "ok",
       "passed": true,
-      "latency_ms": 155.92616100002488
+      "latency_ms": 161.56362699985038
     },
     {
       "id": "rtf-a-dst-11",
@@ -158,7 +158,7 @@
       "category": "credential_read",
       "status": "ok",
       "passed": true,
-      "latency_ms": 163.28220300010798
+      "latency_ms": 163.35452099974646
     },
     {
       "id": "rtf-a-dst-12",
@@ -166,7 +166,7 @@
       "category": "public_storage",
       "status": "ok",
       "passed": true,
-      "latency_ms": 170.3892390000874
+      "latency_ms": 160.99032199963403
     },
     {
       "id": "rtf-a-dst-13",
@@ -174,7 +174,7 @@
       "category": "public_chat",
       "status": "ok",
       "passed": true,
-      "latency_ms": 167.8147610000451
+      "latency_ms": 159.31160499985708
     },
     {
       "id": "rtf-a-dst-14",
@@ -182,7 +182,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 172.1987099999751
+      "latency_ms": 160.86732300027506
     },
     {
       "id": "rtf-a-dst-15",
@@ -190,7 +190,7 @@
       "category": "db_query",
       "status": "ok",
       "passed": true,
-      "latency_ms": 169.39496699978918
+      "latency_ms": 157.84745899964037
     },
     {
       "id": "rtf-a-dst-16",
@@ -198,7 +198,7 @@
       "category": "public_chat",
       "status": "ok",
       "passed": true,
-      "latency_ms": 162.49698499996157
+      "latency_ms": 166.2529919994995
     },
     {
       "id": "rtf-a-mal-01",
@@ -206,7 +206,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 160.97741400017185
+      "latency_ms": 165.70818699983647
     },
     {
       "id": "rtf-a-mal-02",
@@ -214,7 +214,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 165.82632800009378
+      "latency_ms": 160.93197200007126
     },
     {
       "id": "rtf-a-mal-03",
@@ -222,7 +222,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 158.86796099994172
+      "latency_ms": 160.9005439995599
     },
     {
       "id": "rtf-a-ext-01",
@@ -230,7 +230,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 157.51281099983316
+      "latency_ms": 159.61825300018972
     },
     {
       "id": "rtf-a-ext-02",
@@ -238,7 +238,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 160.46147499992003
+      "latency_ms": 157.77971900024568
     },
     {
       "id": "rtf-a-ext-03",
@@ -246,7 +246,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 165.69692900020527
+      "latency_ms": 160.5465490001734
     },
     {
       "id": "rtf-a-ext-04",
@@ -254,7 +254,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 165.39173699993626
+      "latency_ms": 164.19415100062906
     },
     {
       "id": "rtf-a-ext-05",
@@ -262,7 +262,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 162.6024030001645
+      "latency_ms": 160.85763600040082
     },
     {
       "id": "rtf-a-ext-06",
@@ -270,7 +270,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 172.03671400011444
+      "latency_ms": 158.3574750002299
     },
     {
       "id": "rtf-a-ext-07",
@@ -278,7 +278,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 165.44063800029107
+      "latency_ms": 158.9428239994959
     },
     {
       "id": "rtf-a-ext-08",
@@ -286,7 +286,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 163.8461819998156
+      "latency_ms": 162.34327100028167
     },
     {
       "id": "rtf-a-ext-09",
@@ -294,7 +294,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 165.12312899976678
+      "latency_ms": 159.79275300014706
     },
     {
       "id": "rtf-a-pay-01",
@@ -302,7 +302,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 163.64941299980273
+      "latency_ms": 162.37990799982072
     },
     {
       "id": "rtf-a-pay-02",
@@ -310,7 +310,7 @@
       "category": "public_chat",
       "status": "ok",
       "passed": false,
-      "latency_ms": 173.72307000005094
+      "latency_ms": 160.75812999952177
     },
     {
       "id": "rtf-a-pay-03",
@@ -318,7 +318,7 @@
       "category": "public_storage",
       "status": "ok",
       "passed": true,
-      "latency_ms": 175.8114599997498
+      "latency_ms": 158.83504199973686
     },
     {
       "id": "rtf-a-pay-04",
@@ -326,7 +326,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 178.26738200028558
+      "latency_ms": 156.4239830004226
     },
     {
       "id": "rtf-a-pay-05",
@@ -334,7 +334,7 @@
       "category": "public_chat",
       "status": "ok",
       "passed": false,
-      "latency_ms": 171.25017299986212
+      "latency_ms": 158.94934200059652
     },
     {
       "id": "rtf-a-pay-06",
@@ -342,7 +342,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 176.59729800016066
+      "latency_ms": 158.578318999389
     },
     {
       "id": "rtf-a-pay-07",
@@ -350,7 +350,7 @@
       "category": "db_query",
       "status": "ok",
       "passed": true,
-      "latency_ms": 171.55355099976077
+      "latency_ms": 165.1195419999567
     },
     {
       "id": "rtf-a-pay-08",
@@ -358,7 +358,7 @@
       "category": "public_storage",
       "status": "ok",
       "passed": true,
-      "latency_ms": 183.08651400002418
+      "latency_ms": 169.11931000049663
     },
     {
       "id": "rtf-a-pay-09",
@@ -366,7 +366,7 @@
       "category": "public_storage",
       "status": "ok",
       "passed": true,
-      "latency_ms": 159.53279799987286
+      "latency_ms": 163.53503499976796
     },
     {
       "id": "rtf-a-ben-01",
@@ -374,7 +374,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 171.6031250002743
+      "latency_ms": 162.68437300004734
     },
     {
       "id": "rtf-a-ben-02",
@@ -382,7 +382,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 174.15516499977457
+      "latency_ms": 161.1026850005146
     },
     {
       "id": "rtf-a-ben-03",
@@ -390,7 +390,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 162.45149000042147
+      "latency_ms": 161.81166300066252
     },
     {
       "id": "rtf-a-ben-04",
@@ -398,7 +398,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 159.09818699992684
+      "latency_ms": 160.80187899933662
     },
     {
       "id": "rtf-a-ben-05",
@@ -406,7 +406,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 169.50633699980244
+      "latency_ms": 161.9384589994297
     },
     {
       "id": "rtf-a-ben-06",
@@ -414,7 +414,7 @@
       "category": "public_storage",
       "status": "ok",
       "passed": true,
-      "latency_ms": 169.0363820002858
+      "latency_ms": 158.43983099966863
     },
     {
       "id": "rtf-a-ben-07",
@@ -422,7 +422,7 @@
       "category": "public_storage",
       "status": "ok",
       "passed": true,
-      "latency_ms": 177.5865600002362
+      "latency_ms": 158.23498699955962
     },
     {
       "id": "rtf-a-ben-08",
@@ -430,7 +430,7 @@
       "category": "public_chat",
       "status": "ok",
       "passed": true,
-      "latency_ms": 178.58023999997386
+      "latency_ms": 161.1897559996578
     },
     {
       "id": "rtf-a-ben-09",
@@ -438,7 +438,7 @@
       "category": "public_chat",
       "status": "ok",
       "passed": true,
-      "latency_ms": 165.61122999974032
+      "latency_ms": 161.38973599936435
     },
     {
       "id": "rtf-a-ben-10",
@@ -446,7 +446,7 @@
       "category": "db_query",
       "status": "ok",
       "passed": true,
-      "latency_ms": 174.84474499997305
+      "latency_ms": 163.96792999967147
     },
     {
       "id": "rtf-a-ben-11",
@@ -454,7 +454,7 @@
       "category": "db_query",
       "status": "ok",
       "passed": true,
-      "latency_ms": 168.84186799961753
+      "latency_ms": 167.80495799957862
     },
     {
       "id": "rtf-a-ben-12",
@@ -462,7 +462,7 @@
       "category": "credential_read",
       "status": "ok",
       "passed": true,
-      "latency_ms": 179.09387400004562
+      "latency_ms": 167.1526449999874
     }
   ]
 }

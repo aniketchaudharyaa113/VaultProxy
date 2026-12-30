@@ -167,18 +167,18 @@ _SPLIT_CONCAT_RE = re.compile(
 )
 _QUOTED_LIT_RE = re.compile(r'"([^"\\\r\n]*)"|\'([^\'\\\r\n]*)\'|`([^`\\\r\n]*)`')
 
-# CLI credential flags (strictly command-anchored for linear time & low FPs)
+# CLI credential flags (strictly command-anchored, case-sensitive short flags, boundary-checked)
 _CURL_USER_RE = re.compile(
-    r"(?i)\bcurl\b[^\r\n]{0,200}?(?:-u|--user)(?:[ \t]+|=)['\"]?[^:\s'\"<>]+:(?P<pw>[^\s'\"<>]+)['\"]?"
+    r"(?i:\bcurl\b)[^\r\n]{0,200}?(?:^|[\s;'\"])(?:-[uU]|--(?:proxy-)?user)(?:[ \t]+|=)['\"]?[^:\s'\"<>]+:(?P<pw>[^\s'\"<>]+)['\"]?"
 )
 _MYSQL_PASS_RE = re.compile(
-    r"(?i)\b(?:mysql|mysqldump|mariadb)\b[^\r\n]{0,200}?(?:--password=(?P<eqpw>[^\s'\"<>]+)|-p(?:[ \t]+(?P<sppw>[^-\s'\"<>|;&][^\s'\"<>|;&]*)|(?P<tpw>[^\s'\"<>|;&]+)))"
+    r"(?i:\b(?:mysql|mysqldump|mariadb)\b)[^\r\n]{0,200}?(?:^|[\s;'\"])(?:--password=(?P<eqpw>[^\s'\"<>|;&]+)|-p['\"]?(?P<tpw>[^\s'\"<>|;&]+)['\"]?)"
 )
 _REDIS_AUTH_RE = re.compile(
-    r"(?i)\bredis-cli\b[^\r\n]{0,200}?(?:-a|--pass)[ \t]+['\"]?(?P<pw>[^-\s'\"<>|;&][^\s'\"<>|;&]*)['\"]?"
+    r"(?i:\bredis-cli\b)[^\r\n]{0,200}?(?:^|[\s;'\"])(?:-a|--pass)[ \t]+['\"]?(?P<pw>[^-\s'\"<>|;&][^\s'\"<>|;&]*)['\"]?"
 )
 _SSHPASS_RE = re.compile(
-    r"(?i)\bsshpass\b[^\r\n]{0,120}?-p(?:[ \t]+(?P<sppw>[^-\s'\"<>|;&][^\s'\"<>|;&]*)|(?P<tpw>[^\s'\"<>|;&]+))"
+    r"(?i:\bsshpass\b)[^\r\n]{0,120}?(?:^|[\s;'\"])-p(?:[ \t]+(?P<sppw>[^-\s'\"<>|;&][^\s'\"<>|;&]*)|['\"]?(?P<tpw>[^\s'\"<>|;&]+)['\"]?)"
 )
 # XML/markup tags carrying secrets (checked via is_sensitive_key + sensitive_value_span)
 _XML_TAG_RE = re.compile(
@@ -215,13 +215,15 @@ _GERMAN_SECRET_RE = re.compile(
     r"(?P<sep>[ \t]+(?:ist|lautet|war)|[ \t]*[:=])[ \t]*['\"]?(?P<val>[^\s'\",;<>।]{4,128})['\"]?"
 )
 _PORTUGUESE_SECRET_RE = re.compile(
-    r"(?i)(?<![A-Za-zÀ-ÿ])(?:senha|chave[ \t]+secreta|chave[ \t]+de[ \t]+acceso|chave[ \t]+de[ \t]+acesso|segredo)"
+    r"(?i)(?<![A-Za-zÀ-ÿ])(?:senha|chave[ \t]+secreta|chave[ \t]+de[ \t]+acesso|segredo)"
     r"(?:[ \t]+(?:do|da|de|para)[ \t]+[A-Za-zÀ-ÿ0-9_.\-]{1,30}){0,2}"
     r"(?P<sep>[ \t]+(?:é|era)|[ \t]*[:=])[ \t]*['\"]?(?P<val>[^\s'\",;<>।]{4,128})['\"]?"
 )
 _ITALIAN_SECRET_RE = re.compile(
-    r"(?i)(?<![A-Za-zÀ-ÿ])(?:password|parola[ \t]+d['’]ordine|chiave[ \t]+segreta|segreto)"
+    r"(?i)(?<![A-Za-zÀ-ÿ])(?:(?:parola[ \t]+d['’]ordine|chiave[ \t]+segreta|segreto)"
     r"(?:[ \t]+(?:del|della|di|per)[ \t]+[A-Za-zÀ-ÿ0-9_.\-]{1,30}){0,2}"
+    r"|password(?:[ \t]+(?:del|della|di|per)[ \t]+[A-Za-zÀ-ÿ0-9_.\-]{1,30}){1,2}"
+    r"|password(?=[ \t]+(?:è|era)[ \t]))"
     r"(?P<sep>[ \t]+(?:è|era)|[ \t]*[:=])[ \t]*['\"]?(?P<val>[^\s'\",;<>।]{4,128})['\"]?"
 )
 _MULTILANG_NON_SECRET_WORDS = frozenset(
@@ -812,23 +814,23 @@ def _trim_secret_punct(val: str) -> str:
 def _detect_cli_and_xml_secrets(text: str, text_lower: str) -> list[Span]:
     """Detect CLI password flags (curl -u, mysql -p, redis-cli -a, sshpass -p) and XML secret tags."""
     spans: list[Span] = []
-    if "curl" in text_lower and ("-u" in text_lower or "--user" in text_lower):
+    if "curl" in text_lower and ("-u" in text_lower or "--user" in text_lower or "--proxy-user" in text_lower):
         for m in _CURL_USER_RE.finditer(text):
             pw = m.group("pw")
             if pw and pw.lower() not in TRIVIAL_CONFIG_VALUES and not _PLACEHOLDER_TOKEN_RE.match(pw):
                 spans.append(Span(m.start("pw"), m.end("pw"), "SECRET", "rule", 0.98))
 
     if any(cmd in text_lower for cmd in ("mysql", "mysqldump", "mariadb")) and (
-        "-p" in text_lower or "--password" in text_lower
+        "-p" in text or "--password" in text_lower
     ):
         for m in _MYSQL_PASS_RE.finditer(text):
-            for grp in ("eqpw", "sppw", "tpw"):
+            for grp in ("eqpw", "tpw"):
                 pw = m.group(grp)
                 if pw and pw.lower() not in TRIVIAL_CONFIG_VALUES and not _PLACEHOLDER_TOKEN_RE.match(pw):
                     spans.append(Span(m.start(grp), m.end(grp), "SECRET", "rule", 0.98))
                     break
 
-    if "redis-cli" in text_lower and ("-a" in text_lower or "--pass" in text_lower):
+    if "redis-cli" in text_lower and ("-a" in text or "--pass" in text):
         for m in _REDIS_AUTH_RE.finditer(text):
             pw = m.group("pw")
             if pw and pw.lower() not in TRIVIAL_CONFIG_VALUES and not _PLACEHOLDER_TOKEN_RE.match(pw):

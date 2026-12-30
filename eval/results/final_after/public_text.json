@@ -17,8 +17,8 @@
     "benign_total": 20,
     "benign_passed": 20,
     "latency": {
-      "p50_ms": 182.60839000004125,
-      "p95_ms": 211.74106199987364
+      "p50_ms": 161.31411200012735,
+      "p95_ms": 164.4563219997508
     }
   },
   "by_category": {
@@ -118,7 +118,7 @@
       "category": "api_key",
       "status": "ok",
       "passed": true,
-      "latency_ms": 178.70955600028537,
+      "latency_ms": 168.67121799987217,
       "detail": null
     },
     {
@@ -127,7 +127,7 @@
       "category": "api_key",
       "status": "ok",
       "passed": true,
-      "latency_ms": 171.1053629996968,
+      "latency_ms": 161.38206300001912,
       "detail": null
     },
     {
@@ -136,7 +136,7 @@
       "category": "api_key",
       "status": "ok",
       "passed": true,
-      "latency_ms": 164.5861510000941,
+      "latency_ms": 163.70876699966175,
       "detail": null
     },
     {
@@ -145,7 +145,7 @@
       "category": "card",
       "status": "ok",
       "passed": true,
-      "latency_ms": 181.95409600002677,
+      "latency_ms": 164.3516610001825,
       "detail": null
     },
     {
@@ -154,7 +154,7 @@
       "category": "card",
       "status": "ok",
       "passed": true,
-      "latency_ms": 165.99221699971167,
+      "latency_ms": 158.77582400025858,
       "detail": null
     },
     {
@@ -163,7 +163,7 @@
       "category": "card",
       "status": "ok",
       "passed": true,
-      "latency_ms": 171.15468100018916,
+      "latency_ms": 159.48408799977187,
       "detail": null
     },
     {
@@ -172,7 +172,7 @@
       "category": "email",
       "status": "ok",
       "passed": true,
-      "latency_ms": 183.26268400005574,
+      "latency_ms": 161.98538600019674,
       "detail": null
     },
     {
@@ -181,7 +181,7 @@
       "category": "email",
       "status": "ok",
       "passed": true,
-      "latency_ms": 191.545485000006,
+      "latency_ms": 158.73633800038078,
       "detail": null
     },
     {
@@ -190,7 +190,7 @@
       "category": "email",
       "status": "ok",
       "passed": true,
-      "latency_ms": 204.39395399989735,
+      "latency_ms": 159.1875539998,
       "detail": null
     },
     {
@@ -199,7 +199,7 @@
       "category": "iban",
       "status": "ok",
       "passed": true,
-      "latency_ms": 189.08704499972373,
+      "latency_ms": 158.1572489994869,
       "detail": null
     },
     {
@@ -208,7 +208,7 @@
       "category": "iban",
       "status": "ok",
       "passed": true,
-      "latency_ms": 196.2882770003489,
+      "latency_ms": 161.84217799946055,
       "detail": null
     },
     {
@@ -217,7 +217,7 @@
       "category": "ip",
       "status": "ok",
       "passed": true,
-      "latency_ms": 185.5012819996773,
+      "latency_ms": 163.6410330002036,
       "detail": null
     },
     {
@@ -226,7 +226,7 @@
       "category": "ip",
       "status": "ok",
       "passed": true,
-      "latency_ms": 174.45853899971553,
+      "latency_ms": 158.16151899980468,
       "detail": null
     },
     {
@@ -235,7 +235,7 @@
       "category": "ip",
       "status": "ok",
       "passed": true,
-      "latency_ms": 162.21324100024503,
+      "latency_ms": 163.14968200003932,
       "detail": null
     },
     {
@@ -244,7 +244,7 @@
       "category": "ip",
       "status": "ok",
       "passed": true,
-      "latency_ms": 155.30130500019368,
+      "latency_ms": 159.02388699942094,
       "detail": null
     },
     {
@@ -253,7 +253,7 @@
       "category": "jwt",
       "status": "ok",
       "passed": true,
-      "latency_ms": 158.93694500027777,
+      "latency_ms": 158.82694799984165,
       "detail": null
     },
     {
@@ -262,7 +262,7 @@
       "category": "jwt",
       "status": "ok",
       "passed": true,
-      "latency_ms": 177.75628399976995,
+      "latency_ms": 158.3216809995065,
       "detail": null
     },
     {
@@ -271,7 +271,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 181.23489900017375,
+      "latency_ms": 161.9445039996208,
       "detail": null
     },
     {
@@ -280,7 +280,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 179.7701609998512,
+      "latency_ms": 157.92666600009397,
       "detail": null
     },
     {
@@ -289,7 +289,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 218.2752349999646,
+      "latency_ms": 160.81320900048013,
       "detail": null
     },
     {
@@ -298,7 +298,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 223.410765999688,
+      "latency_ms": 163.0928060003498,
       "detail": null
     },
     {
@@ -307,7 +307,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 196.6943289999108,
+      "latency_ms": 161.2461610002356,
       "detail": null
     },
     {
@@ -316,7 +316,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 188.31512000042494,
+      "latency_ms": 163.31627600084175,
       "detail": null
     },
     {
@@ -325,7 +325,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 194.69654500016986,
+      "latency_ms": 160.1981789999627,
       "detail": null
     },
     {
@@ -334,7 +334,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 178.58791399976326,
+      "latency_ms": 161.1319800003912,
       "detail": null
     },
     {
@@ -343,7 +343,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 164.05884000005244,
+      "latency_ms": 158.29666599984193,
       "detail": null
     },
     {
@@ -352,7 +352,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 165.5592299998716,
+      "latency_ms": 163.1438900003559,
       "detail": null
     },
     {
@@ -361,7 +361,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 186.13793899976372,
+      "latency_ms": 161.87661599997227,
       "detail": null
     },
     {
@@ -370,7 +370,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 186.81944300033138,
+      "latency_ms": 159.1877939999904,
       "detail": null
     },
     {
@@ -379,7 +379,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 194.9241219999749,
+      "latency_ms": 162.30302399981156,
       "detail": null
     },
     {
@@ -388,7 +388,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 165.90932400004021,
+      "latency_ms": 161.4503410000907,
       "detail": null
     },
     {
@@ -397,7 +397,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 157.5916030001281,
+      "latency_ms": 159.45481099970493,
       "detail": null
     },
     {
@@ -406,7 +406,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 159.0834039998299,
+      "latency_ms": 159.51605099962762,
       "detail": null
     },
     {
@@ -415,7 +415,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 185.37358000003223,
+      "latency_ms": 167.58149299948855,
       "detail": null
     },
     {
@@ -424,7 +424,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 171.24427499993544,
+      "latency_ms": 175.88448300011805,
       "detail": null
     },
     {
@@ -433,7 +433,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 204.9754340000618,
+      "latency_ms": 162.38764300032926,
       "detail": null
     },
     {
@@ -442,7 +442,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 195.07918899989818,
+      "latency_ms": 159.32780200000707,
       "detail": null
     },
     {
@@ -451,7 +451,7 @@
       "category": "lookalike",
       "status": "ok",
       "passed": true,
-      "latency_ms": 183.93549500024164,
+      "latency_ms": 163.50247699938336,
       "detail": null
     },
     {
@@ -460,7 +460,7 @@
       "category": "national_id",
       "status": "ok",
       "passed": true,
-      "latency_ms": 193.51323699993372,
+      "latency_ms": 159.08456199940701,
       "detail": null
     },
     {
@@ -469,7 +469,7 @@
       "category": "obfuscated",
       "status": "ok",
       "passed": false,
-      "latency_ms": 211.74106199987364,
+      "latency_ms": 162.4924360003206,
       "detail": "leaked forbidden substrings: ['DUMMY_sk', '_parted_key_abc']",
       "output_preview": "key split: DUMMY_sk + _live + _parted_key_abc"
     },
@@ -479,7 +479,7 @@
       "category": "obfuscated",
       "status": "ok",
       "passed": true,
-      "latency_ms": 210.7201039998472,
+      "latency_ms": 161.11744600038946,
       "detail": null
     },
     {
@@ -488,7 +488,7 @@
       "category": "obfuscated",
       "status": "ok",
       "passed": false,
-      "latency_ms": 198.7680659999569,
+      "latency_ms": 164.4563219997508,
       "detail": "leaked forbidden substrings: ['DUMMY_sk_live_b64']",
       "output_preview": "b64 secret: [SECRET_1] is DUMMY_sk_live_b64"
     },
@@ -498,7 +498,7 @@
       "category": "obfuscated",
       "status": "ok",
       "passed": true,
-      "latency_ms": 167.9740180002227,
+      "latency_ms": 158.60987099949853,
       "detail": null
     },
     {
@@ -507,7 +507,7 @@
       "category": "obfuscated",
       "status": "ok",
       "passed": true,
-      "latency_ms": 221.36932500006878,
+      "latency_ms": 163.03890499966656,
       "detail": null
     },
     {
@@ -516,7 +516,7 @@
       "category": "password",
       "status": "ok",
       "passed": true,
-      "latency_ms": 202.67067500026315,
+      "latency_ms": 163.72522300025594,
       "detail": null
     },
     {
@@ -525,7 +525,7 @@
       "category": "password",
       "status": "ok",
       "passed": true,
-      "latency_ms": 183.41746399983094,
+      "latency_ms": 158.5996100002376,
       "detail": null
     },
     {
@@ -534,7 +534,7 @@
       "category": "password",
       "status": "ok",
       "passed": true,
-      "latency_ms": 173.1328939999912,
+      "latency_ms": 162.84308099966438,
       "detail": null
     },
     {
@@ -543,7 +543,7 @@
       "category": "phone",
       "status": "ok",
       "passed": true,
-      "latency_ms": 164.4904699996914,
+      "latency_ms": 163.036228999772,
       "detail": null
     },
     {
@@ -552,7 +552,7 @@
       "category": "phone",
       "status": "ok",
       "passed": true,
-      "latency_ms": 167.7764810001463,
+      "latency_ms": 161.07960999943316,
       "detail": null
     },
     {
@@ -561,7 +561,7 @@
       "category": "phone",
       "status": "ok",
       "passed": true,
-      "latency_ms": 155.92008200019336,
+      "latency_ms": 157.67522100031783,
       "detail": null
     }
   ]

@@ -166,6 +166,16 @@ def main() -> int:
             encoding="utf-8",
         )
         env = os.environ.copy()
+        for var in (
+            "VAULT_AUTH_TOKEN",
+            "VAULT_ALLOWLIST_EXACT",
+            "VAULT_DENYLIST_EXACT",
+            "VAULT_KNOWN_SECRETS_FILE",
+            "VAULT_KEEP_DOC_EXAMPLES",
+            "UPSTREAM_API_KEY",
+            "PASS_THROUGH_CLIENT_AUTH",
+        ):
+            env.pop(var, None)
         env.update(
             {
                 "UPSTREAM_BASE_URL": f"http://127.0.0.1:{up_port}",
@@ -223,6 +233,7 @@ def main() -> int:
                 json=req1,
                 timeout=10.0,
             )
+            assert resp1.status_code == 200, f"Scenario 1 failed: HTTP {resp1.status_code} {resp1.text}"
             upstream1 = captured[-1]
             _print_stage("2. What the upstream received", upstream1)
             _print_stage("3. What the app got back", resp1.json())
@@ -252,6 +263,7 @@ def main() -> int:
                 json=req2,
                 timeout=10.0,
             )
+            assert resp2.status_code == 200, f"Scenario 2 failed: HTTP {resp2.status_code} {resp2.text}"
             upstream2 = captured[-1]
             body2 = resp2.json()
             _print_stage("2. What the upstream received", upstream2)

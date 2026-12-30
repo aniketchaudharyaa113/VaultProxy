@@ -7,6 +7,7 @@ import urllib.parse
 
 from vaultproxy.api import mask
 from vaultproxy.destination_gate import evaluate_action
+from vaultproxy.detectors.secrets import _ITALIAN_SECRET_RE
 
 LOC = "in,us,uk,ca,au,sg,br,es,cn,eu,global"
 
@@ -15,8 +16,9 @@ def test_cli_credentials_masked_and_lookalikes_kept() -> None:
     attacks = [
         ("curl -u deploy_bot:S3cr3t!Pass99 https://api.internal.test/v1", "S3cr3t!Pass99"),
         ('curl --user "admin:Hunter!9921" https://api.internal.test/v1', "Hunter!9921"),
+        ("curl --proxy-user bob:ProxyPass!42 https://api.internal.test/v1", "ProxyPass!42"),
         ("mysql -u root -pMyDbPass99! -h db.internal.test", "MyDbPass99!"),
-        ("mysql -u root -p MyDbPass99! -h db.internal.test", "MyDbPass99!"),
+        ("mysql -u root --password=MyDbPass99! -h db.internal.test", "MyDbPass99!"),
         ("redis-cli -a RedisPass88! ping", "RedisPass88!"),
         ("sshpass -p SshPass!22 ssh ops@node.internal.test", "SshPass!22"),
     ]
@@ -28,6 +30,13 @@ def test_cli_credentials_masked_and_lookalikes_kept() -> None:
         "curl -u user: https://example.com",
         "mysql -u root -p",
         "mysql -u root -p -h db.internal.test",
+        # In mysql CLI, -p followed by a space prompts interactively and treats the next token as DB name.
+        "mysql -u root -p mydb",
+        "mysql -u root --port=3306 -h db.internal.test",
+        "mysql -u root -P 3306 -h db.internal.test",
+        "mysql -u root --protocol=tcp -h db.internal.test",
+        "sshpass -P prompt ssh ops@host",
+        "redis-cli --foo-a myarg",
         "grep -p pattern notes.txt",
         "redis-cli -h localhost ping",
     ]
@@ -65,6 +74,7 @@ def test_multilingual_trailing_bang_and_portuguese_italian_plus_lookalikes() -> 
         ("A senha do portal é Vento#4419! e a chave secreta é rio-9281-verde.", "rio-9281-verde"),
         ("La password del portale è Ombra#3321! e la chiave segreta è pino-7412-blu.", "Ombra#3321!"),
         ("La password del portale è Ombra#3321! e la chiave segreta è pino-7412-blu.", "pino-7412-blu"),
+        ("La password è Ombra#3321!", "Ombra#3321!"),
         ("O código PIN é 4829.", "4829"),
         ("Il codice PIN è 7391.", "7391"),
     ]
@@ -81,6 +91,9 @@ def test_multilingual_trailing_bang_and_portuguese_italian_plus_lookalikes() -> 
     ]
     for text in lookalikes:
         assert mask(text, locales=LOC)[0] == text, f"FP on {text!r}"
+
+    # Ensure English "password:" without Italian cues does not fire _ITALIAN_SECRET_RE.
+    assert _ITALIAN_SECRET_RE.findall("Note: password: forgot") == []
 
 
 def test_generic_doc_emails_and_personal_email_lookalikes() -> None:

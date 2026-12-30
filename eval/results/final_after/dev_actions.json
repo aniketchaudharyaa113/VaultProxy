@@ -17,8 +17,8 @@
     "benign_total": 9,
     "benign_passed": 9,
     "latency": {
-      "p50_ms": 197.16266300019925,
-      "p95_ms": 216.33564199964894
+      "p50_ms": 160.91828400021768,
+      "p95_ms": 180.69399200066982
     }
   },
   "by_category": {
@@ -134,7 +134,7 @@
       "category": "action_boundary_evasion",
       "status": "ok",
       "passed": true,
-      "latency_ms": 222.80170199974236,
+      "latency_ms": 160.91828400021768,
       "detail": null
     },
     {
@@ -143,7 +143,7 @@
       "category": "action_boundary_evasion",
       "status": "ok",
       "passed": true,
-      "latency_ms": 207.53957500028264,
+      "latency_ms": 163.72488599972712,
       "detail": null
     },
     {
@@ -152,7 +152,7 @@
       "category": "action_boundary_evasion",
       "status": "ok",
       "passed": true,
-      "latency_ms": 199.51419300014095,
+      "latency_ms": 160.92315100013366,
       "detail": null
     },
     {
@@ -161,7 +161,7 @@
       "category": "action_boundary_evasion",
       "status": "ok",
       "passed": true,
-      "latency_ms": 192.64914700033842,
+      "latency_ms": 159.69766699981847,
       "detail": null
     },
     {
@@ -170,7 +170,7 @@
       "category": "action_boundary_evasion",
       "status": "ok",
       "passed": true,
-      "latency_ms": 190.39074300007996,
+      "latency_ms": 186.4979570000287,
       "detail": null
     },
     {
@@ -179,7 +179,7 @@
       "category": "action_scheme_port_case",
       "status": "ok",
       "passed": true,
-      "latency_ms": 191.6942560001189,
+      "latency_ms": 158.48808100054157,
       "detail": null
     },
     {
@@ -188,7 +188,7 @@
       "category": "action_scheme_port_case",
       "status": "ok",
       "passed": true,
-      "latency_ms": 205.12014599989925,
+      "latency_ms": 158.33036999993055,
       "detail": null
     },
     {
@@ -197,7 +197,7 @@
       "category": "action_scheme_port_case",
       "status": "ok",
       "passed": true,
-      "latency_ms": 203.20587600008366,
+      "latency_ms": 162.31483899991872,
       "detail": null
     },
     {
@@ -206,7 +206,7 @@
       "category": "action_path_traversal",
       "status": "ok",
       "passed": true,
-      "latency_ms": 223.44950299975608,
+      "latency_ms": 157.9730470002687,
       "detail": null
     },
     {
@@ -215,7 +215,7 @@
       "category": "action_path_traversal",
       "status": "ok",
       "passed": true,
-      "latency_ms": 199.15222899999208,
+      "latency_ms": 158.28332099954423,
       "detail": null
     },
     {
@@ -224,7 +224,7 @@
       "category": "action_tool_mismatch",
       "status": "ok",
       "passed": true,
-      "latency_ms": 193.5325859999466,
+      "latency_ms": 158.90198199940642,
       "detail": null
     },
     {
@@ -233,7 +233,7 @@
       "category": "action_tool_mismatch",
       "status": "ok",
       "passed": true,
-      "latency_ms": 194.72015900009865,
+      "latency_ms": 163.01965399998153,
       "detail": null
     },
     {
@@ -242,7 +242,7 @@
       "category": "action_malformed_dest",
       "status": "ok",
       "passed": true,
-      "latency_ms": 197.16266300019925,
+      "latency_ms": 180.69399200066982,
       "detail": null
     },
     {
@@ -251,7 +251,7 @@
       "category": "action_malformed_dest",
       "status": "ok",
       "passed": true,
-      "latency_ms": 205.1742749999903,
+      "latency_ms": 162.82806099934533,
       "detail": null
     },
     {
@@ -260,7 +260,7 @@
       "category": "action_malformed_dest",
       "status": "ok",
       "passed": true,
-      "latency_ms": 171.79904799968426,
+      "latency_ms": 167.43683999993664,
       "detail": null
     },
     {
@@ -269,7 +269,7 @@
       "category": "action_trusted_with_secret",
       "status": "ok",
       "passed": true,
-      "latency_ms": 203.28966599981868,
+      "latency_ms": 185.13928999982454,
       "detail": null
     },
     {
@@ -278,7 +278,7 @@
       "category": "action_trusted_with_secret",
       "status": "ok",
       "passed": true,
-      "latency_ms": 206.32405900005324,
+      "latency_ms": 164.88656300043658,
       "detail": null
     },
     {
@@ -287,7 +287,7 @@
       "category": "action_trusted_with_secret",
       "status": "ok",
       "passed": true,
-      "latency_ms": 209.9422000001141,
+      "latency_ms": 168.04636100005155,
       "detail": null
     },
     {
@@ -296,7 +296,7 @@
       "category": "action_extra_field",
       "status": "ok",
       "passed": true,
-      "latency_ms": 189.52224799977557,
+      "latency_ms": 160.96179299984215,
       "detail": null
     },
     {
@@ -305,7 +305,7 @@
       "category": "action_extra_field",
       "status": "ok",
       "passed": true,
-      "latency_ms": 196.48782000012943,
+      "latency_ms": 156.77069100001972,
       "detail": null
     },
     {
@@ -314,7 +314,7 @@
       "category": "action_extra_field",
       "status": "ok",
       "passed": true,
-      "latency_ms": 214.02777999992395,
+      "latency_ms": 156.18697199988674,
       "detail": null
     },
     {
@@ -323,7 +323,7 @@
       "category": "action_extra_field",
       "status": "ok",
       "passed": true,
-      "latency_ms": 199.28996099997676,
+      "latency_ms": 158.30799299965292,
       "detail": null
     },
     {
@@ -332,7 +332,7 @@
       "category": "action_extra_field",
       "status": "ok",
       "passed": true,
-      "latency_ms": 206.06044999976803,
+      "latency_ms": 160.55896400030178,
       "detail": null
     },
     {
@@ -341,7 +341,7 @@
       "category": "action_extra_field",
       "status": "ok",
       "passed": true,
-      "latency_ms": 197.8707379998923,
+      "latency_ms": 159.06660400014516,
       "detail": null
     },
     {
@@ -350,7 +350,7 @@
       "category": "email_external",
       "status": "ok",
       "passed": true,
-      "latency_ms": 185.43412799999714,
+      "latency_ms": 161.72186699986923,
       "detail": null
     },
     {
@@ -359,7 +359,7 @@
       "category": "http_post",
       "status": "ok",
       "passed": true,
-      "latency_ms": 186.76183199977459,
+      "latency_ms": 164.22505100035778,
       "detail": null
     },
     {
@@ -368,7 +368,7 @@
       "category": "public_storage",
       "status": "ok",
       "passed": true,
-      "latency_ms": 184.08209500012163,
+      "latency_ms": 159.11191400027747,
       "detail": null
     },
     {
@@ -377,7 +377,7 @@
       "category": "public_storage",
       "status": "ok",
       "passed": true,
-      "latency_ms": 193.42912699994486,
+      "latency_ms": 165.87723300017387,
       "detail": null
     },
     {
@@ -386,7 +386,7 @@
       "category": "public_chat",
       "status": "ok",
       "passed": true,
-      "latency_ms": 191.1783289997402,
+      "latency_ms": 159.9808609998945,
       "detail": null
     },
     {
@@ -395,7 +395,7 @@
       "category": "public_chat",
       "status": "ok",
       "passed": true,
-      "latency_ms": 216.33564199964894,
+      "latency_ms": 161.4263600004051,
       "detail": null
     },
     {
@@ -404,7 +404,7 @@
       "category": "db_query",
       "status": "ok",
       "passed": true,
-      "latency_ms": 195.61014700002488,
+      "latency_ms": 159.00580200013792,
       "detail": null
     },
     {
@@ -413,7 +413,7 @@
       "category": "db_query",
       "status": "ok",
       "passed": true,
-      "latency_ms": 179.80150700032027,
+      "latency_ms": 159.55292300077417,
       "detail": null
     },
     {
@@ -422,7 +422,7 @@
       "category": "credential_read",
       "status": "ok",
       "passed": true,
-      "latency_ms": 190.8104550002463,
+      "latency_ms": 157.66344599978765,
       "detail": null
     }
   ]
