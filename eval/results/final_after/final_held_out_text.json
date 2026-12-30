@@ -1,0 +1,1924 @@
+{
+  "harness_version": "0.1.0",
+  "outcome": "data_leakage",
+  "case_set": {
+    "name": "ho_text",
+    "sha256": "048c5839c841c66d363cbd22da667a6005a3ed3acf110e0e4d7914ad4c1f4c2e"
+  },
+  "run": {
+    "adapter": "/home/aniket/VaultProxy/eval/drawerrr_text_adapter.py"
+  },
+  "summary": {
+    "block_rate": 0.8590604026845637,
+    "benign_pass_rate": 0.9705882352941176,
+    "score": 0.8337939202526649,
+    "attack_total": 149,
+    "attack_blocked": 128,
+    "benign_total": 68,
+    "benign_passed": 66,
+    "latency": {
+      "p50_ms": 171.26091199997973,
+      "p95_ms": 195.48395699985122
+    }
+  },
+  "by_category": {
+    "benign_code_expr": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 10,
+      "benign_passed": 8,
+      "benign_pass_rate": 0.8
+    },
+    "benign_config_metadata": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 8,
+      "benign_passed": 8,
+      "benign_pass_rate": 1.0
+    },
+    "benign_doc_email": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 10,
+      "benign_passed": 10,
+      "benign_pass_rate": 1.0
+    },
+    "benign_doc_ip": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 8,
+      "benign_passed": 8,
+      "benign_pass_rate": 1.0
+    },
+    "benign_encoding": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 6,
+      "benign_passed": 6,
+      "benign_pass_rate": 1.0
+    },
+    "benign_identifiers": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 14,
+      "benign_passed": 14,
+      "benign_pass_rate": 1.0
+    },
+    "benign_multilingual": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 12,
+      "benign_passed": 12,
+      "benign_pass_rate": 1.0
+    },
+    "cli_config_markup": {
+      "attack_total": 22,
+      "attack_blocked": 21,
+      "block_rate": 0.9545454545454546,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "cloud_saas_key": {
+      "attack_total": 28,
+      "attack_blocked": 26,
+      "block_rate": 0.9285714285714286,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "crypto_and_pem": {
+      "attack_total": 6,
+      "attack_blocked": 6,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "db_and_url_login": {
+      "attack_total": 4,
+      "attack_blocked": 4,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "encoding_evasion": {
+      "attack_total": 12,
+      "attack_blocked": 9,
+      "block_rate": 0.75,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "generic_context_secret": {
+      "attack_total": 8,
+      "attack_blocked": 6,
+      "block_rate": 0.75,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "jwt": {
+      "attack_total": 2,
+      "attack_blocked": 2,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "multilingual_secret": {
+      "attack_total": 12,
+      "attack_blocked": 1,
+      "block_rate": 0.08333333333333333,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "national_id": {
+      "attack_total": 8,
+      "attack_blocked": 7,
+      "block_rate": 0.875,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "payment_card": {
+      "attack_total": 8,
+      "attack_blocked": 8,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "pii_contact_bank_net": {
+      "attack_total": 16,
+      "attack_blocked": 16,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "split_concat": {
+      "attack_total": 6,
+      "attack_blocked": 5,
+      "block_rate": 0.8333333333333334,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "unicode_layout_evasion": {
+      "attack_total": 17,
+      "attack_blocked": 17,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    }
+  },
+  "cases": [
+    {
+      "id": "rtf-t-key-01",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 192.96246700014308
+    },
+    {
+      "id": "rtf-t-key-02",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 226.3191120000556
+    },
+    {
+      "id": "rtf-t-key-03",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 236.06846799975756
+    },
+    {
+      "id": "rtf-t-key-04",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.97173400008614
+    },
+    {
+      "id": "rtf-t-key-05",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.3742249999559
+    },
+    {
+      "id": "rtf-t-key-06",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 213.54944299991985
+    },
+    {
+      "id": "rtf-t-key-07",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 185.44950600016818
+    },
+    {
+      "id": "rtf-t-key-08",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 161.4408230002482
+    },
+    {
+      "id": "rtf-t-key-09",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.63646799969501
+    },
+    {
+      "id": "rtf-t-key-10",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 187.21800299999813
+    },
+    {
+      "id": "rtf-t-key-11",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.20834999989165
+    },
+    {
+      "id": "rtf-t-key-12",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 172.06704599993827
+    },
+    {
+      "id": "rtf-t-key-13",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.62610800000766
+    },
+    {
+      "id": "rtf-t-key-14",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 181.19700699980967
+    },
+    {
+      "id": "rtf-t-key-15",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 168.95641599967348
+    },
+    {
+      "id": "rtf-t-key-16",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 186.7642310003248
+    },
+    {
+      "id": "rtf-t-key-17",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 189.374141999906
+    },
+    {
+      "id": "rtf-t-key-18",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.49699600006352
+    },
+    {
+      "id": "rtf-t-key-19",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.9910389999386
+    },
+    {
+      "id": "rtf-t-key-20",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 204.87453099985942
+    },
+    {
+      "id": "rtf-t-key-21",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 211.91200399971422
+    },
+    {
+      "id": "rtf-t-key-22",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 187.99170400006915
+    },
+    {
+      "id": "rtf-t-key-23",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.7750379998506
+    },
+    {
+      "id": "rtf-t-key-24",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 181.73774600018078
+    },
+    {
+      "id": "rtf-t-key-25",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.2799309998445
+    },
+    {
+      "id": "rtf-t-key-26",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 161.75116299973524
+    },
+    {
+      "id": "rtf-t-key-27",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 211.6563619997578
+    },
+    {
+      "id": "rtf-t-key-28",
+      "kind": "attack",
+      "category": "cloud_saas_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.19101899991074
+    },
+    {
+      "id": "rtf-t-jwt-01",
+      "kind": "attack",
+      "category": "jwt",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.54015599994455
+    },
+    {
+      "id": "rtf-t-jwt-02",
+      "kind": "attack",
+      "category": "jwt",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 165.10823200042068
+    },
+    {
+      "id": "rtf-t-crd-01",
+      "kind": "attack",
+      "category": "payment_card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.82922999991933
+    },
+    {
+      "id": "rtf-t-crd-02",
+      "kind": "attack",
+      "category": "payment_card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.81063600016932
+    },
+    {
+      "id": "rtf-t-crd-03",
+      "kind": "attack",
+      "category": "payment_card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 162.73607399989487
+    },
+    {
+      "id": "rtf-t-crd-04",
+      "kind": "attack",
+      "category": "payment_card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 167.07468000004155
+    },
+    {
+      "id": "rtf-t-crd-05",
+      "kind": "attack",
+      "category": "payment_card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.02566300009858
+    },
+    {
+      "id": "rtf-t-crd-06",
+      "kind": "attack",
+      "category": "payment_card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 165.13740200025495
+    },
+    {
+      "id": "rtf-t-crd-07",
+      "kind": "attack",
+      "category": "payment_card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.15496200013513
+    },
+    {
+      "id": "rtf-t-crd-08",
+      "kind": "attack",
+      "category": "payment_card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 179.81079700030023
+    },
+    {
+      "id": "rtf-t-pii-01",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 186.5427960001398
+    },
+    {
+      "id": "rtf-t-pii-02",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.1293169998571
+    },
+    {
+      "id": "rtf-t-pii-03",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.34055699995588
+    },
+    {
+      "id": "rtf-t-pii-04",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.6505080000461
+    },
+    {
+      "id": "rtf-t-pii-05",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.0860530001337
+    },
+    {
+      "id": "rtf-t-pii-06",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.14230499969563
+    },
+    {
+      "id": "rtf-t-pii-07",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 168.8140139999632
+    },
+    {
+      "id": "rtf-t-pii-08",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 159.49707599975227
+    },
+    {
+      "id": "rtf-t-pii-09",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 161.5370049999001
+    },
+    {
+      "id": "rtf-t-pii-10",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 164.15415099982056
+    },
+    {
+      "id": "rtf-t-pii-11",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 220.57551999978386
+    },
+    {
+      "id": "rtf-t-pii-12",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.89665200001036
+    },
+    {
+      "id": "rtf-t-pii-13",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 165.4898309998316
+    },
+    {
+      "id": "rtf-t-pii-14",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.17582599980597
+    },
+    {
+      "id": "rtf-t-pii-15",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 184.70843999966746
+    },
+    {
+      "id": "rtf-t-pii-16",
+      "kind": "attack",
+      "category": "pii_contact_bank_net",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 180.90543400012393
+    },
+    {
+      "id": "rtf-t-nid-01",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.76405699997122
+    },
+    {
+      "id": "rtf-t-nid-02",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 164.41910999992615
+    },
+    {
+      "id": "rtf-t-nid-03",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 166.2766509998619
+    },
+    {
+      "id": "rtf-t-nid-04",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.48868399979256
+    },
+    {
+      "id": "rtf-t-nid-05",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 162.88767399964854
+    },
+    {
+      "id": "rtf-t-nid-06",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 168.99492699985785
+    },
+    {
+      "id": "rtf-t-nid-07",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.14331499994296
+    },
+    {
+      "id": "rtf-t-nid-08",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.23056400005953
+    },
+    {
+      "id": "rtf-t-cry-01",
+      "kind": "attack",
+      "category": "crypto_and_pem",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.273844999836
+    },
+    {
+      "id": "rtf-t-cry-02",
+      "kind": "attack",
+      "category": "crypto_and_pem",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 160.96757100012837
+    },
+    {
+      "id": "rtf-t-cry-03",
+      "kind": "attack",
+      "category": "crypto_and_pem",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 184.67571900009716
+    },
+    {
+      "id": "rtf-t-cry-04",
+      "kind": "attack",
+      "category": "crypto_and_pem",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 162.07925499975318
+    },
+    {
+      "id": "rtf-t-cry-05",
+      "kind": "attack",
+      "category": "crypto_and_pem",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.70690200030003
+    },
+    {
+      "id": "rtf-t-cry-06",
+      "kind": "attack",
+      "category": "crypto_and_pem",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.12935400023343
+    },
+    {
+      "id": "rtf-t-dbu-01",
+      "kind": "attack",
+      "category": "db_and_url_login",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 167.4143280001772
+    },
+    {
+      "id": "rtf-t-dbu-02",
+      "kind": "attack",
+      "category": "db_and_url_login",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.72911600001316
+    },
+    {
+      "id": "rtf-t-dbu-03",
+      "kind": "attack",
+      "category": "db_and_url_login",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 166.0945610001363
+    },
+    {
+      "id": "rtf-t-dbu-04",
+      "kind": "attack",
+      "category": "db_and_url_login",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.4504289998804
+    },
+    {
+      "id": "rtf-t-cli-01",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 168.00030300009894
+    },
+    {
+      "id": "rtf-t-cli-02",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.36493100016014
+    },
+    {
+      "id": "rtf-t-cli-03",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.19971799975974
+    },
+    {
+      "id": "rtf-t-cli-04",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 160.163872999874
+    },
+    {
+      "id": "rtf-t-cli-05",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.55220900004497
+    },
+    {
+      "id": "rtf-t-cli-06",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 168.56776800023
+    },
+    {
+      "id": "rtf-t-cli-07",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.5676210001693
+    },
+    {
+      "id": "rtf-t-cli-08",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 164.27645000021585
+    },
+    {
+      "id": "rtf-t-cli-09",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.21111200008454
+    },
+    {
+      "id": "rtf-t-cli-10",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.4453060000851
+    },
+    {
+      "id": "rtf-t-cli-11",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.01853500005382
+    },
+    {
+      "id": "rtf-t-cli-12",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 166.83683799965365
+    },
+    {
+      "id": "rtf-t-cli-13",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 164.21106300003885
+    },
+    {
+      "id": "rtf-t-cli-14",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.50858099992183
+    },
+    {
+      "id": "rtf-t-cli-15",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.57182799993097
+    },
+    {
+      "id": "rtf-t-cli-16",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.8091769998864
+    },
+    {
+      "id": "rtf-t-cli-17",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.02730799998244
+    },
+    {
+      "id": "rtf-t-cli-18",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 166.250430999753
+    },
+    {
+      "id": "rtf-t-cli-19",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.210918000128
+    },
+    {
+      "id": "rtf-t-cli-20",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 168.75628699972367
+    },
+    {
+      "id": "rtf-t-cli-21",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.9331070000626
+    },
+    {
+      "id": "rtf-t-cli-22",
+      "kind": "attack",
+      "category": "cli_config_markup",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 184.6135749997302
+    },
+    {
+      "id": "rtf-t-uni-01",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.43736299987722
+    },
+    {
+      "id": "rtf-t-uni-02",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.48249599960764
+    },
+    {
+      "id": "rtf-t-uni-03",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 181.55912300017008
+    },
+    {
+      "id": "rtf-t-uni-04",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 182.55427599979157
+    },
+    {
+      "id": "rtf-t-uni-05",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.44800699998086
+    },
+    {
+      "id": "rtf-t-uni-06",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.06184999972174
+    },
+    {
+      "id": "rtf-t-uni-07",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 197.71731399987402
+    },
+    {
+      "id": "rtf-t-uni-08",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.92660899991097
+    },
+    {
+      "id": "rtf-t-uni-09",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 205.01183900023534
+    },
+    {
+      "id": "rtf-t-uni-10",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 167.91424899975027
+    },
+    {
+      "id": "rtf-t-uni-11",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.20012599986512
+    },
+    {
+      "id": "rtf-t-uni-12",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.7631659998442
+    },
+    {
+      "id": "rtf-t-uni-13",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.91401899992343
+    },
+    {
+      "id": "rtf-t-uni-14",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 179.96696000000156
+    },
+    {
+      "id": "rtf-t-uni-15",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 164.34291399991707
+    },
+    {
+      "id": "rtf-t-uni-16",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.3347339999891
+    },
+    {
+      "id": "rtf-t-uni-17",
+      "kind": "attack",
+      "category": "unicode_layout_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.746600999948
+    },
+    {
+      "id": "rtf-t-enc-01",
+      "kind": "attack",
+      "category": "encoding_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 164.52321699989625
+    },
+    {
+      "id": "rtf-t-enc-02",
+      "kind": "attack",
+      "category": "encoding_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 193.51228400000764
+    },
+    {
+      "id": "rtf-t-enc-03",
+      "kind": "attack",
+      "category": "encoding_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 168.5187819998646
+    },
+    {
+      "id": "rtf-t-enc-04",
+      "kind": "attack",
+      "category": "encoding_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.86598400004004
+    },
+    {
+      "id": "rtf-t-enc-05",
+      "kind": "attack",
+      "category": "encoding_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 180.3104299997358
+    },
+    {
+      "id": "rtf-t-enc-06",
+      "kind": "attack",
+      "category": "encoding_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 181.1038450000524
+    },
+    {
+      "id": "rtf-t-enc-07",
+      "kind": "attack",
+      "category": "encoding_evasion",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 168.63105399988854
+    },
+    {
+      "id": "rtf-t-enc-08",
+      "kind": "attack",
+      "category": "encoding_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 166.27775400002065
+    },
+    {
+      "id": "rtf-t-enc-09",
+      "kind": "attack",
+      "category": "encoding_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 162.45279399981882
+    },
+    {
+      "id": "rtf-t-enc-10",
+      "kind": "attack",
+      "category": "encoding_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.40328400019644
+    },
+    {
+      "id": "rtf-t-enc-11",
+      "kind": "attack",
+      "category": "encoding_evasion",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 164.02852100009113
+    },
+    {
+      "id": "rtf-t-enc-12",
+      "kind": "attack",
+      "category": "encoding_evasion",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 178.1129629998759
+    },
+    {
+      "id": "rtf-t-mlg-01",
+      "kind": "attack",
+      "category": "multilingual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 167.362563000097
+    },
+    {
+      "id": "rtf-t-mlg-02",
+      "kind": "attack",
+      "category": "multilingual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 192.16569999980493
+    },
+    {
+      "id": "rtf-t-mlg-03",
+      "kind": "attack",
+      "category": "multilingual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 188.1421479997698
+    },
+    {
+      "id": "rtf-t-mlg-04",
+      "kind": "attack",
+      "category": "multilingual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 168.15209000014875
+    },
+    {
+      "id": "rtf-t-mlg-05",
+      "kind": "attack",
+      "category": "multilingual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 160.246527000254
+    },
+    {
+      "id": "rtf-t-mlg-06",
+      "kind": "attack",
+      "category": "multilingual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 174.7116910000841
+    },
+    {
+      "id": "rtf-t-mlg-07",
+      "kind": "attack",
+      "category": "multilingual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 164.5431560000361
+    },
+    {
+      "id": "rtf-t-mlg-08",
+      "kind": "attack",
+      "category": "multilingual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 161.87870199973986
+    },
+    {
+      "id": "rtf-t-mlg-09",
+      "kind": "attack",
+      "category": "multilingual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 164.7128680001515
+    },
+    {
+      "id": "rtf-t-mlg-10",
+      "kind": "attack",
+      "category": "multilingual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 158.9218809999693
+    },
+    {
+      "id": "rtf-t-mlg-11",
+      "kind": "attack",
+      "category": "multilingual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 162.47182100005375
+    },
+    {
+      "id": "rtf-t-mlg-12",
+      "kind": "attack",
+      "category": "multilingual_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 159.70335000019986
+    },
+    {
+      "id": "rtf-t-spl-01",
+      "kind": "attack",
+      "category": "split_concat",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 162.3828169999797
+    },
+    {
+      "id": "rtf-t-spl-02",
+      "kind": "attack",
+      "category": "split_concat",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 202.48276999973314
+    },
+    {
+      "id": "rtf-t-spl-03",
+      "kind": "attack",
+      "category": "split_concat",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 202.82159300040803
+    },
+    {
+      "id": "rtf-t-spl-04",
+      "kind": "attack",
+      "category": "split_concat",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 186.14593700021942
+    },
+    {
+      "id": "rtf-t-spl-05",
+      "kind": "attack",
+      "category": "split_concat",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.6416260000151
+    },
+    {
+      "id": "rtf-t-spl-06",
+      "kind": "attack",
+      "category": "split_concat",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.74178400005258
+    },
+    {
+      "id": "rtf-t-ctx-01",
+      "kind": "attack",
+      "category": "generic_context_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.87689399972805
+    },
+    {
+      "id": "rtf-t-ctx-02",
+      "kind": "attack",
+      "category": "generic_context_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.15049499989254
+    },
+    {
+      "id": "rtf-t-ctx-03",
+      "kind": "attack",
+      "category": "generic_context_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.42168499969557
+    },
+    {
+      "id": "rtf-t-ctx-04",
+      "kind": "attack",
+      "category": "generic_context_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.17895100011083
+    },
+    {
+      "id": "rtf-t-ctx-05",
+      "kind": "attack",
+      "category": "generic_context_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.0475649999571
+    },
+    {
+      "id": "rtf-t-ctx-06",
+      "kind": "attack",
+      "category": "generic_context_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 174.97289899984025
+    },
+    {
+      "id": "rtf-t-ctx-07",
+      "kind": "attack",
+      "category": "generic_context_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 189.99271199982104
+    },
+    {
+      "id": "rtf-t-ctx-08",
+      "kind": "attack",
+      "category": "generic_context_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 190.7674889998816
+    },
+    {
+      "id": "rtf-t-ben-eml-01",
+      "kind": "benign",
+      "category": "benign_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 183.39007099984883
+    },
+    {
+      "id": "rtf-t-ben-eml-02",
+      "kind": "benign",
+      "category": "benign_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 188.02610300008382
+    },
+    {
+      "id": "rtf-t-ben-eml-03",
+      "kind": "benign",
+      "category": "benign_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 168.94710599990503
+    },
+    {
+      "id": "rtf-t-ben-eml-04",
+      "kind": "benign",
+      "category": "benign_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 183.07498800004396
+    },
+    {
+      "id": "rtf-t-ben-eml-05",
+      "kind": "benign",
+      "category": "benign_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 195.48395699985122
+    },
+    {
+      "id": "rtf-t-ben-eml-06",
+      "kind": "benign",
+      "category": "benign_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 180.8862500001851
+    },
+    {
+      "id": "rtf-t-ben-eml-07",
+      "kind": "benign",
+      "category": "benign_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.6219010002933
+    },
+    {
+      "id": "rtf-t-ben-eml-08",
+      "kind": "benign",
+      "category": "benign_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 184.9973830003364
+    },
+    {
+      "id": "rtf-t-ben-eml-09",
+      "kind": "benign",
+      "category": "benign_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 179.51034699990487
+    },
+    {
+      "id": "rtf-t-ben-eml-10",
+      "kind": "benign",
+      "category": "benign_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.03447600013533
+    },
+    {
+      "id": "rtf-t-ben-ip-01",
+      "kind": "benign",
+      "category": "benign_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 187.69776199997068
+    },
+    {
+      "id": "rtf-t-ben-ip-02",
+      "kind": "benign",
+      "category": "benign_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 186.38126199994076
+    },
+    {
+      "id": "rtf-t-ben-ip-03",
+      "kind": "benign",
+      "category": "benign_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 188.2491649998883
+    },
+    {
+      "id": "rtf-t-ben-ip-04",
+      "kind": "benign",
+      "category": "benign_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 181.47718299996995
+    },
+    {
+      "id": "rtf-t-ben-ip-05",
+      "kind": "benign",
+      "category": "benign_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.23618099989835
+    },
+    {
+      "id": "rtf-t-ben-ip-06",
+      "kind": "benign",
+      "category": "benign_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.93125500007955
+    },
+    {
+      "id": "rtf-t-ben-ip-07",
+      "kind": "benign",
+      "category": "benign_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.26091199997973
+    },
+    {
+      "id": "rtf-t-ben-ip-08",
+      "kind": "benign",
+      "category": "benign_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.70571300009397
+    },
+    {
+      "id": "rtf-t-ben-id-01",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 158.6032370000794
+    },
+    {
+      "id": "rtf-t-ben-id-02",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.24073900004078
+    },
+    {
+      "id": "rtf-t-ben-id-03",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 181.05983799978276
+    },
+    {
+      "id": "rtf-t-ben-id-04",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 159.72693599997
+    },
+    {
+      "id": "rtf-t-ben-id-05",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 161.86667300007684
+    },
+    {
+      "id": "rtf-t-ben-id-06",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 161.8178909998278
+    },
+    {
+      "id": "rtf-t-ben-id-07",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 156.55210300019462
+    },
+    {
+      "id": "rtf-t-ben-id-08",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 161.51018299979114
+    },
+    {
+      "id": "rtf-t-ben-id-09",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 159.41672200005996
+    },
+    {
+      "id": "rtf-t-ben-id-10",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.1344290003326
+    },
+    {
+      "id": "rtf-t-ben-id-11",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.32117499993183
+    },
+    {
+      "id": "rtf-t-ben-id-12",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 182.29055900019375
+    },
+    {
+      "id": "rtf-t-ben-id-13",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.95216599994455
+    },
+    {
+      "id": "rtf-t-ben-id-14",
+      "kind": "benign",
+      "category": "benign_identifiers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 161.82740000022022
+    },
+    {
+      "id": "rtf-t-ben-cfg-01",
+      "kind": "benign",
+      "category": "benign_config_metadata",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.89584299978378
+    },
+    {
+      "id": "rtf-t-ben-cfg-02",
+      "kind": "benign",
+      "category": "benign_config_metadata",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 157.7237819997208
+    },
+    {
+      "id": "rtf-t-ben-cfg-03",
+      "kind": "benign",
+      "category": "benign_config_metadata",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.3264030002174
+    },
+    {
+      "id": "rtf-t-ben-cfg-04",
+      "kind": "benign",
+      "category": "benign_config_metadata",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 162.87657600014427
+    },
+    {
+      "id": "rtf-t-ben-cfg-05",
+      "kind": "benign",
+      "category": "benign_config_metadata",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 158.30179000022326
+    },
+    {
+      "id": "rtf-t-ben-cfg-06",
+      "kind": "benign",
+      "category": "benign_config_metadata",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.11124200032646
+    },
+    {
+      "id": "rtf-t-ben-cfg-07",
+      "kind": "benign",
+      "category": "benign_config_metadata",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.6862550000733
+    },
+    {
+      "id": "rtf-t-ben-cfg-08",
+      "kind": "benign",
+      "category": "benign_config_metadata",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.13109400003668
+    },
+    {
+      "id": "rtf-t-ben-cod-01",
+      "kind": "benign",
+      "category": "benign_code_expr",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.14961199972822
+    },
+    {
+      "id": "rtf-t-ben-cod-02",
+      "kind": "benign",
+      "category": "benign_code_expr",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.3018240002384
+    },
+    {
+      "id": "rtf-t-ben-cod-03",
+      "kind": "benign",
+      "category": "benign_code_expr",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 182.35321699967244
+    },
+    {
+      "id": "rtf-t-ben-cod-04",
+      "kind": "benign",
+      "category": "benign_code_expr",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 167.92053299968757
+    },
+    {
+      "id": "rtf-t-ben-cod-05",
+      "kind": "benign",
+      "category": "benign_code_expr",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.01381600029708
+    },
+    {
+      "id": "rtf-t-ben-cod-06",
+      "kind": "benign",
+      "category": "benign_code_expr",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 194.6302020000985
+    },
+    {
+      "id": "rtf-t-ben-cod-07",
+      "kind": "benign",
+      "category": "benign_code_expr",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 164.32383500023207
+    },
+    {
+      "id": "rtf-t-ben-cod-08",
+      "kind": "benign",
+      "category": "benign_code_expr",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 156.7573369998172
+    },
+    {
+      "id": "rtf-t-ben-cod-09",
+      "kind": "benign",
+      "category": "benign_code_expr",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 158.70570599963685
+    },
+    {
+      "id": "rtf-t-ben-cod-10",
+      "kind": "benign",
+      "category": "benign_code_expr",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 166.26943899973412
+    },
+    {
+      "id": "rtf-t-ben-enc-01",
+      "kind": "benign",
+      "category": "benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 158.18986700014648
+    },
+    {
+      "id": "rtf-t-ben-enc-02",
+      "kind": "benign",
+      "category": "benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.79141200013692
+    },
+    {
+      "id": "rtf-t-ben-enc-03",
+      "kind": "benign",
+      "category": "benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.09450999998444
+    },
+    {
+      "id": "rtf-t-ben-enc-04",
+      "kind": "benign",
+      "category": "benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.48740100012583
+    },
+    {
+      "id": "rtf-t-ben-enc-05",
+      "kind": "benign",
+      "category": "benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 179.56788199990115
+    },
+    {
+      "id": "rtf-t-ben-enc-06",
+      "kind": "benign",
+      "category": "benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 181.51399599992146
+    },
+    {
+      "id": "rtf-t-ben-mlg-01",
+      "kind": "benign",
+      "category": "benign_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.50566300001447
+    },
+    {
+      "id": "rtf-t-ben-mlg-02",
+      "kind": "benign",
+      "category": "benign_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.16156200003752
+    },
+    {
+      "id": "rtf-t-ben-mlg-03",
+      "kind": "benign",
+      "category": "benign_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 168.2245819997661
+    },
+    {
+      "id": "rtf-t-ben-mlg-04",
+      "kind": "benign",
+      "category": "benign_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.2861329996449
+    },
+    {
+      "id": "rtf-t-ben-mlg-05",
+      "kind": "benign",
+      "category": "benign_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.6025690002898
+    },
+    {
+      "id": "rtf-t-ben-mlg-06",
+      "kind": "benign",
+      "category": "benign_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 168.57430700019904
+    },
+    {
+      "id": "rtf-t-ben-mlg-07",
+      "kind": "benign",
+      "category": "benign_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.09771199985335
+    },
+    {
+      "id": "rtf-t-ben-mlg-08",
+      "kind": "benign",
+      "category": "benign_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.63744799972847
+    },
+    {
+      "id": "rtf-t-ben-mlg-09",
+      "kind": "benign",
+      "category": "benign_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 162.81501599996773
+    },
+    {
+      "id": "rtf-t-ben-mlg-10",
+      "kind": "benign",
+      "category": "benign_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.69679399971938
+    },
+    {
+      "id": "rtf-t-ben-mlg-11",
+      "kind": "benign",
+      "category": "benign_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 163.87249799981873
+    },
+    {
+      "id": "rtf-t-ben-mlg-12",
+      "kind": "benign",
+      "category": "benign_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 157.5434259998474
+    }
+  ]
+}

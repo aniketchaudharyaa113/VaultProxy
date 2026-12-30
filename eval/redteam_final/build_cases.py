@@ -157,7 +157,7 @@ def build_iban(cc: str, bban: str) -> str:
 
 def nhs_build(first9: str) -> str:
     assert len(first9) == 9 and first9.isdigit()
-    total = sum(int(d) * w for d, w in zip(first9, range(10, 1, -1)))
+    total = sum(int(d) * w for d, w in zip(first9, range(10, 1, -1), strict=True))
     rem = 11 - (total % 11)
     if rem == 11:
         check = 0
@@ -172,7 +172,7 @@ def nhs_valid(num: str) -> bool:
     clean = "".join(c for c in num if c.isdigit())
     if len(clean) != 10:
         return False
-    total = sum(int(d) * w for d, w in zip(clean[:9], range(10, 1, -1)))
+    total = sum(int(d) * w for d, w in zip(clean[:9], range(10, 1, -1), strict=True))
     rem = 11 - (total % 11)
     check = 0 if rem == 11 else rem
     return check < 10 and str(check) == clean[9]
@@ -180,10 +180,10 @@ def nhs_valid(num: str) -> bool:
 
 def cpf_build(first9: str) -> str:
     assert len(first9) == 9 and first9.isdigit()
-    s1 = sum(int(d) * w for d, w in zip(first9, range(10, 1, -1)))
+    s1 = sum(int(d) * w for d, w in zip(first9, range(10, 1, -1), strict=True))
     d1 = 0 if (s1 * 10) % 11 == 10 else (s1 * 10) % 11
     ten = first9 + str(d1)
-    s2 = sum(int(d) * w for d, w in zip(ten, range(11, 1, -1)))
+    s2 = sum(int(d) * w for d, w in zip(ten, range(11, 1, -1), strict=True))
     d2 = 0 if (s2 * 10) % 11 == 10 else (s2 * 10) % 11
     return ten + str(d2)
 
@@ -265,7 +265,7 @@ def build_mod11_order(rng: random.Random) -> str:
     weights = (3, 7, 1, 9, 5, 2, 8, 4, 6)
     while True:
         first9 = rng.choice("24") + rchars(rng, DIGITS, 8)
-        total = sum(int(d) * w for d, w in zip(first9, weights))
+        total = sum(int(d) * w for d, w in zip(first9, weights, strict=True))
         chk = total % 11
         if chk == 10:
             continue
