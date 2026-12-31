@@ -169,7 +169,8 @@ _QUOTED_LIT_RE = re.compile(r'"([^"\\\r\n]*)"|\'([^\'\\\r\n]*)\'|`([^`\\\r\n]*)`
 
 # CLI credential flags (strictly command-anchored, case-sensitive short flags, boundary-checked)
 _CURL_USER_RE = re.compile(
-    r"(?i:\bcurl\b)[^\r\n]{0,200}?(?:^|[\s;'\"])(?:-[uU]|--(?:proxy-)?user)(?:[ \t]+|=)['\"]?[^:\s'\"<>]+:(?P<pw>[^\s'\"<>]+)['\"]?"
+    r"(?i:\bcurl\b)[^\r\n]{0,200}?(?:^|[\s;'\"])(?:-[uU]|--(?:proxy-)?user)(?:[ \t]+|=)"
+    r"(?:\"(?:[^:\"<>]+):(?P<qpw>[^\"<>]+)\"|'(?:[^:'<>]+):(?P<sqpw>[^'<>]+)'|[^:\s'\"<>]+:(?P<pw>[^\s'\"<>]+))"
 )
 _MYSQL_PASS_RE = re.compile(
     r"(?i:\b(?:mysql|mysqldump|mariadb)\b)[^\r\n]{0,200}?(?:^|[\s;'\"])(?:--password=(?P<eqpw>[^\s'\"<>|;&]+)|-p['\"]?(?P<tpw>[^\s'\"<>|;&]+)['\"]?)"
@@ -180,9 +181,11 @@ _REDIS_AUTH_RE = re.compile(
 _SSHPASS_RE = re.compile(
     r"(?i:\bsshpass\b)[^\r\n]{0,120}?(?:^|[\s;'\"])-p(?:[ \t]+(?P<sppw>[^-\s'\"<>|;&][^\s'\"<>|;&]*)|['\"]?(?P<tpw>[^\s'\"<>|;&]+)['\"]?)"
 )
-# XML/markup tags carrying secrets (checked via is_sensitive_key + sensitive_value_span)
+# XML/markup tags carrying secrets, incl. CDATA and bounded multiline bodies
 _XML_TAG_RE = re.compile(
-    r"<(?P<tag>[A-Za-z][A-Za-z0-9_.\-]{0,47})(?:[ \t][^>\r\n]{0,128})?>(?P<val>[^<\r\n]{1,512})</(?P=tag)>"
+    r"<(?P<tag>[A-Za-z][A-Za-z0-9_.\-]{0,47})(?:[ \t][^>\r\n]{0,128})?>"
+    r"[ \t\r\n]{0,16}(?:<!\[CDATA\[(?P<cdata>(?:(?!\]\]>)[\s\S]){1,512})\]\]>|(?P<val>[^<]{1,512}))[ \t\r\n]{0,16}"
+    r"</(?P=tag)>"
 )
 
 _CONTEXT_SECRET_RE = re.compile(
@@ -226,6 +229,27 @@ _ITALIAN_SECRET_RE = re.compile(
     r"|password(?=[ \t]+(?:è|era)[ \t]))"
     r"(?P<sep>[ \t]+(?:è|era)|[ \t]*[:=])[ \t]*['\"]?(?P<val>[^\s'\",;<>।]{4,128})['\"]?"
 )
+_JAPANESE_SECRET_RE = re.compile(
+    r"(?:パスワード|秘密鍵|シークレット)"
+    r"(?P<sep>[ \t]*[:=：＝]|[ \t]*は)[ \t]*['\"]?(?P<val>[^\s'\",;<>。、]{4,128})['\"]?"
+)
+_KOREAN_SECRET_RE = re.compile(
+    r"(?:비밀번호|비밀키|시크릿)"
+    r"(?P<sep>[ \t]*[:=：＝]|[ \t]*[은는])[ \t]*['\"]?(?P<val>[^\s'\",;<>。、]{4,128})['\"]?"
+)
+_CHINESE_SECRET_RE = re.compile(
+    r"(?:密码|密碼|密钥|密鑰)"
+    r"(?P<sep>[ \t]*[:=：＝]|[ \t]*[是为為])[ \t]*['\"]?(?P<val>[^\s'\",;<>。、]{4,128})['\"]?"
+)
+_RUSSIAN_SECRET_RE = re.compile(
+    r"(?i)(?<![A-Za-zА-Яа-яЁё])(?:пароль|секретный[ \t]+ключ|секрет)"
+    r"(?:[ \t]+(?:от|для)[ \t]+[A-Za-zА-Яа-яЁё0-9_.\-]{1,30}){0,2}"
+    r"(?P<sep>[ \t]+(?:это|был|была)|[ \t]*[:=—–])[ \t]*['\"]?(?P<val>[^\s'\",;<>]{4,128})['\"]?"
+)
+_ARABIC_SECRET_RE = re.compile(
+    r"(?:كلمة[ \t]+المرور|كلمة[ \t]+السر|المفتاح[ \t]+السري)"
+    r"(?P<sep>[ \t]+(?:هي|هو)|[ \t]*[:=：])[ \t]*['\"]?(?P<val>[^\s'\",;<>،؛]{4,128})['\"]?"
+)
 _MULTILANG_NON_SECRET_WORDS = frozenset(
     {
         "segura", "seguro", "fuerte", "debil", "débil", "invalida", "inválida",
@@ -236,6 +260,11 @@ _MULTILANG_NON_SECRET_WORDS = frozenset(
         "secret", "secrete", "secrète", "obligatoire", "modifie", "modifié",
         "stark", "schwach", "ungueltig", "ungültig", "falsch", "erforderlich",
         "gueltig", "gültig", "geheim", "sicher", "vergessen", "geändert",
+        "必須", "必須です", "不要", "必要", "無効", "有効", "不明", "未設定",
+        "필수", "필수입니다", "불필요", "무효", "유효", "미설정",
+        "必填", "必填项", "必填項", "必须", "无效", "無效", "有效", "错误", "錯誤", "太短", "不能为空", "不能為空",
+        "требуется", "обязателен", "обязательный", "неверный", "неверна", "слабый", "сильный", "изменен", "устарел", "секретный",
+        "مطلوبة", "مطلوب", "ضعيفة", "قوية", "خاطئة", "منتهية", "صالحة",
     }
 )
 
@@ -816,9 +845,11 @@ def _detect_cli_and_xml_secrets(text: str, text_lower: str) -> list[Span]:
     spans: list[Span] = []
     if "curl" in text_lower and ("-u" in text_lower or "--user" in text_lower or "--proxy-user" in text_lower):
         for m in _CURL_USER_RE.finditer(text):
-            pw = m.group("pw")
-            if pw and pw.lower() not in TRIVIAL_CONFIG_VALUES and not _PLACEHOLDER_TOKEN_RE.match(pw):
-                spans.append(Span(m.start("pw"), m.end("pw"), "SECRET", "rule", 0.98))
+            for grp in ("qpw", "sqpw", "pw"):
+                pw = m.group(grp)
+                if pw and pw.lower() not in TRIVIAL_CONFIG_VALUES and not _PLACEHOLDER_TOKEN_RE.match(pw):
+                    spans.append(Span(m.start(grp), m.end(grp), "SECRET", "rule", 0.98))
+                    break
 
     if any(cmd in text_lower for cmd in ("mysql", "mysqldump", "mariadb")) and (
         "-p" in text or "--password" in text_lower
@@ -836,7 +867,7 @@ def _detect_cli_and_xml_secrets(text: str, text_lower: str) -> list[Span]:
             if pw and pw.lower() not in TRIVIAL_CONFIG_VALUES and not _PLACEHOLDER_TOKEN_RE.match(pw):
                 spans.append(Span(m.start("pw"), m.end("pw"), "SECRET", "rule", 0.98))
 
-    if "sshpass" in text_lower and "-p" in text_lower:
+    if "sshpass" in text_lower and "-p" in text:
         for m in _SSHPASS_RE.finditer(text):
             for grp in ("sppw", "tpw"):
                 pw = m.group(grp)
@@ -847,11 +878,15 @@ def _detect_cli_and_xml_secrets(text: str, text_lower: str) -> list[Span]:
     if "<" in text and "</" in text:
         for m in _XML_TAG_RE.finditer(text):
             tag = m.group("tag")
-            val = m.group("val")
-            rel = sensitive_value_span(tag, val)
-            if rel is not None:
-                vstart = m.start("val")
-                spans.append(Span(vstart + rel[0], vstart + rel[1], "SECRET", "rule", 0.97))
+            for grp in ("cdata", "val"):
+                val = m.group(grp)
+                if val is None:
+                    continue
+                rel = sensitive_value_span(tag, val)
+                if rel is not None:
+                    vstart = m.start(grp)
+                    spans.append(Span(vstart + rel[0], vstart + rel[1], "SECRET", "rule", 0.97))
+                break
 
     return spans
 
@@ -912,6 +947,11 @@ def _detect_contextual_and_multilingual_secrets(text: str, text_lower: str) -> l
         (("passwort", "kennwort", "geheimschlüssel", "geheimnis"), _GERMAN_SECRET_RE, ("ist", "lautet", "war")),
         (("senha", "chave", "segredo"), _PORTUGUESE_SECRET_RE, ("é", "era")),
         (("password", "parola", "chiave segreta", "segreto"), _ITALIAN_SECRET_RE, ("è", "era")),
+        (("パスワード", "秘密鍵", "シークレット"), _JAPANESE_SECRET_RE, ("は",)),
+        (("비밀번호", "비밀키", "시크릿"), _KOREAN_SECRET_RE, ("은", "는")),
+        (("密码", "密碼", "密钥", "密鑰"), _CHINESE_SECRET_RE, ("是", "为", "為")),
+        (("пароль", "секретный", "секрет"), _RUSSIAN_SECRET_RE, ("это", "был", "была")),
+        (("كلمة", "المفتاح"), _ARABIC_SECRET_RE, ("هي", "هو")),
     ):
         if any(t in text_lower for t in triggers):
             for m in regex.finditer(text):
