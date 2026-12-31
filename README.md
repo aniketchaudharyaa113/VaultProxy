@@ -3,13 +3,11 @@
 VaultProxy is a local-first, OpenAI-compatible privacy proxy and Python library that sits between your app (or coding agent) and a cloud LLM provider to mask secrets and personal data before they leave your machine.
 It replaces matching items with placeholders like `[PAN_1]` and `[EMAIL_1]` outbound, restores them on your side when allowed, and supports opt-in destination gating, reply scanning, an in-memory known-secret guard, and optional Antardhan Vision redaction for images, QR codes, barcodes, and PDFs.
 
-> **Pre-release status (`0.3.5` on PyPI and in `pyproject.toml`; `main` is tagged `v0.4.3-submission` and includes newer fixes).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it or choosing a preset does not make a deployment compliant.
+> **Version `0.4.0` (pre-1.0).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it or choosing a preset does not make a deployment compliant.
 
 ## Jury: start here (2 minutes)
 
-Runs entirely locally with **fake data and a mock upstream** — no real AI provider key needed.
-
-> **Install from GitHub, not PyPI:** PyPI currently only has `0.3.5`, which predates the PR #13–#16 hardening, destination-gate, round-2, and final-round fixes. Until a maintainer publishes the next release to PyPI, install from GitHub (`@main`):
+Runs entirely locally with **fake data and a mock upstream** — no real AI provider key needed (clone the repo to run `scripts/jury_demo.py`):
 
 ```bash
 git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
@@ -41,10 +39,10 @@ vaultproxy init --preset agent-safe
 
 ## Quick install & usage
 
-Install directly from GitHub (**core text-only:** Python 3.11+; **optional `[vision,pdf]` / `[dev-vision]`:** Python 3.11–3.12 because `rapidocr-onnxruntime` declares `<3.13`):
+Install from PyPI (**core text-only:** Python 3.11+; **optional `[vision,pdf]` / `[dev-vision]`:** Python 3.11–3.12 because `rapidocr-onnxruntime` declares `<3.13`):
 
 ```bash
-pip install "git+https://github.com/aniketchaudharyaa113/VaultProxy.git@main"
+pip install vaultproxy
 vaultproxy init --preset developer
 vaultproxy check "PAN ABCPB1234F, email alice@example.com"
 ```

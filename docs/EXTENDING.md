@@ -235,6 +235,6 @@ PYTHONPATH=. python tests/test_leak_scenarios.py
 
 ## 7. Additional Notes
 
-- **Known packaging notes:** PyPI and Docker are the supported packaging channels (current PyPI release is `0.3.5`). Recipes under `contrib/packaging/` are community-supported templates rather than published OS/npm packages (see [`contrib/README.md`](../contrib/README.md) and [`PACKAGING.md`](PACKAGING.md)).
+- **Known packaging notes:** PyPI and Docker are the supported packaging channels. Recipes under `contrib/packaging/` are community-supported templates rather than published OS/npm packages (see [`contrib/README.md`](../contrib/README.md) and [`PACKAGING.md`](PACKAGING.md)).
 - **Plain HTTP transport:** binds `127.0.0.1`; terminate TLS at a reverse proxy before exposing on a network.
 - **Face redaction off by default:** `VISION_REDACT_FACES=false` because headless OpenCV 5 omits Haar cascade XML (`VAULT_FACE_CASCADE_PATH` required to enable).

@@ -1,5 +1,5 @@
 Name:           vaultproxy
-Version:        0.3.5
+Version:        0.4.0
 Release:        1%{?dist}
 Summary:        Local-first, OpenAI-compatible privacy proxy for LLM applications
 
@@ -58,6 +58,9 @@ install -D -m 0600 packaging/systemd/config.env %{buildroot}%{_sysconfdir}/vault
 %config(noreplace) %{_sysconfdir}/vaultproxy/config.env
 
 %changelog
+* Thu Dec 31 2026 Aniket Chaudhary <aniketchaudharyaa113@users.noreply.github.com> - 0.4.0-1
+- Hardening, destination allowlist gate, canonicalization/decoding, known-secret guard, agent-safe preset, and opt-in reply scanning
+
 * Wed Dec 23 2026 Aniket Chaudhary <aniketchaudharyaa113@users.noreply.github.com> - 0.3.5-1
 - Add runnable client examples, --print-sdk-snippet DX, per-request detector cache, and real-use gates
 
