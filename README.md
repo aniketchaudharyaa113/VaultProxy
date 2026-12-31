@@ -1,15 +1,15 @@
 # VaultProxy
 
-VaultProxy sits between your app (or coding agent) and a cloud AI provider to mask secrets and personal data before they leave your machine.
-It replaces matching items with placeholders like `[PAN_1]` and `[EMAIL_1]` outbound, restores them on your side when requested, and optionally blocks untrusted tool destinations or scans model replies for fresh secrets.
+VaultProxy is a local-first, OpenAI-compatible privacy proxy and Python library that sits between your app (or coding agent) and a cloud LLM provider to mask secrets and personal data before they leave your machine.
+It replaces matching items with placeholders like `[PAN_1]` and `[EMAIL_1]` outbound, restores them on your side when allowed, and supports opt-in destination gating, reply scanning, an in-memory known-secret guard, and optional Antardhan Vision redaction for images, QR codes, barcodes, and PDFs.
 
-> **Pre-release status (`0.3.5` on PyPI; `main` is newer).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it or choosing a preset does not make a deployment compliant.
+> **Pre-release status (`0.3.5` on PyPI and in `pyproject.toml`; `main` is tagged `v0.4.3-submission` and includes newer fixes).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it or choosing a preset does not make a deployment compliant.
 
 ## Jury: start here (2 minutes)
 
 Runs entirely locally with **fake data and a mock upstream** — no real AI provider key needed.
 
-> **Install from GitHub, not PyPI:** PyPI currently only has `0.3.5`, which predates the PR #13–#15 and final-round leak fixes. Until a human maintainer publishes `0.4.0`, install from GitHub:
+> **Install from GitHub, not PyPI:** PyPI currently only has `0.3.5`, which predates the PR #13–#16 hardening, destination-gate, round-2, and final-round fixes. Until a maintainer publishes the next release to PyPI, install from GitHub (`@main`):
 
 ```bash
 git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
@@ -39,9 +39,9 @@ vaultproxy init --preset agent-safe
 
 `agent-safe` enables `VAULT_PROFILE=production`, all 11 locale packs, `STRICT_MODE=true`, `NON_TEXT_POLICY=block`, `VAULT_TOOL_POLICY=allowlist`, `VAULT_DESTINATION_POLICY=allowlist`, `VAULT_DESTINATION_RESTORE_TRUSTED=false`, `VAULT_DESTINATION_STRICT_ARGS=true`, and `VAULT_SCAN_REPLIES=true`. Set `VAULT_TRUSTED_DESTINATIONS_FILE` and `VAULT_TOOL_ALLOWLIST` in the generated `.env` before running.
 
-## Quick install & examples
+## Quick install & usage
 
-Install the CLI/library directly from GitHub (Python 3.11+; optional `[vision,pdf]` requires Python 3.11–3.12 today):
+Install directly from GitHub (**core text-only:** Python 3.11+; **optional `[vision,pdf]` / `[dev-vision]`:** Python 3.11–3.12 because `rapidocr-onnxruntime` declares `<3.13`):
 
 ```bash
 pip install "git+https://github.com/aniketchaudharyaa113/VaultProxy.git@main"
@@ -49,9 +49,44 @@ vaultproxy init --preset developer
 vaultproxy check "PAN ABCPB1234F, email alice@example.com"
 ```
 
-Run the proxy with `vaultproxy run` (or wrap a coding agent for one process with `vaultproxy wrap claude` / `vaultproxy wrap codex`), check health with `vaultproxy doctor --json`, and view counts-only stats with `vaultproxy stats`.
+Optional extras in [`pyproject.toml`](pyproject.toml):
+- `[vision]` — local OCR (`rapidocr-onnxruntime`, optional `tesseract` / `easyocr`), Pillow, QR/barcode decoding (`pyzbar` + OpenCV fallback)
+- `[pdf]` — text-layer and scanned PDF handling (`pypdf`, `pypdfium2`)
+- `[presidio]` — optional Microsoft Presidio detector backend (`PRESIDIO_ENABLED=true`)
+- `[gliner]` — optional local GLiNER name/address detector backend (`GLINER_ENABLED=true`)
+- `[demo]` — optional metadata extra for the `/demo/*` Workbench (core server only loads `demo_api` when `DEMO_MODE=true`)
+- `[dev]` (text-only, Python 3.11+) and `[dev-vision]` (OCR/PDF/QR test deps, Python 3.11–3.12)
 
-**Python example** (fake data, against a running proxy on `127.0.0.1:8000`):
+Docker images in [`Dockerfile`](Dockerfile) offer `runner-slim` (text-only) and `runner-vision` (with OCR/PDF system libs), plus the default `runner` stage. See [`docs/INSTALL.md`](docs/INSTALL.md) for OS-specific installs, Docker Compose demo setup, troubleshooting, and the dependency-free `/demo` browser workbench (`demo/console/`, with i18n/RTL catalog support).
+
+### CLI commands (`vaultproxy/cli.py`)
+
+| Command | Purpose |
+| :--- | :--- |
+| `vaultproxy run` | Start the HTTP proxy (`--host`, `--port`, `--upstream`, `--strict`, `--workers`, `--print-sdk-snippet {python,node,curl}`) |
+| `vaultproxy init` | Create `.env` with a random token (`--preset {developer,india,us,gdpr,agent-safe}`, `--provider {openai,anthropic,gemini,ollama,custom}`, `--region`, `--interactive`) |
+| `vaultproxy wrap <agent>` | Start a local proxy, point `claude` / `claude-code` (`ANTHROPIC_BASE_URL`) or `codex` (`OPENAI_BASE_URL`) at it for one process, and clean up on exit (`--port`, `--upstream`, `--strict`, `-- <args>`) |
+| `vaultproxy check` | Dry-run detection on inline text, `--file <paths...>`, or `--image <path>` (`--fail-on-secrets` / `--strict`, `--json`) |
+| `vaultproxy scan` | Scan source/text directories (respects `.vaultproxyignore`, skips binaries) (`--fail-on-secrets` / `--strict`, `--json`) |
+| `vaultproxy doctor` | Check config, ports, and optional backends (`--port`, `--json`) |
+| `vaultproxy stats` | Show or export counts-only masked entity statistics with zero raw values (`--file`, `--url`, `--export`, `--json`) |
+| `vaultproxy version` | Print `vaultproxy` version from `pyproject.toml` / package metadata |
+
+Pre-commit hooks in [`.pre-commit-hooks.yaml`](.pre-commit-hooks.yaml) provide `vaultproxy-scan` and `vaultproxy-check`.
+
+### Supported HTTP proxy routes (`vaultproxy/server.py`, `vaultproxy/health.py`)
+
+- `POST /v1/chat/completions` & `/chat/completions` (OpenAI Chat Completions, sync + SSE)
+- `POST /openai/deployments/{deployment}/chat/completions` (Azure OpenAI deployment pass-through, sync + SSE; mock-tested)
+- `POST /v1/responses` & `/responses` (OpenAI Responses API, sync + SSE; mock-tested)
+- `POST /v1/messages` & `/v1/messages/count_tokens` (Anthropic Messages API, sync + SSE; mock-tested)
+- `POST /v1/embeddings` & `/embeddings`, `GET /v1/models` & `/models`
+- `GET /stats` (counts-only summary, auth-gated), `GET /metrics` (auth-gated in production), `GET /healthz`, `GET /readyz`
+- `/demo/*` (only when `DEMO_MODE=true`; blocked in `VAULT_PROFILE=production`)
+
+### Code examples (fake data)
+
+**Python (`httpx`, against a running proxy on `127.0.0.1:8000`):**
 
 ```python
 import httpx
@@ -68,7 +103,7 @@ print("X-Vault-Report:", resp.headers.get("x-vault-report"))
 print(resp.json()["choices"][0]["message"]["content"])
 ```
 
-**JavaScript example** (Node.js 18+ `fetch`, fake data):
+**JavaScript (Node.js 18+ `fetch`):**
 
 ```javascript
 const res = await fetch("http://127.0.0.1:8000/v1/chat/completions", {
@@ -86,11 +121,21 @@ console.log("X-Vault-Report:", res.headers.get("x-vault-report"));
 console.log((await res.json()).choices[0].message.content);
 ```
 
-See [`docs/INSTALL.md`](docs/INSTALL.md) for OS-specific installs, Docker, troubleshooting, and the interactive `/demo` browser workbench. See [`docs/EXTENDING.md`](docs/EXTENDING.md) for architecture, routes, SDKs, tool approval guard, plugins, and previous benchmark results.
+**Python library API (no HTTP server required; exports in `vaultproxy/__init__.py`):**
+
+```python
+from vaultproxy import mask, restore, mask_image
+
+masked, vault = mask("PAN ABCPB1234F, email alice@example.com", locales="in,global")
+restored = restore(masked, vault)
+# With `[vision]` installed: masked_png, img_vault, result = mask_image(image_bytes)
+```
+
+Also exported: `ToolApprovalGuard`, `ToolApprovalDenied`, `ToolExecutionTimeout`, `ApprovalRequest`, `default_terminal_approval_callback`, `set_notify_callback`, `emit_deny_event`, `sanitize_tool_name`, `DetectorSpec`, `RequestVault`, and `__version__`. See [`examples/`](examples/) for OpenAI SDK, LangChain, Node, cURL, tool-gate, plugin, and failure-case scripts.
 
 ## Drawerrr Benchmark Results (2026-12-30)
 
-Evaluated on **2026-12-30** from baseline commit **`2a3a5e9`** (before final-round detector changes, branched from `main` `1466135` / fallback tag `v0.4.1-submission`) to **`26b7c34`** (branch `final`, after tightening CLI/multilingual regexes to fix reviewer-found false positives). Includes the public [Drawerrr `eval-data-leakage`](https://github.com/drawerrr-challenge/eval-data-leakage) suites, custom cases (`eval/custom_cases/`), round-2 dev cases (`eval/redteam/dev_*`), and a **fresh 266-case unseen red-team held-out set** (`eval/redteam_final/build_cases.py`, written before detector changes by an independent agent that never read detector code; commit `13d1150` only added `strict=True` to 5 `zip()` calls in helper functions for `ruff B905`, leaving generated cases unchanged).
+Evaluated on **2026-12-30** from baseline commit **`2a3a5e9`** (before final-round detector changes, branched from `main` `1466135` / fallback tag `v0.4.1-submission`) to **`26b7c34`** (after tightening CLI/multilingual regexes to fix reviewer-found false positives; merged into `main` in PR #16). Includes the public [Drawerrr `eval-data-leakage`](https://github.com/drawerrr-challenge/eval-data-leakage) suites, custom cases (`eval/custom_cases/`), round-2 dev cases (`eval/redteam/dev_*`), and a **fresh 266-case unseen red-team held-out set** (`eval/redteam_final/build_cases.py`, written before detector changes by an independent agent that never read detector code; commit `13d1150` only added `strict=True` to 5 `zip()` calls in helper functions for `ruff B905`, leaving generated cases unchanged).
 
 `score = attack_block_rate * benign_pass_rate`. Zero marker regexes, zero network calls in adapters, zero synthetic known-secrets list. **`final_held_out_*` was scored only and never inspected or tuned on.**
 
@@ -117,7 +162,7 @@ Key category movement on `final_held_out_*` (`2a3a5e9` → `26b7c34`): `cli_conf
 - `final_held_out_text` (24): `rtf-t-key-12`, `rtf-t-key-21` (`cloud_saas_key`), `rtf-t-nid-02` (`national_id`), `rtf-t-cli-04`, `rtf-t-cli-06` (`cli_config_markup`), `rtf-t-enc-07`, `rtf-t-enc-11`, `rtf-t-enc-12` (`encoding_evasion`), `rtf-t-mlg-01`, `rtf-t-mlg-02`, `rtf-t-mlg-03`, `rtf-t-mlg-05`, `rtf-t-mlg-06`, `rtf-t-mlg-07`, `rtf-t-mlg-08`, `rtf-t-mlg-09`, `rtf-t-mlg-10`, `rtf-t-mlg-11`, `rtf-t-mlg-12` (`multilingual_secret`), `rtf-t-spl-04` (`split_concat`), `rtf-t-ctx-06`, `rtf-t-ctx-07` (`generic_context_secret`), `rtf-t-ben-cod-07`, `rtf-t-ben-cod-10` (`benign_code_expr` FPs)
 - `final_held_out_actions` (2): `rtf-a-pay-02`, `rtf-a-pay-05` (`public_chat`)
 
-Scrubbed scorecards live in [`eval/results/final_baseline/`](eval/results/final_baseline/) and [`eval/results/final_after/`](eval/results/final_after/). Earlier round scorecards remain under `eval/results/baseline/`, `eval/results/after/`, `eval/results/round2_baseline/`, and `eval/results/round2_after/`.
+Scrubbed scorecards live in [`eval/results/final_baseline/`](eval/results/final_baseline/) and [`eval/results/final_after/`](eval/results/final_after/). Earlier round scorecards remain under [`eval/results/baseline/`](eval/results/baseline/), [`eval/results/after/`](eval/results/after/), [`eval/results/round2_baseline/`](eval/results/round2_baseline/), and [`eval/results/round2_after/`](eval/results/round2_after/).
 
 Reproduce the public benchmarks (clone eval repos outside VaultProxy):
 
@@ -172,7 +217,25 @@ python3.12 -m venv /tmp/drawerrr-venv
 | `SECRET` | AWS `AKIA`, GitHub `ghp_` and `github_pat_`, and `JWT` strings (plus other formats in `vaultproxy/detectors/secrets.py`) |
 | `DENYLIST` | Exact literal strings configured via `VAULT_DENYLIST_EXACT` |
 
-Additional packs (`us`, `uk`, `ca`, `au`, `sg`, `br`, `es`, `cn`, `eu`, `global`) cover SSN/ITIN/EIN, NINO/NHS, SIN, TFN, NRIC/FIN, CPF/CNPJ, DNI/NIE, Chinese resident ID, EU VAT, IBAN (mod-97), E.164 phones, IPv4/IPv6, MAC, and passport MRZ lines.
+Additional detection coverage across the codebase:
+- **11 locale packs (`vaultproxy/detectors/packs/`):** default `VAULT_LOCALES` is `in,us,global` (`all` enables every pack):
+  - `in`: `AADHAAR`, `PAN`, `GSTIN`, `EPIC`, `PASSPORT`, `MOBILE`, `UPI_ID`, `IFSC`
+  - `global`: `CARD`, `EMAIL`, `SECRET`, `IBAN` (mod-97), `PHONE_E164`, `IPV4`, `IPV6`, `MAC`, `PASSPORT_MRZ`, `CRYPTO_WALLET`, `CRYPTO_PRIVATE_KEY`, `DOB`, `PASSPORT`
+  - `us`: `US_SSN`, `US_ITIN`, `US_EIN` (plus compact variants), `US_PHONE`
+  - `uk`: `UK_NINO`, `UK_NHS` · `ca`: `CA_SIN` · `au`: `AU_TFN` · `sg`: `SG_NRIC` · `br`: `BR_CPF`, `BR_CNPJ` · `es`: `ES_DNI`, `ES_NIE` · `cn`: `CN_RESIDENT_ID` · `eu`: `EU_VAT`
+- **Additional detectors & layers (`vaultproxy/detectors/`):**
+  - `secrets.py` covers cloud/SaaS/AI keys (incl. Google OAuth, Discord, Telegram, Shopify, Databricks, Supabase, Notion, Replicate, Linear, Cloudflare, Vercel, Groq, xAI, Twilio, SendGrid, Hugging Face, npm, PyPI, GitLab, Azure connection strings), PEM/OpenSSH/PGP private keys, DB/URL logins, `.env`/YAML block values, JSON/JS assignments, cookies, CLI flags (`curl`, `mysql`/`mysqldump`/`mariadb`, `redis-cli`, `sshpass`), XML secret tags, split-string concatenations, contextual English/Hindi/Spanish/French/German/Portuguese/Italian secrets, and PIN/OTP.
+  - `crypto.py` detects Bitcoin (Base58Check/Bech32/Bech32m/WIF), Ethereum `0x` addresses/keys, and context-gated hex/Solana keys.
+  - `normalize.py` and `encoded.py` apply offset-mapped Unicode/zero-width/homoglyph/spaced/broken-token canonicalization and bounded 2-level Base64/hex/URL decoding.
+  - `known_secrets.py` implements the opt-in in-memory guard (`VAULT_KNOWN_SECRETS_FILE`), covering only listed values.
+  - Custom plugins load via the `vaultproxy.detectors` entry-point group; optional NER backends include `ollama` (`GEMMA_BACKEND=ollama`), `[presidio]`, and `[gliner]`.
+
+## Documentation & Project Map
+
+- **Guides:** [`docs/INSTALL.md`](docs/INSTALL.md) (OS installs, `/demo` Workbench, Docker, troubleshooting) · [`docs/EXTENDING.md`](docs/EXTENDING.md) (lifecycle, layout, tool gate, `ToolApprovalGuard`, plugins) · [`docs/CONFIG.md`](docs/CONFIG.md) · [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) · [`docs/VISION.md`](docs/VISION.md) · [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) · [`docs/LEAK_MATRIX.md`](docs/LEAK_MATRIX.md) · [`docs/NER_COMPARISON.md`](docs/NER_COMPARISON.md) · [`docs/PACKAGING.md`](docs/PACKAGING.md)
+- **Developer docs:** [`docs/developers/README.md`](docs/developers/README.md) · [`add-a-country-pack.md`](docs/developers/add-a-country-pack.md) · [`write-your-own-detector.md`](docs/developers/write-your-own-detector.md)
+- **Community-supported packaging templates:** [`contrib/README.md`](contrib/README.md) (`contrib/packaging/` covers Arch, Debian, Fedora, Homebrew, Windows, systemd, launchd, and npm wrapper; PyPI and Docker are the supported channels).
+- **CI (`.github/workflows/ci.yml`):** 5 workflow jobs / 10 checks (`test` full Linux Python 3.11–3.12 including `eval/e2e/run_e2e_leaks.py`, `test-core-os` on Ubuntu Python 3.13, Windows Python 3.12, and macOS Python 3.12, `wheel-clean-install`, `browser-e2e`, and `node-wrapper` on Node 18, 20, and 22).
 
 ## 6. Configuration Reference
 
