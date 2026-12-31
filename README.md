@@ -3,11 +3,19 @@
 VaultProxy is a local-first, OpenAI-compatible privacy proxy and Python library that sits between your app (or coding agent) and a cloud LLM provider to mask secrets and personal data before they leave your machine.
 It replaces matching items with placeholders like `[PAN_1]` and `[EMAIL_1]` outbound, restores them on your side when allowed, and supports opt-in destination gating, reply scanning, an in-memory known-secret guard, and optional Antardhan Vision redaction for images, QR codes, barcodes, and PDFs.
 
-> **Version `0.4.0` (pre-1.0).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it or choosing a preset does not make a deployment compliant.
+> **Version `0.4.0` (pre-1.0, published on PyPI).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it or choosing a preset does not make a deployment compliant.
+
+```bash
+pip install vaultproxy
+vaultproxy init --preset developer
+vaultproxy check "PAN ABCPB1234F, email alice@example.com"
+```
+
+*Core text-only requires Python 3.11+. For images/PDFs, install `"vaultproxy[vision,pdf]"` on Python 3.11–3.12 (`rapidocr-onnxruntime` declares `<3.13`).*
 
 ## Jury: start here (2 minutes)
 
-Runs entirely locally with **fake data and a mock upstream** — no real AI provider key needed (clone the repo to run `scripts/jury_demo.py`):
+Runs entirely locally with **fake data and a mock upstream** — no real AI provider key needed. Clone the repo only to run the bundled demo and leak-suite scripts (the package itself installs from PyPI above):
 
 ```bash
 git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
@@ -38,14 +46,6 @@ vaultproxy init --preset agent-safe
 `agent-safe` enables `VAULT_PROFILE=production`, all 11 locale packs, `STRICT_MODE=true`, `NON_TEXT_POLICY=block`, `VAULT_TOOL_POLICY=allowlist`, `VAULT_DESTINATION_POLICY=allowlist`, `VAULT_DESTINATION_RESTORE_TRUSTED=false`, `VAULT_DESTINATION_STRICT_ARGS=true`, and `VAULT_SCAN_REPLIES=true`. Set `VAULT_TRUSTED_DESTINATIONS_FILE` and `VAULT_TOOL_ALLOWLIST` in the generated `.env` before running.
 
 ## Quick install & usage
-
-Install from PyPI (**core text-only:** Python 3.11+; **optional `[vision,pdf]` / `[dev-vision]`:** Python 3.11–3.12 because `rapidocr-onnxruntime` declares `<3.13`):
-
-```bash
-pip install vaultproxy
-vaultproxy init --preset developer
-vaultproxy check "PAN ABCPB1234F, email alice@example.com"
-```
 
 Optional extras in [`pyproject.toml`](pyproject.toml):
 - `[vision]` — local OCR (`rapidocr-onnxruntime`, optional `tesseract` / `easyocr`), Pillow, QR/barcode decoding (`pyzbar` + OpenCV fallback)
