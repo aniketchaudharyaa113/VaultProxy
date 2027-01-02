@@ -15,6 +15,39 @@ from vaultproxy.vault import RequestVault, is_opaque_protected_field
 SLM_CHUNK_CHARS = 6000
 SLM_OVERLAP_CHARS = 300
 SLM_MAX_CHUNKS = 4
+MAX_INNER_JSON_DEPTH = 150
+
+
+class PayloadDepthError(ValueError):
+    """Raised when string-encoded JSON inside a request exceeds MAX_INNER_JSON_DEPTH."""
+
+
+def _parse_bounded_inner_json(raw: str) -> Any:
+    try:
+        parsed = json.loads(raw)
+    except RecursionError as exc:
+        raise PayloadDepthError(
+            f"Nested JSON string exceeds maximum depth ({MAX_INNER_JSON_DEPTH})."
+        ) from exc
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if isinstance(parsed, (dict, list)):
+        stack: list[tuple[Any, int]] = [(parsed, 1)]
+        while stack:
+            cur, depth = stack.pop()
+            if depth > MAX_INNER_JSON_DEPTH:
+                raise PayloadDepthError(
+                    f"Nested JSON string exceeds maximum depth ({MAX_INNER_JSON_DEPTH})."
+                )
+            if isinstance(cur, dict):
+                for val in cur.values():
+                    if isinstance(val, (dict, list)):
+                        stack.append((val, depth + 1))
+            elif isinstance(cur, list):
+                for item in cur:
+                    if isinstance(item, (dict, list)):
+                        stack.append((item, depth + 1))
+    return parsed
 
 HEX_PATTERN = re.compile(r"^[0-9a-fA-F]{16,}$")
 BASE64_PATTERN = re.compile(r"^[A-Za-z0-9+/=]{32,}$")
@@ -132,7 +165,6 @@ TOP_LEVEL_EXCLUDED_PARAMS = {
     "frequency_penalty",
     "logprobs",
     "top_logprobs",
-    "logit_bias",
     "model",
     "stream",
 }
@@ -167,17 +199,27 @@ PLACEHOLDER_INSTRUCTION = (
 
 
 def _is_scannable_scope(path: list[Any]) -> bool:
-    """Check if current path is inside messages, tool-call arguments, or metadata,
-    and NOT under logit_bias or excluded top-level settings."""
+    """Check if current path should be scanned for keys, contextual secrets, and integer leaves.
+
+    Covers all request fields outside excluded top-level numeric/structural params.
+    """
     if not path:
         return False
-    if "logit_bias" in path:
+    if path[0] in TOP_LEVEL_EXCLUDED_PARAMS:
         return False
-    if path[0] in ("messages", "metadata", "input", "instructions", "system"):
-        return True
-    if any(p in ("tool_calls", "arguments", "function_call_output", "tool_use") for p in path):
-        return True
-    return False
+    return True
+
+
+def _is_numeric_logit_bias_entry(path: list[Any], key: Any, val: Any) -> bool:
+    """Preserve legitimate OpenAI logit_bias token-ID -> weight pairs verbatim."""
+    return (
+        path == ["logit_bias"]
+        and isinstance(key, str)
+        and key.isascii()
+        and key.isdigit()
+        and isinstance(val, (int, float))
+        and not isinstance(val, bool)
+    )
 
 
 _MAX_REQUEST_RULE_CACHE = 256
@@ -302,7 +344,7 @@ class MaskingEngine:
                     # Top-level excluded parameter check:
                     if len(path) == 0 and k in TOP_LEVEL_EXCLUDED_PARAMS:
                         continue
-                    if "logit_bias" in path:
+                    if _is_numeric_logit_bias_entry(path, k, v):
                         continue
 
                     # Scan dict key if inside scannable scope
@@ -324,13 +366,10 @@ class MaskingEngine:
                     if _is_vision_data_uri(k, v, path, obj):
                         continue
                     if k == "arguments" and isinstance(v, str):
-                        try:
-                            parsed_args = json.loads(v)
-                            if isinstance(parsed_args, (dict, list)):
-                                _collect(parsed_args, path + [k], in_schema=dict_is_schema)
-                                continue
-                        except (json.JSONDecodeError, TypeError):
-                            pass
+                        parsed_args = _parse_bounded_inner_json(v)
+                        if isinstance(parsed_args, (dict, list)):
+                            _collect(parsed_args, path + [k], in_schema=dict_is_schema)
+                            continue
                     if (
                         len(path) == 2
                         and path[0] == "messages"
@@ -338,25 +377,19 @@ class MaskingEngine:
                         and k == "content"
                         and isinstance(v, str)
                     ):
-                        try:
-                            parsed_tool = json.loads(v)
-                            if isinstance(parsed_tool, (dict, list)):
-                                _collect(parsed_tool, path + [k], in_schema=False)
-                                continue
-                        except (json.JSONDecodeError, TypeError):
-                            pass
+                        parsed_tool = _parse_bounded_inner_json(v)
+                        if isinstance(parsed_tool, (dict, list)):
+                            _collect(parsed_tool, path + [k], in_schema=False)
+                            continue
                     if (
                         k == "output"
                         and obj.get("type") == "function_call_output"
                         and isinstance(v, str)
                     ):
-                        try:
-                            parsed_out = json.loads(v)
-                            if isinstance(parsed_out, (dict, list)):
-                                _collect(parsed_out, path + [k], in_schema=False)
-                                continue
-                        except (json.JSONDecodeError, TypeError):
-                            pass
+                        parsed_out = _parse_bounded_inner_json(v)
+                        if isinstance(parsed_out, (dict, list)):
+                            _collect(parsed_out, path + [k], in_schema=False)
+                            continue
 
                     child_in_schema = dict_is_schema or k in (
                         "parameters",
@@ -507,7 +540,7 @@ class MaskingEngine:
                     if len(path) == 0 and k in TOP_LEVEL_EXCLUDED_PARAMS:
                         res[k] = v
                         continue
-                    if "logit_bias" in path:
+                    if _is_numeric_logit_bias_entry(path, k, v):
                         res[k] = v
                         continue
 
@@ -571,16 +604,13 @@ class MaskingEngine:
                     elif _is_vision_data_uri(k, v, path, obj):
                         res[new_k] = v
                     elif k == "arguments" and isinstance(v, str):
-                        try:
-                            parsed_args = json.loads(v)
-                            if isinstance(parsed_args, (dict, list)):
-                                reconstructed_args = _reconstruct(
-                                    parsed_args, path + [k]
-                                )
-                                res[new_k] = json.dumps(reconstructed_args)
-                                continue
-                        except (json.JSONDecodeError, TypeError):
-                            pass
+                        parsed_args = _parse_bounded_inner_json(v)
+                        if isinstance(parsed_args, (dict, list)):
+                            reconstructed_args = _reconstruct(
+                                parsed_args, path + [k]
+                            )
+                            res[new_k] = json.dumps(reconstructed_args)
+                            continue
                         res[new_k] = masked_string_map[str_counter]
                         str_counter += 1
                     elif (
@@ -590,20 +620,17 @@ class MaskingEngine:
                         and k == "content"
                         and isinstance(v, str)
                     ):
-                        try:
-                            parsed_tool = json.loads(v)
-                            if isinstance(parsed_tool, (dict, list)):
-                                reconstructed_tool = _reconstruct(
-                                    parsed_tool, path + [k]
-                                )
-                                res[new_k] = (
-                                    json.dumps(reconstructed_tool)
-                                    if reconstructed_tool != parsed_tool
-                                    else v
-                                )
-                                continue
-                        except (json.JSONDecodeError, TypeError):
-                            pass
+                        parsed_tool = _parse_bounded_inner_json(v)
+                        if isinstance(parsed_tool, (dict, list)):
+                            reconstructed_tool = _reconstruct(
+                                parsed_tool, path + [k]
+                            )
+                            res[new_k] = (
+                                json.dumps(reconstructed_tool)
+                                if reconstructed_tool != parsed_tool
+                                else v
+                            )
+                            continue
                         res[new_k] = masked_string_map[str_counter]
                         str_counter += 1
                     elif (
@@ -611,20 +638,17 @@ class MaskingEngine:
                         and obj.get("type") == "function_call_output"
                         and isinstance(v, str)
                     ):
-                        try:
-                            parsed_out = json.loads(v)
-                            if isinstance(parsed_out, (dict, list)):
-                                reconstructed_out = _reconstruct(
-                                    parsed_out, path + [k]
-                                )
-                                res[new_k] = (
-                                    json.dumps(reconstructed_out)
-                                    if reconstructed_out != parsed_out
-                                    else v
-                                )
-                                continue
-                        except (json.JSONDecodeError, TypeError):
-                            pass
+                        parsed_out = _parse_bounded_inner_json(v)
+                        if isinstance(parsed_out, (dict, list)):
+                            reconstructed_out = _reconstruct(
+                                parsed_out, path + [k]
+                            )
+                            res[new_k] = (
+                                json.dumps(reconstructed_out)
+                                if reconstructed_out != parsed_out
+                                else v
+                            )
+                            continue
                         res[new_k] = masked_string_map[str_counter]
                         str_counter += 1
                     else:

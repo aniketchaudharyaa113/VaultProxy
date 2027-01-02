@@ -58,10 +58,10 @@ $('forget').onclick=async()=>{await call('/forget',{});clear();['t','f','r','ori
 
 def hide(req):
     images, texts = [], []
-    if "data" not in req:
+    if req.get("data") is None:
         texts.append(mask(req["text"], vault=vault, locales="all")[0])
     else:
-        raw, name = base64.b64decode(req["data"]), req["name"].lower()
+        raw, name = base64.b64decode(req["data"], validate=True), req["name"].lower()
         if name.endswith(".pdf"):
             has_py_pdf = all(
                 importlib.util.find_spec(pkg) is not None
@@ -119,15 +119,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         global vault
         # The custom header means another website cannot call this without a CORS preflight.
-        if not self.local() or self.headers.get("X-Paste-Safe") != "1":
+        origin = self.headers.get("Origin")
+        host = self.headers.get("Host", "")
+        origin_ok = origin is None or origin in (f"http://{host}", f"https://{host}")
+        if not self.local() or not origin_ok or self.headers.get("X-Paste-Safe") != "1":
             # Read the body first: closing with unread data aborts the connection on Windows.
             length = self.headers.get("Content-Length", "")
-            if length.isdigit():
+            if length.isascii() and length.isdigit():
                 self.rfile.read(min(int(length), MAX_BODY))
             return self.send(403, b'{"error":"forbidden"}')
         try:
+            cl_values = self.headers.get_all("Content-Length") or []
+            if len(cl_values) > 1:
+                raise ValueError("invalid Content-Length")
             try:
-                size = int(self.headers.get("Content-Length", 0))
+                size = int(cl_values[0]) if cl_values else 0
             except ValueError:
                 raise ValueError("invalid Content-Length") from None
             if size < 0:
