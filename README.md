@@ -59,6 +59,8 @@ pip install vaultproxy                  # text, code, tool calls (Python 3.11+)
 pip install "vaultproxy[vision,pdf]"    # adds images, QR codes, PDFs (Python 3.11-3.12)
 ```
 
+> `0.4.1` is unreleased; PyPI currently has `0.4.0`, which lacks the `vaultproxy wrap codex` fix. To use `vaultproxy wrap codex`, install from GitHub (`pip install git+https://github.com/aniketchaudharyaa113/VaultProxy.git`).
+
 ## Use it
 
 ### Check text, offline
