@@ -16,12 +16,20 @@ Only real sessions with a real model backend count as verified below. Mock-upstr
 | Python `openai` SDK (OpenAI-compat) | Google Gemini API | — | — | untested | untested | untested | — | **untested** |
 | Python `openai` SDK | OpenRouter (`openrouter.ai`) | — | — | untested | untested | untested | — | **untested** |
 | Azure OpenAI (`AzureOpenAI`) | Azure OpenAI Service | — | — | untested | untested | untested | — | **untested** |
-| Claude Code (`claude`) | Anthropic API / login | `2.1.346` installed | — | untested | untested | untested | — | **untested** (paid call requires approval) |
-| Codex CLI (`codex`) | OpenAI API / ChatGPT login | `0.177.4` installed | — | untested | untested | untested | — | **untested** (paid call requires approval) |
+| Claude Code (`claude`) | Anthropic API / login | `2.1.346` | 2027-01-02 | untested | untested | untested | 0 model requests (`Not logged in · Please run /login`) | **untested** (not logged in) |
+| Codex CLI (`codex`) | OpenAI API (`api.openai.com/v1`) via ChatGPT login | `0.177.4` | 2027-01-02 | failed (401) | failed (WS 405 → HTTP 401) | untested | 3× `GET /v1/models` `403`, 17× `POST /v1/responses` `401`; 0 leaks; 0 bypasses | **incompatible with ChatGPT login against `api.openai.com/v1`** (`OPENAI_API_KEY` mode **untested**) |
 | Cursor IDE | OpenAI-compatible override | not installed | — | untested | untested | untested | — | **untested** |
 | Continue (VS Code / JetBrains) | OpenAI-compatible `apiBase` | not installed | — | untested | untested | untested | — | **untested** |
 
 How the local Ollama rows were verified: a loopback recording forwarder sat between VaultProxy and `http://127.0.0.1:11434`, capturing the exact outgoing request bytes from VaultProxy using fake data only (`ABCPB1234F`, `alice@example.com`, and a synthetic `ghp_` token built by string concatenation). Zero raw values appeared on the wire or in VaultProxy stdout/stderr; all returned text and tool arguments restored cleanly.
+
+### Live `vaultproxy wrap` runs (2027-01-02, isolated temp dirs, loopback recorder, zero auth headers logged)
+
+- **Claude Code (`claude 2.1.346`):** invoked `vaultproxy wrap --upstream http://127.0.0.1:<rec>/v1 claude -- -p --allowedTools Read --output-format stream-json --verbose --max-turns 3 --no-session-persistence ...`. Exited `1` with `Not logged in · Please run /login`; `0` model requests reached the recorder; temp folder deleted. Remains **`untested`**.
+- **Codex CLI (`codex-cli 0.177.4`):** invoked `vaultproxy wrap --upstream http://127.0.0.1:<rec>/v1 codex -- exec --skip-git-repo-check --sandbox read-only --ephemeral --json ...`. Every request went through VaultProxy (zero bypasses; `0` fake-secret leaks in any captured body), revealing two real incompatibilities:
+  1. Codex first attempted Responses WebSocket (`ws://127.0.0.1:<port>/v1/responses`), received `405 Method Not Allowed` (VaultProxy handles HTTP/SSE only), and fell back to HTTP `POST /v1/responses`.
+  2. Forwarding Codex's existing ChatGPT login token to `https://api.openai.com/v1` returned `403` on `GET /v1/models` and `401` on `POST /v1/responses` (ChatGPT OAuth sessions target `chatgpt.com/backend-api/codex`, not `api.openai.com/v1`). Codex with an `OPENAI_API_KEY` remains **`untested`**; forwarding to `chatgpt.com/backend-api/codex` is **`untested`**.
+- **CLI flag order note:** pass VaultProxy flags (such as `--upstream`) **before** the agent name (`vaultproxy wrap --upstream <url> claude -- ...`), because `agent_args` uses `argparse.REMAINDER`.
 
 ## Setup by Client (from current official docs)
 
