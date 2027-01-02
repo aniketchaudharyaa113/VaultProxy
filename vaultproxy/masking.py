@@ -191,6 +191,33 @@ STRUCTURAL_DICT_KEYS = {
     "audio",
 }
 
+# Routing, cache-bucket, and correlation ID fields: never apply context key-name
+# or SLM/heuristic rules, while still running known-format rule detectors on values.
+ROUTING_OR_ID_KEYS: frozenset[str] = frozenset(
+    {
+        "prompt_cache_key",
+        "cache_key",
+        "idempotency_key",
+        "routing_key",
+        "partition_key",
+        "safety_identifier",
+        "previous_response_id",
+        "response_id",
+        "thread_id",
+        "assistant_id",
+        "run_id",
+        "file_id",
+        "vector_store_ids",
+        "prompt_id",
+        "client_request_id",
+        "correlation_id",
+        "trace_id",
+        "span_id",
+        "conversation",
+        "tool_call_id",
+    }
+)
+
 PLACEHOLDER_INSTRUCTION = (
     "IMPORTANT: Keep all token placeholders formatted like [TYPE_N] "
     "(e.g. [PAN_1], [AADHAAR_1]) EXACTLY as they are in your response. "
@@ -402,6 +429,7 @@ class MaskingEngine:
                         and _is_scannable_scope(path + [k])
                         and isinstance(k, str)
                         and k not in STRUCTURAL_DICT_KEYS
+                        and k.lower() not in ROUTING_OR_ID_KEYS
                         and isinstance(v, str)
                     ):
                         s_span = sensitive_value_span(k, v)
@@ -423,8 +451,18 @@ class MaskingEngine:
         _collect(body_json, [])
 
         slm_candidates: list[tuple[int, str]] = []
-        for idx, (str_val, _) in enumerate(collected_strings):
+        for idx, (str_val, str_path) in enumerate(collected_strings):
             if sensitive_json_spans.get(idx) == (0, len(str_val)):
+                continue
+            if str_path and (
+                (isinstance(str_path[-1], str) and str_path[-1].lower() in ROUTING_OR_ID_KEYS)
+                or (
+                    len(str_path) >= 2
+                    and isinstance(str_path[-1], int)
+                    and isinstance(str_path[-2], str)
+                    and str_path[-2].lower() in ROUTING_OR_ID_KEYS
+                )
+            ):
                 continue
             if is_candidate_for_slm(str_val):
                 slm_candidates.append((idx, str_val))
