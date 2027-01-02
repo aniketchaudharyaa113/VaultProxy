@@ -19,7 +19,7 @@ Run with `torch 2.16.0+cpu`, `urchade/gliner_multi-v2.1`, `labels=["person", "ad
 - **Negative false positives:** `1/12` (`8.3%`) — `"root"` in `"repository root."` flagged as `location` (`0.585`; dropping `"location"` still flagged `"root"` as `address` at `0.546`)
 - **By language (`hit/expected`):** EN `16/16` (`8/8` cases), HI `4/4` (`2/2`), ES `4/4` (`2/2`), FR `4/4` (`2/2`), DE `4/4` (`2/2`), AR `2/2` (`1/1`), JP `1/2` (`0/1` — missed Japanese person name `田中健太`, caught address `東京都渋谷区神南1-2-3` at `0.913`)
 - **Packaging note:** installing `gliner` alone previously crashed in `GLiNER.from_pretrained("urchade/gliner_multi-v2.1")` with missing `protobuf` (`SentencePieceExtractor`, falling back to missing `tiktoken`). `protobuf>=4.25.0` is now included in the `[gliner]` extra.
-- **Sample size caveat:** this small synthetic probe (30 short sentences) is illustrative only, not a production accuracy guarantee. `GLINER_ENABLED` remains **`False`** by default.
+- **Sample size caveat:** this small synthetic probe (30 short sentences) is illustrative only, not representative of production accuracy. `GLINER_ENABLED` remains **`False`** by default.
 
 ## Choice for VaultProxy
 
