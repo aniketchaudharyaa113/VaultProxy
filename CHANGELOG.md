@@ -4,6 +4,13 @@ All notable changes to VaultProxy will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **`[gliner]` extra missing `protobuf` (`pyproject.toml`)**: added `protobuf>=4.25.0` so `GLiNER.from_pretrained("urchade/gliner_multi-v2.1")` / `AutoTokenizer.from_pretrained("microsoft/mdeberta-v3-base")` no longer fails in `SentencePieceExtractor` after a clean `pip install -e ".[gliner]"`. Verified clean editable install (`protobuf 7.37.1`, `vocab: 250101`).
+
+### Documentation
+- Replaced GLiNER estimates in `docs/NER_COMPARISON.md` with measured numbers from an isolated CPU benchmark on synthetic fake data (~3.48 GB disk, +1.65 GB RSS, 7.59 s cold load, 91.5 ms p50 latency, `35/36` entity recall, `1/12` negative FP on `"root"`, EN/HI/ES/FR/DE/AR/JP breakdown). `GLINER_ENABLED` remains `False` by default.
+- Updated `README.md` and `docs/EVALUATION.md` with 2027-01-02 rerun scores at `2c4887e` (including both the older `final_held_out_*` set and the unseen `phase3_heldout` aggregate-only set plus every known gap), documented `--protect-env`, `vaultproxy scan --staged` / `hook install`, `VAULT_ALLOWED_HOSTS`, and all breaking changes / security defaults without bumping the version.
+
 ### Added
 - **Phase 4: `--protect-env` and staged git pre-commit hook (`vaultproxy/known_secrets.py`, `vaultproxy/cli.py`, `vaultproxy/wrap.py`, `vaultproxy/cli_scan.py`, `.pre-commit-hooks.yaml`)**:
   - `--protect-env <file>` for `vaultproxy run` and `vaultproxy wrap` (accepted before or after the agent name before `--`): validates the file in memory via `validate_protect_env_file()`, fails closed if missing/unreadable/non-file, logs only eligible value counts (never raw values), and passes `VAULT_KNOWN_SECRETS_FILE` strictly to the proxy process (never to the wrapped agent env).

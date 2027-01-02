@@ -58,6 +58,7 @@ presidio = [
 ]
 gliner = [
     "gliner>=0.2.0",
+    "protobuf>=4.25.0",
 ]
 # Optional demo workbench metadata extra (core server never imports demo_api
 # unless DEMO_MODE=true; vision/PDF demo tabs also require [vision] and [pdf]).
