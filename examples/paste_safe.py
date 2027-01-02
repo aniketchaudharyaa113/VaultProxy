@@ -8,6 +8,7 @@ import asyncio
 import base64
 import importlib.util
 import json
+import select
 import shutil
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -116,6 +117,21 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send(404, b"{}")
 
+    def _drain_ready(self):
+        # Drain already-arrived bytes without blocking so Windows does not RST on close.
+        remaining = MAX_BODY
+        try:
+            while remaining > 0:
+                ready, _, _ = select.select([self.connection], [], [], 0.0)
+                if not ready:
+                    break
+                chunk = self.connection.recv(min(65536, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+
     def do_POST(self):
         global vault
         # The custom header means another website cannot call this without a CORS preflight.
@@ -127,18 +143,24 @@ class Handler(BaseHTTPRequestHandler):
             length = self.headers.get("Content-Length", "")
             if length.isascii() and length.isdigit():
                 self.rfile.read(min(int(length), MAX_BODY))
+            else:
+                self._drain_ready()
             return self.send(403, b'{"error":"forbidden"}')
         try:
             cl_values = self.headers.get_all("Content-Length") or []
             if len(cl_values) > 1:
+                self._drain_ready()
                 raise ValueError("invalid Content-Length")
             try:
                 size = int(cl_values[0]) if cl_values else 0
             except ValueError:
+                self._drain_ready()
                 raise ValueError("invalid Content-Length") from None
             if size < 0:
+                self._drain_ready()
                 raise ValueError("invalid Content-Length")
             if size > MAX_BODY:
+                self._drain_ready()
                 raise ValueError("file too large (about 10 MB max)")
             req = json.loads(self.rfile.read(size))
             if self.path == "/hide":
