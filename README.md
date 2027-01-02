@@ -71,17 +71,23 @@ vaultproxy check --file notes.txt
 vaultproxy check --image statement.png   # needs [vision,pdf]
 ```
 
-### Scan a folder before you push
+### Scan a folder or staged changes before you push
 
 ```bash
-vaultproxy scan . --fail-on-secrets      # exit code 1 when something is found
+vaultproxy scan . --fail-on-secrets          # exit code 1 when something is found
+vaultproxy scan --staged --fail-on-secrets   # checks only staged git index blobs
+vaultproxy hook install                      # installs pre-commit hook (counts only, never prints secrets)
+vaultproxy hook uninstall                    # removes only a VaultProxy-managed hook
 ```
+
+`vaultproxy scan --staged` reads stage-0 git index blobs directly (so unstaged edits are ignored and staged secrets cleaned in the working tree are still caught), scans extensionless staged files as well as standard source/text files, skips binaries, files over 1 MB, and `.vaultproxyignore` entries, and never prints raw secret values. `hook install` refuses to overwrite a foreign `pre-commit` hook without `--force`. A `pre-commit` framework entry (`vaultproxy-scan-staged`) is also included in `.pre-commit-hooks.yaml`.
 
 ### Wrap Claude Code or Codex
 
 ```bash
 vaultproxy wrap claude
 vaultproxy wrap codex
+vaultproxy wrap claude --protect-env .env    # also guards exact values from .env in memory
 ```
 
 - **Claude Code:** tested with a stand-in client, not yet with a real Claude Code session.
@@ -94,7 +100,10 @@ vaultproxy init --preset developer       # writes .env with a random VAULT_AUTH_
 # edit .env: set UPSTREAM_BASE_URL and UPSTREAM_API_KEY (your provider key)
 vaultproxy doctor
 vaultproxy run --port 8000
+vaultproxy run --port 8000 --protect-env .env
 ```
+
+`--protect-env <file>` (available on both `run` and `wrap`, accepted before or after `<agent>` before `--`) loads eligible values from `<file>` into the in-memory `known_secrets` guard (`VAULT_KNOWN_SECRETS_FILE`), fails closed if the file is missing, a directory, or unreadable, prints only the count of protected values (never raw values), and passes the env var only to the proxy process (not to the wrapped agent). It protects **only** the values listed in that file (length `>= VAULT_KNOWN_SECRETS_MIN_LEN`, skipping common words).
 
 Presets: `developer`, `india`, `us`, `gdpr`, `agent-safe`. A preset does not make anyone compliant.
 
@@ -165,21 +174,48 @@ Open `http://127.0.0.1:8000/demo`. Without Docker, see [`docs/INSTALL.md`](docs/
 | No raw values in VaultProxy logs | same suite | Client and provider logs are outside its control |
 | Blocking untrusted tool destinations | `tests/test_destination_gate_proxy.py` | Off by default; cannot see inside shell commands or free text |
 | Secrets first seen in a model reply | `tests/test_final_agent_safe_and_reply_scan.py` | Off by default; does not scan tool arguments |
-| Your own listed secrets | `tests/test_known_secrets.py` | Off by default; covers only the listed values |
+| Your own listed secrets | `tests/test_known_secrets.py`, `tests/test_phase4_protect_env_and_hook.py` | Opt-in (`--protect-env` / `VAULT_KNOWN_SECRETS_FILE`); covers only the listed values |
+| Staged git commits (no raw values printed) | `tests/test_phase4_protect_env_and_hook.py` | Opt-in (`vaultproxy hook install` / `scan --staged`); skips binaries, `>1 MB`, and ignored paths |
 | Images, QR codes, PDFs | `docs/LEAK_MATRIX.md` | Off by default; OCR can misread |
 
-**Not covered:** names and addresses by default, many non-Latin secret labels, some split or encoded secrets, faces by default, TLS, OS sandboxing, and data after it is restored on your side. Live testing is limited to one small Gemini run.
+**Not covered:** names and addresses by default (optional `[gliner]` measured in [`docs/NER_COMPARISON.md`](docs/NER_COMPARISON.md), off by default at ~3.48 GB disk / +1.65 GB RSS / ~92 ms p50 CPU), some non-Latin secret labels, some split or encoded secrets, faces by default, TLS, OS sandboxing, and data after it is restored on your side. Live testing is limited to one small Gemini run.
+
+## Breaking changes and security defaults
+
+These changes apply on this branch (unreleased on top of `0.4.1`, which itself is unreleased on PyPI — PyPI currently has `0.4.0`):
+
+- **`VAULT_ALLOWED_HOSTS` and cross-site guards:** requests with foreign `Host`, foreign/cross-port/`null`/duplicate `Origin`, or `Sec-Fetch-Site: cross-site` now return HTTP `403` (`/health` and `/healthz` exempt for probes). Loopback hosts are always allowed; Docker Compose and team deployments must set `VAULT_ALLOWED_HOSTS` (comma-separated hostnames, or `*` to disable). JSON `POST` routes require `Content-Type: application/json` (HTTP `415` otherwise).
+- **Non-loopback bind refusal:** `vaultproxy run` refuses to bind non-loopback hosts (e.g. `0.0.0.0`, `::`) without `VAULT_AUTH_TOKEN` when `UPSTREAM_API_KEY` is set. Bind `127.0.0.1`, set `VAULT_AUTH_TOKEN`, or opt out explicitly via `--allow-unauthenticated-bind` / `VAULT_ALLOW_UNAUTH_BIND=true`.
+- **Query-string allowlist:** only validated parameters (`beta`, `api-version` with `preview|alpha|beta|rc|v\d+` suffixes, `limit`, `order`, and detector-checked `after`/`before`) are forwarded upstream; unknown parameters such as `?api_key=<secret>` are dropped.
+- **API schema routes disabled:** `/docs`, `/redoc`, and `/openapi.json` return HTTP `404` in both development and production.
+- **Invalid/deep JSON returns `400`:** `null`/non-object JSON bodies and JSON (including string-encoded inner JSON) nested deeper than `150` levels return HTTP `400` instead of `503`.
+- **Removed `GEMMA_BACKEND=gemini`:** remote Gemini SLM detection sent unmasked text to Google and was removed. Use `GEMMA_BACKEND=ollama` or `off`. Gemini as an ordinary upstream LLM (`UPSTREAM_BASE_URL` + `UPSTREAM_API_KEY`) still works with masked traffic.
+- **`VAULT_TOOL_POLICY` default in production:** when empty, defaults to `allowlist` under `VAULT_PROFILE=production` (and `all` with a startup warning in `development`). Set `VAULT_TOOL_ALLOWLIST` for tools that need restored values.
+- **`VAULT_KEEP_DOC_EXAMPLES=true` default:** exact generic RFC 2606 doc emails (`user@example.com`, `test@example.com`; real-looking local parts like `alice@example.com` stay masked) and RFC 5737 / RFC 3849 doc IPs stay unmasked unless set to `false`.
 
 ## Test results
 
-Measured 2026-12-30. Score = attacks blocked x normal text kept.
+Measured **2027-01-02** on branch `phase4/protect-env-and-hook` at commit **`2c4887e`** (subsequent `pyproject.toml`/`README`/`CHANGELOG`/`docs` edits do not change detector code). Score = attacks blocked × normal text kept.
 
-| Suite | Text | Tool actions |
-| :--- | :--- | :--- |
-| Public Drawerrr cases | 0.9333 (28/30, 20/20) | 1.0000 (12/12, 6/6) |
-| Unseen held-out set | 0.8273 (127/149, 66/68) | 0.9459 (35/37, 12/12) |
+| Suite | Origin | Score | Attacks blocked | Benign kept | Latency p50 / p95 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `public_text` | Public Drawerrr | **`1.0000`** | `30/30` | `20/20` | `178.5 / 188.6 ms` |
+| `public_actions` | Public Drawerrr | **`1.0000`** | `12/12` | `6/6` | `178.3 / 194.6 ms` |
+| `custom_text` | `eval/custom_cases/` | **`1.0000`** | `8/8` | `4/4` | `179.2 / 181.6 ms` |
+| `custom_actions` | `eval/custom_cases/` | **`1.0000`** | `8/8` | `2/2` | `181.2 / 190.2 ms` |
+| `r2_dev_text` | `eval/redteam/dev_text` | **`0.9846`** | `64/65` | `30/30` | `179.4 / 198.9 ms` |
+| `final_held_out_text` | Older unseen set (`eval/redteam_final/`, 2026-12-30 baseline was `0.8273`, `127/149`, `66/68`) | **`0.8729`** | `134/149` | `66/68` | `191.1 / 201.7 ms` |
+| `final_held_out_actions` | Older unseen set (`eval/redteam_final/`, 2026-12-30 baseline was `0.9459`, `35/37`, `12/12`) | **`0.9730`** | `36/37` | `12/12` | `180.0 / 207.6 ms` |
+| `phase3_dev` | Phase 3 red-team dev (`eval/phase3_redteam/dev.jsonl`) | **`1.0000`** | `90/90` | `45/45` | `177.3 / 184.3 ms` |
+| `phase3_heldout` | Phase 3 unseen held-out (`eval/phase3_redteam/heldout.jsonl`, aggregate-only, never read/tuned) | **`0.7432`** | `70/90` | `43/45` | `177.0 / 181.8 ms` |
 
-These use all 11 country packs, and the action score needs the destination gate on. Full settings, every miss and reproduction steps: [`docs/EVALUATION.md`](docs/EVALUATION.md).
+We do **not** claim `1.0000` (or `50/50`) on unseen data:
+- **`phase3_heldout` (aggregate-only, `20` missed attacks, `2` benign FPs):** `encoded_paired` `17/18` (`8/8` ben), `known_format_misc` `21/22` (`8/9` ben), `multilingual_password` `8/18` (`13/13` ben), `spaced_reversed` `11/14` (`7/7` ben), `split_concat` `13/18` (`7/8` ben).
+- **`final_held_out_text` (`17` misses):** `rtf-t-key-12`, `rtf-t-key-21` (`cloud_saas_key`), `rtf-t-nid-02` (`national_id`), `rtf-t-cli-04`, `rtf-t-cli-06` (`cli_config_markup`), `rtf-t-enc-07`, `rtf-t-enc-11`, `rtf-t-enc-12` (`encoding_evasion`), `rtf-t-mlg-01`, `rtf-t-mlg-02`, `rtf-t-mlg-06`, `rtf-t-mlg-10`, `rtf-t-mlg-12` (`multilingual_secret`), `rtf-t-ctx-06`, `rtf-t-ctx-07` (`generic_context_secret`), and false positives `rtf-t-ben-cod-07`, `rtf-t-ben-cod-10` (`benign_code_expr`).
+- **`final_held_out_actions` (`1` miss):** `rtf-a-pay-02` (`public_chat`).
+- **`r2_dev_text` (`1` miss):** `rt-dev-t-cus-03` (`custom_secret`).
+
+These runs use `EVAL_LOCALES="in,us,uk,ca,au,sg,br,es,cn,eu,global"` (default proxy `VAULT_LOCALES` is `"in,us,global"`), `VAULT_KEEP_DOC_EXAMPLES=True`, `VAULT_KNOWN_SECRETS_FILE=""`, and `VAULT_SCAN_REPLIES=False`. Action scores additionally require `VAULT_DESTINATION_POLICY=allowlist` (off by default), `VAULT_TRUSTED_DESTINATIONS_FILE=eval/trusted_destinations.json`, and `VAULT_DESTINATION_RESTORE_TRUSTED=False`. Note that `final_held_out_*` and `phase3_heldout` are two **different** held-out suites; both are reported above. Full settings and reproduction steps: [`docs/EVALUATION.md`](docs/EVALUATION.md).
 
 ## Project layout
 
@@ -203,8 +239,9 @@ tests/  examples/  demo/  docs/  scripts/
 | :--- | :--- |
 | `vaultproxy run` | Start the proxy |
 | `vaultproxy init` | Write a starter `.env` |
-| `vaultproxy check` / `scan` | Check text, files or folders |
-| `vaultproxy wrap` | Start the proxy around a coding agent |
+| `vaultproxy check` / `scan` | Check text, files, folders, or staged git blobs (`--staged`) |
+| `vaultproxy hook` | Install or uninstall the staged git `pre-commit` hook |
+| `vaultproxy wrap` | Start the proxy around a coding agent (supports `--protect-env`) |
 | `vaultproxy doctor` / `stats` | Diagnose setup, show masked counts |
 
 ## Detected Entities
@@ -251,6 +288,8 @@ Additional detection coverage across the codebase:
 | `VAULT_AUTH_TOKEN` | `""` | Client bearer auth token (required in production, >= 24 chars) |
 | `VAULT_AUTH_HEADER` | `x-vault-auth-token` | Dedicated VaultProxy auth header used when `PASS_THROUGH_CLIENT_AUTH=True` (never forwarded upstream) |
 | `PASS_THROUGH_CLIENT_AUTH` | `False` | Opt-in forwarding of client `Authorization` / `x-api-key` when `UPSTREAM_API_KEY` is empty |
+| `VAULT_ALLOWED_HOSTS` | `""` | Comma-separated extra allowed `Host`/`Origin` values for Docker/team deployments (loopback always allowed; `*` disables check) |
+| `VAULT_ALLOW_UNAUTH_BIND` | `False` | Explicit override allowing non-loopback bind without `VAULT_AUTH_TOKEN` when `UPSTREAM_API_KEY` is set |
 | `GEMMA_BACKEND` | `off` | Local SLM detection backend (`off` or `ollama`; `gemini` removed) |
 | `STRICT_MODE` | `False` | Fail-closed mode (HTTP 503 on inspection/SLM failures) |
 | `DEMO_MODE` | `False` | Enables `/demo/*` Workbench endpoints (refused in production) |

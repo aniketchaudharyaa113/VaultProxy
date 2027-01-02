@@ -17,17 +17,34 @@ def cmd_stats(args: argparse.Namespace) -> int:
 
     data: dict[str, object]
     if getattr(args, "url", None):
+        import ipaddress
+        from urllib.parse import urlparse
+
         import httpx
 
         from vaultproxy.config import settings
 
+        parsed_url = urlparse(args.url)
+        host = (parsed_url.hostname or "").lower()
+        is_loopback = host == "localhost"
+        if not is_loopback:
+            try:
+                is_loopback = ipaddress.ip_address(host).is_loopback
+            except ValueError:
+                is_loopback = False
+
         try:
             headers = {}
-            if settings.VAULT_AUTH_TOKEN:
+            if settings.VAULT_AUTH_TOKEN and is_loopback:
                 if settings.PASS_THROUGH_CLIENT_AUTH:
                     headers[settings.VAULT_AUTH_HEADER] = settings.VAULT_AUTH_TOKEN
                 else:
                     headers["Authorization"] = f"Bearer {settings.VAULT_AUTH_TOKEN}"
+            elif settings.VAULT_AUTH_TOKEN and not is_loopback:
+                print(
+                    f"{_tag('WARN', use_stderr=True)} Refusing to send VAULT_AUTH_TOKEN to non-loopback host '{host}'.",
+                    file=sys.stderr,
+                )
             resp = httpx.get(args.url, headers=headers, timeout=5.0)
             resp.raise_for_status()
             fetched = resp.json()

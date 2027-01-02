@@ -125,6 +125,40 @@ def _parse_secrets_text(raw: str, min_len: int) -> tuple[str, ...]:
     return tuple(sorted(found, key=len, reverse=True))
 
 
+def validate_protect_env_file(raw_path: str) -> tuple[str | None, int, str | None]:
+    """Validate a ``--protect-env`` secrets file and count eligible values in memory.
+
+    Returns ``(resolved_path, eligible_count, error_message)``. Never logs,
+    prints, or embeds raw file contents or secret values.
+    """
+    if not raw_path or not raw_path.strip():
+        return (None, 0, "Empty --protect-env path. (Fix: pass a readable .env or secrets file path.)")
+    path = Path(raw_path).expanduser()
+    if not path.exists():
+        return (
+            None,
+            0,
+            f"Secrets file not found: {raw_path} (Fix: verify the path exists and is readable.)",
+        )
+    if not path.is_file():
+        return (
+            None,
+            0,
+            f"Secrets path is not a regular file: {raw_path} (Fix: pass a file path, not a directory.)",
+        )
+    try:
+        resolved = str(path.resolve())
+        raw = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError as exc:
+        return (
+            None,
+            0,
+            f"Could not read secrets file {raw_path} ({type(exc).__name__}). (Fix: check file permissions.)",
+        )
+    values = _parse_secrets_text(raw, settings.VAULT_KNOWN_SECRETS_MIN_LEN)
+    return (resolved, len(values), None)
+
+
 def known_secrets_cache_tag() -> str:
     """Return a secret-free cache tag for the configured known-secrets file."""
     file_raw = settings.VAULT_KNOWN_SECRETS_FILE

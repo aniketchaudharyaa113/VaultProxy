@@ -1,12 +1,14 @@
 import asyncio
 import json
 import logging
+import re
 import sys
 import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qsl, urlencode, urlparse
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -14,6 +16,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from vaultproxy.config import build_upstream_url, config_error, settings
+from vaultproxy.detectors.registry import run_rule_detectors
 
 if config_error is not None:
     sys.stderr.write(f"{config_error}\n")
@@ -29,6 +32,7 @@ from vaultproxy.health import router as health_router
 from vaultproxy.masking import (
     PLACEHOLDER_INSTRUCTION,
     MaskingEngine,
+    PayloadDepthError,
 )
 from vaultproxy.metrics import (
     METRICS_AVAILABLE,
@@ -38,6 +42,7 @@ from vaultproxy.metrics import (
 from vaultproxy.report import create_vault_report_header
 from vaultproxy.restore import (
     _restore_nested_strings_gated,
+    _scan_json_obj_strings,
     process_anthropic_sse_stream,
     process_responses_sse_stream,
     process_sse_stream,
@@ -105,7 +110,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await _httpx_client.aclose()
 
 
-app = FastAPI(title="VaultProxy", lifespan=lifespan)
+app = FastAPI(
+    title="VaultProxy",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 app.include_router(health_router)
 _demo_mounted = False
 
@@ -266,15 +277,162 @@ PRODUCTION_ALLOWED_ROUTES = {
 }
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_HOST_CHECK_EXEMPT_PATHS = frozenset({"/health", "/healthz"})
+_MAX_JSON_DEPTH = 150
+
+_SAFE_QUERY_PATTERNS: dict[str, re.Pattern[str]] = {
+    "beta": re.compile(r"^(?:true|false)$", re.IGNORECASE),
+    "api-version": re.compile(
+        r"^[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?(?:-(?:preview|alpha|beta|rc|v[0-9]+))?$",
+        re.IGNORECASE,
+    ),
+    "limit": re.compile(r"^[0-9]{1,6}$"),
+    "order": re.compile(r"^(?:asc|desc)$", re.IGNORECASE),
+}
+_SAFE_CURSOR_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_SAFE_DEPLOYMENT_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+def _is_safe_azure_deployment(deployment: str) -> bool:
+    if not _SAFE_DEPLOYMENT_RE.match(deployment):
+        return False
+    if deployment in (".", "..") or ".." in deployment:
+        return False
+    return not run_rule_detectors(deployment)
+
+
+def _filter_query_string(query: str) -> str:
+    """Forward only allowlisted query parameters with safe value shapes.
+
+    Drops unrecognized keys (such as ``api_key``) and any cursor value that
+    triggers rule detectors so secrets in URLs never reach upstream providers.
+    """
+    if not query:
+        return ""
+    kept: list[tuple[str, str]] = []
+    dropped = 0
+    for key, val in parse_qsl(query, keep_blank_values=False):
+        key_l = key.lower()
+        pat = _SAFE_QUERY_PATTERNS.get(key_l)
+        if pat is not None and pat.match(val):
+            kept.append((key, val))
+        elif (
+            key_l in ("after", "before")
+            and _SAFE_CURSOR_RE.match(val)
+            and not run_rule_detectors(val)
+        ):
+            kept.append((key, val))
+        else:
+            dropped += 1
+    if dropped:
+        logger.debug("Dropped %d unrecognized or disallowed query parameter(s).", dropped)
+    return urlencode(kept)
+
+
 def _append_query_string(url: str, query: str) -> str:
-    return f"{url}?{query}" if query else url
+    filtered = _filter_query_string(query)
+    return f"{url}?{filtered}" if filtered else url
+
+
+def _parse_host_header(raw_host: str) -> tuple[str, int | None] | None:
+    """Parse an HTTP Host header into ``(hostname_lower, port_or_none)``."""
+    value = raw_host.strip()
+    if not value or any(ch.isspace() or ch in "@/,\\" for ch in value):
+        return None
+    if value.startswith("["):
+        end = value.find("]")
+        if end == -1:
+            return None
+        host = value[1:end].lower()
+        rest = value[end + 1 :]
+        if not host:
+            return None
+        if not rest:
+            return host, None
+        if not rest.startswith(":") or not rest[1:].isascii() or not rest[1:].isdigit():
+            return None
+        port = int(rest[1:])
+        return (host, port) if 1 <= port <= 65535 else None
+    if value.count(":") > 1:
+        return None
+    if ":" in value:
+        host, port_str = value.split(":", 1)
+        if not host or not port_str.isascii() or not port_str.isdigit():
+            return None
+        port = int(port_str)
+        return (host.lower(), port) if 1 <= port <= 65535 else None
+    return value.lower(), None
+
+
+def _is_allowed_host(host: str, port: int | None) -> bool:
+    if host in _LOOPBACK_HOSTS:
+        return True
+    raw_cfg = settings.VAULT_ALLOWED_HOSTS.strip()
+    if not raw_cfg:
+        return False
+    for entry in raw_cfg.split(","):
+        token = entry.strip()
+        if not token:
+            continue
+        if token == "*":
+            return True
+        parsed = _parse_host_header(token)
+        if parsed is None:
+            continue
+        allowed_host, allowed_port = parsed
+        if host == allowed_host and (allowed_port is None or port == allowed_port):
+            return True
+    return False
+
+
+def _is_origin_allowed(origin: str, req_host: str, req_port: int | None) -> bool:
+    """Verify Origin matches the request Host/port (blocks CSRF & cross-port local web apps)."""
+    if not origin or origin.strip().lower() == "null":
+        return False
+    parsed = urlparse(origin.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    origin_host = parsed.hostname.lower()
+    if not _is_allowed_host(origin_host, parsed.port):
+        return False
+    if origin_host != req_host:
+        return False
+    default_port = 443 if parsed.scheme == "https" else 80
+    origin_port = parsed.port if parsed.port is not None else default_port
+    effective_req_port = req_port if req_port is not None else default_port
+    return origin_port == effective_req_port
+
+
+def _check_json_depth(obj: Any, max_depth: int = _MAX_JSON_DEPTH) -> None:
+    """Iteratively reject JSON values nested deeper than ``max_depth``."""
+    stack: list[tuple[Any, int]] = [(obj, 1)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > max_depth:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Request JSON nesting depth exceeds maximum allowed limit ({max_depth}).",
+            )
+        if isinstance(current, dict):
+            for val in current.values():
+                if isinstance(val, (dict, list)):
+                    stack.append((val, depth + 1))
+        elif isinstance(current, list):
+            for item in current:
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth + 1))
 
 
 def _is_azure_deployment_chat_path(path: str) -> bool:
+    parts = path.split("/")
     return (
-        path.startswith("/openai/deployments/")
-        and path.endswith("/chat/completions")
-        and len(path.split("/")) == 6
+        len(parts) == 6
+        and parts[1] == "openai"
+        and parts[2] == "deployments"
+        and parts[4] == "chat"
+        and parts[5] == "completions"
+        and _is_safe_azure_deployment(parts[3])
     )
 
 _concurrency_semaphore: asyncio.Semaphore | None = None
@@ -322,9 +480,66 @@ def _auth_error_response() -> JSONResponse:
 
 @app.middleware("http")
 async def production_route_filter(request: Request, call_next: Any) -> Response:
+    path = request.url.path
+    if path not in _HOST_CHECK_EXEMPT_PATHS:
+        raw_host = request.headers.get("host", "")
+        parsed_host = _parse_host_header(raw_host)
+        if parsed_host is None or not _is_allowed_host(parsed_host[0], parsed_host[1]):
+            return JSONResponse(
+                status_code=403,
+                headers={"x-content-type-options": "nosniff"},
+                content={
+                    "error": {
+                        "message": "Forbidden Host header. Add trusted hostnames via VAULT_ALLOWED_HOSTS if running behind a proxy or in Docker.",
+                        "type": "invalid_request_error",
+                    },
+                    "detail": "Forbidden Host header.",
+                },
+            )
+        sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+        if sec_fetch_site == "cross-site":
+            return JSONResponse(
+                status_code=403,
+                headers={"x-content-type-options": "nosniff"},
+                content={
+                    "error": {
+                        "message": "Cross-site browser request blocked.",
+                        "type": "invalid_request_error",
+                    },
+                    "detail": "Cross-site browser request blocked.",
+                },
+            )
+        origins = request.headers.getlist("origin")
+        if len(origins) > 1 or (
+            len(origins) == 1
+            and not _is_origin_allowed(origins[0], parsed_host[0], parsed_host[1])
+        ):
+            return JSONResponse(
+                status_code=403,
+                headers={"x-content-type-options": "nosniff"},
+                content={
+                    "error": {
+                        "message": "Forbidden Origin header.",
+                        "type": "invalid_request_error",
+                    },
+                    "detail": "Forbidden Origin header.",
+                },
+            )
+
     if settings.VAULT_PROFILE.lower() == "production":
+        raw_path = request.scope.get("raw_path")
+        if isinstance(raw_path, (bytes, bytearray)) and b"%" in raw_path:
+            return JSONResponse(
+                status_code=404,
+                headers={"x-content-type-options": "nosniff"},
+                content={
+                    "error": {
+                        "message": "Route not permitted in production profile.",
+                        "type": "not_found_error",
+                    }
+                },
+            )
         method = request.method.upper()
-        path = request.url.path
         allowed = (method, path) in PRODUCTION_ALLOWED_ROUTES or (
             method == "POST" and _is_azure_deployment_chat_path(path)
         )
@@ -351,11 +566,12 @@ def _build_upstream_headers(
     auth_style: str = "bearer",
 ) -> dict[str, str]:
     vault_auth_hdr = settings.VAULT_AUTH_HEADER.lower()
+    vault_tok = settings.VAULT_AUTH_TOKEN
     allowed = (CLIENT_HEADER_ALLOWLIST | set(extra_header_allowlist)) - {vault_auth_hdr}
     headers = {
         k.lower(): v
         for k, v in request_headers.items()
-        if k.lower() in allowed
+        if k.lower() in allowed and not (vault_tok and vault_tok in v)
     }
     if settings.UPSTREAM_API_KEY:
         if auth_style == "anthropic":
@@ -368,7 +584,6 @@ def _build_upstream_headers(
         pass_keys = ["authorization", "x-api-key"]
         if auth_style == "azure":
             pass_keys.append("api-key")
-        vault_tok = settings.VAULT_AUTH_TOKEN
         for k, v in request_headers.items():
             kl = k.lower()
             if kl == vault_auth_hdr or kl not in pass_keys:
@@ -377,6 +592,18 @@ def _build_upstream_headers(
                 continue
             headers[kl] = v
     return headers
+
+
+def _scan_non_chat_response_bytes(content: bytes, vault: RequestVault) -> bytes:
+    """Redact fresh secrets from non-streaming /models and /embeddings replies when opt-in is enabled."""
+    if not settings.VAULT_SCAN_REPLIES or not content:
+        return content
+    try:
+        parsed = json.loads(content.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return scan_reply_text(content.decode("utf-8", errors="replace")).encode("utf-8")
+    scanned = _scan_json_obj_strings(parsed, vault, restore=False)
+    return json.dumps(scanned).encode("utf-8")
 
 
 def clean_headers(request_headers: Any) -> dict[str, str]:
@@ -434,6 +661,14 @@ async def _read_bounded_response(upstream_resp: httpx.Response, max_bytes: int) 
 
 
 async def parse_and_validate_request_body(request: Request) -> tuple[bytes, dict[str, Any]]:
+    raw_ct = request.headers.get("content-type", "")
+    media_type = raw_ct.split(";", 1)[0].strip().lower()
+    if media_type != "application/json":
+        raise HTTPException(
+            status_code=415,
+            detail="Content-Type must be application/json.",
+        )
+
     content_length = request.headers.get("content-length")
     if content_length is not None:
         try:
@@ -470,6 +705,18 @@ async def parse_and_validate_request_body(request: Request) -> tuple[bytes, dict
         raise HTTPException(
             status_code=400, detail="Request body is not valid JSON."
         ) from None
+    except RecursionError:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Request JSON nesting depth exceeds maximum allowed limit ({_MAX_JSON_DEPTH}).",
+        ) from None
+
+    if not isinstance(body_json, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="Request body must be a JSON object.",
+        )
+    _check_json_depth(body_json)
 
     return body_bytes, body_json
 
@@ -515,6 +762,7 @@ async def get_models(request: Request) -> Response:
         upstream_resp = await client.send(req, stream=True)
         status_code = upstream_resp.status_code
         content = await _read_bounded_response(upstream_resp, settings.MAX_RESPONSE_BYTES)
+        content = _scan_non_chat_response_bytes(content, RequestVault())
         res = Response(
             content=content,
             status_code=status_code,
@@ -623,6 +871,8 @@ async def embeddings(request: Request) -> Response:
             masked_bytes = json.dumps(masked_body_json).encode("utf-8")
         except HTTPException:
             raise
+        except PayloadDepthError as pde:
+            raise HTTPException(status_code=400, detail=str(pde)) from pde
         except Exception as e:
             logger.error("Error in embeddings masking: %s", type(e).__name__)
             raise HTTPException(
@@ -651,6 +901,7 @@ async def embeddings(request: Request) -> Response:
             content = await _read_bounded_response(
                 upstream_resp, settings.MAX_RESPONSE_BYTES
             )
+            content = _scan_non_chat_response_bytes(content, vault)
             resp_headers = clean_response_headers(upstream_resp.headers)
             resp_headers["x-vault-report"] = report_header
             resp_headers["x-vault-warning"] = (
@@ -792,6 +1043,8 @@ async def chat_completions(request: Request) -> Response:
             masked_body = json.dumps(masked_body_json).encode("utf-8")
         except HTTPException:
             raise
+        except PayloadDepthError as pde:
+            raise HTTPException(status_code=400, detail=str(pde)) from pde
         except GemmaLayerError as gle:
             logger.error(f"Fail-closed: Gemma layer error in STRICT_MODE: {gle}")
             raise HTTPException(
@@ -799,7 +1052,20 @@ async def chat_completions(request: Request) -> Response:
                 detail=f"VaultProxy fail-closed: Gemma layer error in STRICT_MODE. {gle}",
             ) from gle
         except Exception as e:
-            logger.error(f"Fail-closed: Error during request masking: {type(e).__name__}")
+            err_name = type(e).__name__
+            if err_name == "GlinerBackendError":
+                logger.error("Fail-closed: GLiNER backend error in STRICT_MODE.")
+                raise HTTPException(
+                    status_code=503,
+                    detail="VaultProxy fail-closed: GLiNER backend error in STRICT_MODE. Install [gliner] or disable GLINER_ENABLED.",
+                ) from e
+            if err_name == "PresidioBackendError":
+                logger.error("Fail-closed: Presidio backend error in STRICT_MODE.")
+                raise HTTPException(
+                    status_code=503,
+                    detail="VaultProxy fail-closed: Presidio backend error in STRICT_MODE. Install [presidio] or disable PRESIDIO_ENABLED.",
+                ) from e
+            logger.error(f"Fail-closed: Error during request masking: {err_name}")
             raise HTTPException(
                 status_code=503,
                 detail="VaultProxy fail-closed: Internal masking failure.",
@@ -1090,13 +1356,28 @@ async def _proxy_generic_llm_post(
             masked_body = json.dumps(masked_body_json).encode("utf-8")
         except HTTPException:
             raise
+        except PayloadDepthError as pde:
+            raise HTTPException(status_code=400, detail=str(pde)) from pde
         except GemmaLayerError as gle:
             raise HTTPException(
                 status_code=503,
                 detail=f"VaultProxy fail-closed: Gemma layer error in STRICT_MODE. {gle}",
             ) from gle
         except Exception as exc:
-            logger.error("Fail-closed masking error (%s)", type(exc).__name__)
+            err_name = type(exc).__name__
+            if err_name == "GlinerBackendError":
+                logger.error("Fail-closed: GLiNER backend error in STRICT_MODE.")
+                raise HTTPException(
+                    status_code=503,
+                    detail="VaultProxy fail-closed: GLiNER backend error in STRICT_MODE. Install [gliner] or disable GLINER_ENABLED.",
+                ) from exc
+            if err_name == "PresidioBackendError":
+                logger.error("Fail-closed: Presidio backend error in STRICT_MODE.")
+                raise HTTPException(
+                    status_code=503,
+                    detail="VaultProxy fail-closed: Presidio backend error in STRICT_MODE. Install [presidio] or disable PRESIDIO_ENABLED.",
+                ) from exc
+            logger.error("Fail-closed masking error (%s)", err_name)
             raise HTTPException(
                 status_code=503,
                 detail="VaultProxy fail-closed: Internal masking failure.",
@@ -1326,6 +1607,8 @@ async def anthropic_count_tokens(request: Request) -> Response:
 
 @app.post("/openai/deployments/{deployment}/chat/completions")
 async def azure_openai_chat_completions(deployment: str, request: Request) -> Response:
+    if not _is_safe_azure_deployment(deployment):
+        raise HTTPException(status_code=400, detail="Invalid deployment identifier.")
     base = settings.UPSTREAM_BASE_URL.rstrip("/")
     url = _append_query_string(
         f"{base}/openai/deployments/{deployment}/chat/completions",

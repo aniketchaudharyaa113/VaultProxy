@@ -461,30 +461,36 @@ async def process_sse_stream(
             return []
         from vaultproxy.destination_gate import blocked_tool_notice, evaluate_tool_call
 
+        gate_on_now = _destination_gate_active()
         events: list[str] = []
         for (c_idx, tc_idx), buf in list(buffered_tcs.items()):
             del buffered_tcs[(c_idx, tc_idx)]
             t_name: str | None = buf.get("name") or None
             raw_args = "".join(buf["arg_parts"])
             tool_allowed = is_tool_restore_allowed(t_name)
-            decision = evaluate_tool_call(
-                t_name,
-                raw_args,
-                vault=vault,
-                restore_trusted=(None if tool_allowed else False),
-            )
-            if decision["decision"] == "block":
-                tkey = ("tc", c_idx, tc_idx)
-                if tkey not in withheld_keys:
-                    withheld_keys.add(tkey)
-                    emit_deny_event(
-                        "tool_values_withheld",
-                        "destination_not_allowlisted",
-                        tool_name=t_name,
-                        counts={"withheld": 1},
-                    )
-                events.append(_emit_chat_chunk(c_idx, {"content": blocked_tool_notice(t_name)}))
-                continue
+            if gate_on_now:
+                decision = evaluate_tool_call(
+                    t_name,
+                    raw_args,
+                    vault=vault,
+                    restore_trusted=(None if tool_allowed else False),
+                )
+                if decision["decision"] == "block":
+                    tkey = ("tc", c_idx, tc_idx)
+                    if tkey not in withheld_keys:
+                        withheld_keys.add(tkey)
+                        emit_deny_event(
+                            "tool_values_withheld",
+                            "destination_not_allowlisted",
+                            tool_name=t_name,
+                            counts={"withheld": 1},
+                        )
+                    events.append(_emit_chat_chunk(c_idx, {"content": blocked_tool_notice(t_name)}))
+                    continue
+                payload_out = decision["payload"]
+            else:
+                scanned_args = scan_reply_text(raw_args) if settings.VAULT_SCAN_REPLIES else raw_args
+                payload_out = restore_json_text(scanned_args, vault) if tool_allowed else scanned_args
             if not tool_allowed:
                 tkey = ("tc", c_idx, tc_idx)
                 if tkey not in withheld_keys:
@@ -499,7 +505,7 @@ async def process_sse_stream(
             tc_out: dict[str, Any] = {
                 "index": tc_idx,
                 "type": buf.get("type") or "function",
-                "function": {"name": t_name or "", "arguments": decision["payload"]},
+                "function": {"name": t_name or "", "arguments": payload_out},
             }
             if buf.get("id"):
                 tc_out["id"] = buf["id"]
@@ -510,24 +516,29 @@ async def process_sse_stream(
             fc_name: str | None = buf.get("name") or None
             raw_args = "".join(buf["arg_parts"])
             tool_allowed = is_tool_restore_allowed(fc_name)
-            decision = evaluate_tool_call(
-                fc_name,
-                raw_args,
-                vault=vault,
-                restore_trusted=(None if tool_allowed else False),
-            )
-            if decision["decision"] == "block":
-                tkey = ("fc", c_idx, 0)
-                if tkey not in withheld_keys:
-                    withheld_keys.add(tkey)
-                    emit_deny_event(
-                        "tool_values_withheld",
-                        "destination_not_allowlisted",
-                        tool_name=fc_name,
-                        counts={"withheld": 1},
-                    )
-                events.append(_emit_chat_chunk(c_idx, {"content": blocked_tool_notice(fc_name)}))
-                continue
+            if gate_on_now:
+                decision = evaluate_tool_call(
+                    fc_name,
+                    raw_args,
+                    vault=vault,
+                    restore_trusted=(None if tool_allowed else False),
+                )
+                if decision["decision"] == "block":
+                    tkey = ("fc", c_idx, 0)
+                    if tkey not in withheld_keys:
+                        withheld_keys.add(tkey)
+                        emit_deny_event(
+                            "tool_values_withheld",
+                            "destination_not_allowlisted",
+                            tool_name=fc_name,
+                            counts={"withheld": 1},
+                        )
+                    events.append(_emit_chat_chunk(c_idx, {"content": blocked_tool_notice(fc_name)}))
+                    continue
+                payload_out = decision["payload"]
+            else:
+                scanned_args = scan_reply_text(raw_args) if settings.VAULT_SCAN_REPLIES else raw_args
+                payload_out = restore_json_text(scanned_args, vault) if tool_allowed else scanned_args
             if not tool_allowed:
                 tkey = ("fc", c_idx, 0)
                 if tkey not in withheld_keys:
@@ -542,13 +553,16 @@ async def process_sse_stream(
             events.append(
                 _emit_chat_chunk(
                     c_idx,
-                    {"function_call": {"name": fc_name or "", "arguments": decision["payload"]}},
+                    {"function_call": {"name": fc_name or "", "arguments": payload_out}},
                 )
             )
 
         for c_idx, fin in list(pending_finish.items()):
             del pending_finish[c_idx]
-            out_fin = fin if allowed_by_choice.get(c_idx) else "stop"
+            if gate_on_now and fin in ("tool_calls", "function_call") and not allowed_by_choice.get(c_idx):
+                out_fin = "stop"
+            else:
+                out_fin = fin
             events.append(_emit_chat_chunk(c_idx, {}, finish=out_fin))
         return events
 
@@ -639,7 +653,7 @@ async def process_sse_stream(
                             r = get_restorer(c_idx, 0, "content", json_escape=False)
                             delta["content"] = r.feed(delta["content"])
                 if "tool_calls" in delta and isinstance(delta["tool_calls"], list):
-                    if gate_on:
+                    if gate_on or settings.VAULT_SCAN_REPLIES:
                         for t_idx, tc in enumerate(delta["tool_calls"]):
                             if not isinstance(tc, dict):
                                 continue
@@ -713,7 +727,7 @@ async def process_sse_stream(
                     delta["function_call"], dict
                 ):
                     fc = delta["function_call"]
-                    if gate_on:
+                    if gate_on or settings.VAULT_SCAN_REPLIES:
                         buf = buffered_fcs.setdefault(
                             c_idx, {"name": "", "arg_parts": []}
                         )
@@ -740,14 +754,26 @@ async def process_sse_stream(
                             fc["arguments"] = r.feed(raw_fc_args)
                 if c.get("finish_reason") is not None and (
                     (gate_on and (c.get("finish_reason") in ("tool_calls", "function_call") or buffered_tcs or buffered_fcs))
-                    or (settings.VAULT_SCAN_REPLIES and any(ci == c_idx for ci, _ in buffered_reply_fields))
+                    or (settings.VAULT_SCAN_REPLIES and (any(ci == c_idx for ci, _ in buffered_reply_fields) or buffered_tcs or buffered_fcs))
                 ):
-                    pending_finish[c_idx] = str(c["finish_reason"])
-                    c["finish_reason"] = None
+                    fin_val = str(c["finish_reason"])
                     emitted_events.extend(_flush_restorer_events(restorers, last_model))
                     emitted_events.extend(_flush_buffered_reply_text(c_idx))
-                    emitted_events.extend(_flush_buffered_chat_tools())
-                    suppress_chunk = True
+                    if gate_on and (fin_val in ("tool_calls", "function_call") or buffered_tcs or buffered_fcs):
+                        pending_finish[c_idx] = fin_val
+                        c["finish_reason"] = None
+                        emitted_events.extend(_flush_buffered_chat_tools())
+                        suppress_chunk = True
+                    else:
+                        if buffered_tcs or buffered_fcs:
+                            emitted_events.extend(_flush_buffered_chat_tools())
+                        if data_obj.get("usage") is not None:
+                            # Keep finish_reason and usage intact on the emitted chunk.
+                            return [*emitted_events, f"data: {json.dumps(data_obj)}\n\n"]
+                        pending_finish[c_idx] = fin_val
+                        c["finish_reason"] = None
+                        emitted_events.extend(_flush_buffered_chat_tools())
+                        suppress_chunk = True
             if (gate_on or settings.VAULT_SCAN_REPLIES) and suppress_chunk:
                 has_visible_content = any(
                     isinstance(c, dict)
@@ -760,53 +786,99 @@ async def process_sse_stream(
                     )
                     for c in choices
                 )
-                if not has_visible_content:
+                if not has_visible_content and data_obj.get("usage") is None:
                     return emitted_events
         elif settings.VAULT_SCAN_REPLIES:
             data_obj = _scan_json_obj_strings(data_obj, vault, restore=False)
-        return [f"data: {json.dumps(data_obj)}\n\n", *emitted_events]
+        return [*emitted_events, f"data: {json.dumps(data_obj)}\n\n"]
 
     done_emitted = False
     utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    sse_meta_lines: list[str] = []
+    sse_data_lines: list[str] = []
+
+    def _flush_sse_event() -> list[str]:
+        nonlocal done_emitted
+        if not sse_data_lines:
+            if sse_meta_lines:
+                block = "\n".join(sse_meta_lines) + "\n\n"
+                sse_meta_lines.clear()
+                return [block]
+            return []
+        payload = "\n".join(sse_data_lines)
+        sse_data_lines.clear()
+        meta_prefix = ("\n".join(sse_meta_lines) + "\n") if sse_meta_lines else ""
+        sse_meta_lines.clear()
+        if payload == "[DONE]":
+            done_emitted = True
+        evs = handle_data_payload(payload)
+        if meta_prefix and evs:
+            evs[0] = meta_prefix + evs[0]
+        return evs
+
     try:
         async for chunk in upstream_resp.aiter_bytes():
             line_buffer += utf8_decoder.decode(chunk, final=False)
+            if len(line_buffer) > settings.MAX_RESPONSE_BYTES:
+                line_buffer = ""
+                sse_data_lines.clear()
+                sse_meta_lines.clear()
+                yield f"data: {json.dumps({'error': {'message': 'SSE line buffer exceeded MAX_RESPONSE_BYTES limit', 'type': 'response_too_large'}})}\n\n"
+                return
             lines = line_buffer.split("\n")
             line_buffer = lines.pop()
 
             for line in lines:
-                line_str = line.strip()
-                if not line_str:
+                line_str = line.rstrip("\r")
+                if not line_str.strip():
+                    for event in _flush_sse_event():
+                        yield event
                     continue
+                if len(line_str) > settings.MAX_RESPONSE_BYTES:
+                    sse_data_lines.clear()
+                    sse_meta_lines.clear()
+                    yield f"data: {json.dumps({'error': {'message': 'SSE line exceeded MAX_RESPONSE_BYTES limit', 'type': 'response_too_large'}})}\n\n"
+                    return
                 if line_str.startswith(":"):
                     yield f"{line_str}\n\n"
                     continue
-                if line_str.startswith("data: "):
-                    payload = line_str[6:].strip()
-                    if payload == "[DONE]":
-                        done_emitted = True
-                    for event in handle_data_payload(payload):
-                        yield event
+                if line_str.startswith("data:"):
+                    val = line_str[5:]
+                    piece = val[1:] if val.startswith(" ") else val
+                    if sse_data_lines and piece.strip() == "[DONE]":
+                        for event in _flush_sse_event():
+                            yield event
+                    sse_data_lines.append(piece)
+                elif line_str.startswith(("event:", "id:", "retry:")):
+                    sse_meta_lines.append(line_str)
                 else:
-                    if settings.VAULT_SCAN_REPLIES and not line_str.startswith(("event:", "id:", "retry:")):
+                    if settings.VAULT_SCAN_REPLIES:
                         line_str = scan_reply_text(line_str)
                     yield f"{line_str}\n\n"
 
         line_buffer += utf8_decoder.decode(b"", final=True)
+        if len(line_buffer) > settings.MAX_RESPONSE_BYTES:
+            yield f"data: {json.dumps({'error': {'message': 'SSE line buffer exceeded MAX_RESPONSE_BYTES limit', 'type': 'response_too_large'}})}\n\n"
+            return
         if line_buffer.strip():
-            lb = line_buffer.strip()
-            if lb.startswith("data: "):
-                payload = lb[6:].strip()
-                if payload == "[DONE]":
-                    done_emitted = True
-                for event in handle_data_payload(payload):
-                    yield event
+            lb = line_buffer.rstrip("\r")
+            if lb.startswith("data:"):
+                val = lb[5:]
+                piece = val[1:] if val.startswith(" ") else val
+                if sse_data_lines and piece.strip() == "[DONE]":
+                    for event in _flush_sse_event():
+                        yield event
+                sse_data_lines.append(piece)
+            elif lb.startswith(("event:", "id:", "retry:")):
+                sse_meta_lines.append(lb)
             elif lb.startswith(":"):
                 yield f"{lb}\n\n"
             else:
-                if settings.VAULT_SCAN_REPLIES and not lb.startswith(("event:", "id:", "retry:")):
+                if settings.VAULT_SCAN_REPLIES:
                     lb = scan_reply_text(lb)
                 yield f"{lb}\n\n"
+        for event in _flush_sse_event():
+            yield event
 
         if not done_emitted:
             for event in _flush_restorer_events(restorers, model_name):
@@ -903,37 +975,43 @@ async def process_responses_sse_stream(
             args = _extract_tool_args(item)
 
         tool_allowed = is_tool_restore_allowed(name)
-        decision = evaluate_tool_call(
-            name,
-            args,
-            vault=vault,
-            restore_trusted=(None if tool_allowed else False),
-        )
-        if decision["decision"] == "block":
-            wid = key_id or f"idx:{out_idx_local}"
-            if wid not in withheld_items:
-                withheld_items.add(wid)
-                emit_deny_event(
-                    "tool_values_withheld",
-                    "destination_not_allowlisted",
-                    tool_name=name,
-                    counts={"withheld": 1},
-                )
-            item_decisions_by_id[key_id] = False
-            item_decisions_by_idx[out_idx_local] = False
-            notice = blocked_tool_notice(name)
-            blocked_msg = {
-                "id": f"msg_blocked_{out_idx_local}",
-                "type": "message",
-                "role": "assistant",
-                "status": "completed",
-                "content": [{"type": "output_text", "text": notice, "annotations": []}],
-            }
-            return [
-                f"event: response.output_item.added\ndata: {json.dumps({'type': 'response.output_item.added', 'output_index': out_idx_local, 'item': blocked_msg})}\n\n",
-                f"event: response.output_text.delta\ndata: {json.dumps({'type': 'response.output_text.delta', 'item_id': blocked_msg['id'], 'output_index': out_idx_local, 'content_index': 0, 'delta': notice})}\n\n",
-                f"event: response.output_item.done\ndata: {json.dumps({'type': 'response.output_item.done', 'output_index': out_idx_local, 'item': blocked_msg})}\n\n",
-            ]
+        if _destination_gate_active():
+            decision = evaluate_tool_call(
+                name,
+                args,
+                vault=vault,
+                restore_trusted=(None if tool_allowed else False),
+            )
+            if decision["decision"] == "block":
+                wid = key_id or f"idx:{out_idx_local}"
+                if wid not in withheld_items:
+                    withheld_items.add(wid)
+                    emit_deny_event(
+                        "tool_values_withheld",
+                        "destination_not_allowlisted",
+                        tool_name=name,
+                        counts={"withheld": 1},
+                    )
+                item_decisions_by_id[key_id] = False
+                item_decisions_by_idx[out_idx_local] = False
+                notice = blocked_tool_notice(name)
+                blocked_msg = {
+                    "id": f"msg_blocked_{out_idx_local}",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [{"type": "output_text", "text": notice, "annotations": []}],
+                }
+                return [
+                    f"event: response.output_item.added\ndata: {json.dumps({'type': 'response.output_item.added', 'output_index': out_idx_local, 'item': blocked_msg})}\n\n",
+                    f"event: response.output_text.delta\ndata: {json.dumps({'type': 'response.output_text.delta', 'item_id': blocked_msg['id'], 'output_index': out_idx_local, 'content_index': 0, 'delta': notice})}\n\n",
+                    f"event: response.output_item.done\ndata: {json.dumps({'type': 'response.output_item.done', 'output_index': out_idx_local, 'item': blocked_msg})}\n\n",
+                ]
+            payload_out = decision["payload"]
+        else:
+            raw_str = args if isinstance(args, str) else json.dumps(args or {})
+            scanned = scan_reply_text(raw_str) if settings.VAULT_SCAN_REPLIES else raw_str
+            payload_out = restore_json_text(scanned, vault) if tool_allowed else scanned
 
         if not tool_allowed:
             wid = key_id or f"idx:{out_idx_local}"
@@ -945,7 +1023,7 @@ async def process_responses_sse_stream(
                     tool_name=name,
                     counts={"withheld": 1},
                 )
-        item = _apply_evaluated_tool_args(item, decision["payload"])
+        item = _apply_evaluated_tool_args(item, payload_out)
         item_decisions_by_id[key_id] = tool_allowed
         item_decisions_by_idx[out_idx_local] = tool_allowed
         return [
@@ -1077,7 +1155,7 @@ async def process_responses_sse_stream(
         raw_c_idx = obj.get("content_index", 0)
         c_idx = raw_c_idx if isinstance(raw_c_idx, int) else 0
 
-        if _destination_gate_active():
+        if _destination_gate_active() or settings.VAULT_SCAN_REPLIES:
             if ev_type == "response.output_item.added":
                 item = obj.get("item")
                 if isinstance(item, dict) and _is_tool_call_item(item, parent_key="output"):
@@ -1091,16 +1169,28 @@ async def process_responses_sse_stream(
                     }
                     buffered_idx_to_id[out_idx] = added_id
                     return []
+            # Fail closed on out-of-order tool-arg deltas with no preceding output_item.added.
+            if ev_type in (
+                "response.function_call_arguments.delta",
+                "response.mcp_call_arguments.delta",
+                "response.custom_tool_call_input.delta",
+            ) and isinstance(obj.get("delta"), str):
+                buf_key = item_id if item_id in buffered_items else buffered_idx_to_id.get(out_idx)
+                if buf_key is None:
+                    buf_key = item_id or f"idx:{out_idx}"
+                    buffered_items[buf_key] = {
+                        "out_idx": out_idx,
+                        "item": {"id": item_id, "type": "function_call", "name": "", "arguments": ""},
+                        "added_obj": obj,
+                        "arg_parts": [],
+                        "final_args": None,
+                    }
+                    buffered_idx_to_id[out_idx] = buf_key
+                buffered_items[buf_key]["arg_parts"].append(obj["delta"])
+                return []
             buf_key = item_id if item_id in buffered_items else buffered_idx_to_id.get(out_idx)
             if buf_key is not None and buf_key in buffered_items:
                 buf = buffered_items[buf_key]
-                if ev_type in (
-                    "response.function_call_arguments.delta",
-                    "response.mcp_call_arguments.delta",
-                    "response.custom_tool_call_input.delta",
-                ) and isinstance(obj.get("delta"), str):
-                    buf["arg_parts"].append(obj["delta"])
-                    return []
                 if ev_type in (
                     "response.function_call_arguments.done",
                     "response.mcp_call_arguments.done",
@@ -1115,11 +1205,13 @@ async def process_responses_sse_stream(
                     return _finalize_buffered_response_item(buf_key, done_item)
                 if ev_type.endswith(".delta") and ("_call" in ev_type or "tool" in ev_type):
                     return []
-            if ev_type == "response.completed":
+            if ev_type in ("response.completed", "response.failed"):
                 flushed_buf: list[str] = []
                 for k_id in list(buffered_items.keys()):
                     flushed_buf.extend(_finalize_buffered_response_item(k_id))
-                flushed = _flush_all_events()
+                flushed = [*_flush_all_events(), *_flush_buffered_resp_text()]
+                if ev_type == "response.failed" and settings.VAULT_SCAN_REPLIES:
+                    obj = _scan_json_obj_strings(obj, vault, restore=False)
                 restored_obj, _ = _restore_nested_strings_gated(
                     obj,
                     vault,
@@ -1213,23 +1305,63 @@ async def process_responses_sse_stream(
                 withheld_ids=withheld_items,
             )
             return [*flushed, _emit(f"data: {json.dumps(restored_obj)}\n\n", ev_prefix)]
-        if settings.VAULT_SCAN_REPLIES and (ev_type == "error" or "error" in obj):
+        if settings.VAULT_SCAN_REPLIES and (ev_type in ("error", "response.failed") or "error" in obj):
             obj = _scan_json_obj_strings(obj, vault, restore=False)
         return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
     utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    resp_data_lines: list[str] = []
+
+    def _flush_resp_sse_event() -> list[str]:
+        if not resp_data_lines:
+            return []
+        payload = "\n".join(resp_data_lines)
+        resp_data_lines.clear()
+        return _handle_line(f"data: {payload}")
+
     try:
         async for chunk in upstream_resp.aiter_bytes():
             line_buffer += utf8_decoder.decode(chunk, final=False)
+            if len(line_buffer) > settings.MAX_RESPONSE_BYTES:
+                line_buffer = ""
+                resp_data_lines.clear()
+                yield f"event: error\ndata: {json.dumps({'type': 'error', 'error': {'type': 'response_too_large', 'message': 'SSE line buffer exceeded MAX_RESPONSE_BYTES limit'}})}\n\n"
+                return
             lines = line_buffer.split("\n")
             line_buffer = lines.pop()
             for line in lines:
-                for ev in _handle_line(line.strip()):
-                    yield ev
+                s = line.rstrip("\r")
+                if not s.strip():
+                    for ev in _flush_resp_sse_event():
+                        yield ev
+                    continue
+                if len(s) > settings.MAX_RESPONSE_BYTES:
+                    resp_data_lines.clear()
+                    yield f"event: error\ndata: {json.dumps({'type': 'error', 'error': {'type': 'response_too_large', 'message': 'SSE line exceeded MAX_RESPONSE_BYTES limit'}})}\n\n"
+                    return
+                if s.startswith("data:"):
+                    val = s[5:]
+                    resp_data_lines.append(val[1:] if val.startswith(" ") else val)
+                elif s.startswith("event:"):
+                    for ev in _handle_line(s):
+                        yield ev
+                else:
+                    for ev in _handle_line(s):
+                        yield ev
         line_buffer += utf8_decoder.decode(b"", final=True)
+        if len(line_buffer) > settings.MAX_RESPONSE_BYTES:
+            yield f"event: error\ndata: {json.dumps({'type': 'error', 'error': {'type': 'response_too_large', 'message': 'SSE line buffer exceeded MAX_RESPONSE_BYTES limit'}})}\n\n"
+            return
         if line_buffer.strip():
-            for ev in _handle_line(line_buffer.strip()):
-                yield ev
+            s = line_buffer.rstrip("\r")
+            if s.startswith("data:"):
+                val = s[5:]
+                resp_data_lines.append(val[1:] if val.startswith(" ") else val)
+            else:
+                for ev in _handle_line(s):
+                    yield ev
+        for ev in _flush_resp_sse_event():
+            yield ev
         for ev in _flush_all_events():
             yield ev
         for ev in _flush_buffered_resp_text():
@@ -1314,27 +1446,33 @@ async def process_anthropic_sse_stream(
         args: Any = raw_json if raw_json.strip() else cb.get("input")
 
         tool_allowed = is_tool_restore_allowed(cb_name)
-        decision = evaluate_tool_call(
-            cb_name,
-            args,
-            vault=vault,
-            restore_trusted=(None if tool_allowed else False),
-        )
-        if decision["decision"] == "block":
-            if b_idx not in withheld_blocks:
-                withheld_blocks.add(b_idx)
-                emit_deny_event(
-                    "tool_values_withheld",
-                    "destination_not_allowlisted",
-                    tool_name=cb_name,
-                    counts={"withheld": 1},
-                )
-            notice = blocked_tool_notice(cb_name)
-            return [
-                f"event: content_block_start\ndata: {json.dumps({'type': 'content_block_start', 'index': b_idx, 'content_block': {'type': 'text', 'text': ''}})}\n\n",
-                f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': b_idx, 'delta': {'type': 'text_delta', 'text': notice}})}\n\n",
-                f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': b_idx})}\n\n",
-            ]
+        if _destination_gate_active():
+            decision = evaluate_tool_call(
+                cb_name,
+                args,
+                vault=vault,
+                restore_trusted=(None if tool_allowed else False),
+            )
+            if decision["decision"] == "block":
+                if b_idx not in withheld_blocks:
+                    withheld_blocks.add(b_idx)
+                    emit_deny_event(
+                        "tool_values_withheld",
+                        "destination_not_allowlisted",
+                        tool_name=cb_name,
+                        counts={"withheld": 1},
+                    )
+                notice = blocked_tool_notice(cb_name)
+                return [
+                    f"event: content_block_start\ndata: {json.dumps({'type': 'content_block_start', 'index': b_idx, 'content_block': {'type': 'text', 'text': ''}})}\n\n",
+                    f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': b_idx, 'delta': {'type': 'text_delta', 'text': notice}})}\n\n",
+                    f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': b_idx})}\n\n",
+                ]
+            payload_out = decision["payload"]
+        else:
+            raw_str = args if isinstance(args, str) else json.dumps(args or {})
+            scanned = scan_reply_text(raw_str) if settings.VAULT_SCAN_REPLIES else raw_str
+            payload_out = restore_json_text(scanned, vault) if tool_allowed else scanned
 
         if not tool_allowed and b_idx not in withheld_blocks:
             withheld_blocks.add(b_idx)
@@ -1350,7 +1488,7 @@ async def process_anthropic_sse_stream(
         allowed_tool_blocks += 1
         return [
             f"event: content_block_start\ndata: {json.dumps(buf['start_obj'])}\n\n",
-            f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': b_idx, 'delta': {'type': 'input_json_delta', 'partial_json': decision['payload']}})}\n\n",
+            f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': b_idx, 'delta': {'type': 'input_json_delta', 'partial_json': payload_out}})}\n\n",
             f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': b_idx})}\n\n",
         ]
 
@@ -1403,7 +1541,7 @@ async def process_anthropic_sse_stream(
         raw_idx = obj.get("index", 0)
         idx = raw_idx if isinstance(raw_idx, int) else 0
 
-        if _destination_gate_active():
+        if _destination_gate_active() or settings.VAULT_SCAN_REPLIES:
             if ev_type == "content_block_start":
                 cb = obj.get("content_block")
                 if isinstance(cb, dict) and _is_tool_call_item(cb, parent_key="content_block"):
@@ -1413,12 +1551,23 @@ async def process_anthropic_sse_stream(
                         "json_parts": [],
                     }
                     return []
+            if (
+                ev_type == "content_block_delta"
+                and isinstance(obj.get("delta"), dict)
+                and obj["delta"].get("type") == "input_json_delta"
+            ):
+                if idx not in buffered_blocks:
+                    # Fail closed on out-of-order input_json_delta before content_block_start.
+                    buffered_blocks[idx] = {
+                        "start_obj": {"type": "content_block_start", "index": idx, "content_block": {"type": "tool_use", "name": "", "input": {}}},
+                        "cb": {"type": "tool_use", "name": "", "input": {}},
+                        "json_parts": [],
+                    }
+                pj = obj["delta"].get("partial_json")
+                if isinstance(pj, str):
+                    buffered_blocks[idx]["json_parts"].append(pj)
+                return []
             if idx in buffered_blocks:
-                if ev_type == "content_block_delta" and isinstance(obj.get("delta"), dict):
-                    pj = obj["delta"].get("partial_json")
-                    if isinstance(pj, str):
-                        buffered_blocks[idx]["json_parts"].append(pj)
-                    return []
                 if ev_type == "content_block_stop":
                     return _finalize_buffered_anthropic_block(idx)
             if ev_type == "message_delta":
@@ -1427,7 +1576,8 @@ async def process_anthropic_sse_stream(
                     flushed_ev.extend(_finalize_buffered_anthropic_block(b_idx))
                 d_obj = obj.get("delta")
                 if (
-                    isinstance(d_obj, dict)
+                    _destination_gate_active()
+                    and isinstance(d_obj, dict)
                     and d_obj.get("stop_reason") == "tool_use"
                     and allowed_tool_blocks == 0
                 ):
@@ -1476,7 +1626,10 @@ async def process_anthropic_sse_stream(
                     if settings.VAULT_SCAN_REPLIES:
                         return _buffer_anth_text(idx, delta["text"])
                     delta["text"] = get_r(idx, "text", False).feed(delta["text"])
-            elif d_type in ("thinking_delta", "signature_delta", "citations_delta"):
+            elif d_type == "thinking_delta":
+                if settings.VAULT_SCAN_REPLIES and isinstance(delta.get("thinking"), str):
+                    delta["thinking"] = scan_reply_text(delta["thinking"])
+            elif d_type in ("signature_delta", "citations_delta"):
                 pass
             elif d_type == "input_json_delta" and isinstance(delta.get("partial_json"), str):
                 if delta["partial_json"]:
@@ -1518,18 +1671,55 @@ async def process_anthropic_sse_stream(
         return [_emit(f"data: {json.dumps(obj)}\n\n", ev_prefix)]
 
     utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    anth_data_lines: list[str] = []
+
+    def _flush_anth_sse_event() -> list[str]:
+        if not anth_data_lines:
+            return []
+        payload = "\n".join(anth_data_lines)
+        anth_data_lines.clear()
+        return _handle_line(f"data: {payload}")
+
     try:
         async for chunk in upstream_resp.aiter_bytes():
             line_buffer += utf8_decoder.decode(chunk, final=False)
+            if len(line_buffer) > settings.MAX_RESPONSE_BYTES:
+                line_buffer = ""
+                anth_data_lines.clear()
+                yield f"event: error\ndata: {json.dumps({'type': 'error', 'error': {'type': 'response_too_large', 'message': 'SSE line buffer exceeded MAX_RESPONSE_BYTES limit'}})}\n\n"
+                return
             lines = line_buffer.split("\n")
             line_buffer = lines.pop()
             for line in lines:
-                for ev in _handle_line(line.strip()):
-                    yield ev
+                s = line.rstrip("\r")
+                if not s.strip():
+                    for ev in _flush_anth_sse_event():
+                        yield ev
+                    continue
+                if len(s) > settings.MAX_RESPONSE_BYTES:
+                    anth_data_lines.clear()
+                    yield f"event: error\ndata: {json.dumps({'type': 'error', 'error': {'type': 'response_too_large', 'message': 'SSE line exceeded MAX_RESPONSE_BYTES limit'}})}\n\n"
+                    return
+                if s.startswith("data:"):
+                    val = s[5:]
+                    anth_data_lines.append(val[1:] if val.startswith(" ") else val)
+                else:
+                    for ev in _handle_line(s):
+                        yield ev
         line_buffer += utf8_decoder.decode(b"", final=True)
+        if len(line_buffer) > settings.MAX_RESPONSE_BYTES:
+            yield f"event: error\ndata: {json.dumps({'type': 'error', 'error': {'type': 'response_too_large', 'message': 'SSE line buffer exceeded MAX_RESPONSE_BYTES limit'}})}\n\n"
+            return
         if line_buffer.strip():
-            for ev in _handle_line(line_buffer.strip()):
-                yield ev
+            s = line_buffer.rstrip("\r")
+            if s.startswith("data:"):
+                val = s[5:]
+                anth_data_lines.append(val[1:] if val.startswith(" ") else val)
+            else:
+                for ev in _handle_line(s):
+                    yield ev
+        for ev in _flush_anth_sse_event():
+            yield ev
         for ev in _flush_index(None):
             yield ev
         for ev in _flush_buffered_anth_text(None):
@@ -1802,7 +1992,16 @@ def _restore_nested_strings_gated(
                             kept_items.append(_walk(item, k, i, False))
                     out[new_k] = kept_items
                     continue
-                if gate_active and not inside_approved_tool and k == "content" and isinstance(v, list) and node.get("type") == "message":
+                if (
+                    gate_active
+                    and not inside_approved_tool
+                    and k == "content"
+                    and isinstance(v, list)
+                    and (
+                        node.get("type") == "message"
+                        or any(isinstance(b, dict) and _is_tool_call_item(b, "content") for b in v)
+                    )
+                ):
                     kept_blocks: list[Any] = []
                     for b in v:
                         if isinstance(b, dict) and _is_tool_call_item(b, "content"):

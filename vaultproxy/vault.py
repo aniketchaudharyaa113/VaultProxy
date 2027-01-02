@@ -25,6 +25,9 @@ def is_opaque_protected_field(parent: dict[str, Any], key: Any) -> bool:
     """Return True if ``parent[key]`` is an encrypted/signature field that must never be edited."""
     if not isinstance(key, str):
         return False
+    # User-supplied messages cannot legitimately carry provider-signed opaque fields.
+    if parent.get("role") == "user":
+        return False
     if key in OPAQUE_PROTECTED_KEYS:
         return True
     return key == "data" and parent.get("type") in OPAQUE_DATA_BLOCK_TYPES
@@ -51,8 +54,10 @@ class RequestVault:
         for match in _EXISTING_TOKEN_RE.finditer(text):
             self._reserved_tokens.add(match.group(0).lower())
 
-    def reserve_from_payload(self, obj: Any) -> None:
+    def reserve_from_payload(self, obj: Any, _depth: int = 0) -> None:
         """Recursively reserve placeholder-shaped literals anywhere in a JSON payload."""
+        if _depth > 150:
+            return
         if isinstance(obj, dict):
             for k, v in obj.items():
                 if isinstance(k, str):
@@ -63,15 +68,15 @@ class RequestVault:
                     self.reserve_existing_tokens(v)
                     try:
                         parsed = json.loads(v)
-                    except (json.JSONDecodeError, TypeError):
+                    except (json.JSONDecodeError, TypeError, RecursionError):
                         parsed = None
                     if isinstance(parsed, (dict, list)):
-                        self.reserve_from_payload(parsed)
+                        self.reserve_from_payload(parsed, _depth + 1)
                         continue
-                self.reserve_from_payload(v)
+                self.reserve_from_payload(v, _depth + 1)
         elif isinstance(obj, list):
             for item in obj:
-                self.reserve_from_payload(item)
+                self.reserve_from_payload(item, _depth + 1)
         elif isinstance(obj, str):
             self.reserve_existing_tokens(obj)
 

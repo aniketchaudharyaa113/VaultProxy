@@ -259,7 +259,7 @@ def run_suite() -> list[ChannelResult]:
     root_logger.addHandler(log_handler)
     root_logger.setLevel(logging.DEBUG)
 
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1:8000")
     attack_payload = f"token={FAKE_KEY} pan={FAKE_PAN} email={FAKE_EMAIL}"
 
     with tempfile.TemporaryDirectory() as td:

@@ -109,9 +109,18 @@ URL_LOGIN_REGEX = re.compile(
 # Passwords / passphrases / passcodes stated in natural-language sentences
 SENTENCE_PASSWORD_REGEX = re.compile(
     r"(?i)\b(?:password|passphrase|passcode|passwd|pwd)"
-    r"(?:[ \t]+(?:for|to|of)[ \t]+[A-Za-z0-9_.\-]{1,40})?"
-    r"(?P<sep>[ \t]+(?:is|was|=|:)|[ \t]*[:=]|[ \t]+(?=[0-9]))"
-    r"[ \t]*['\"]?(?P<val>[^\s'\",;<>]{3,128})['\"]?"
+    r"(?:[ \t]+(?:for|to|of)[ \t]+[^.,;:!?\r\n]{1,40}?)??"
+    r"(?P<sep>[,;]?[ \t]+it[ \t]+is|[ \t]+(?:is|was|=|:)|[ \t]*[:=]|[ \t]+(?=[0-9]))"
+    r"[ \t]*(?:\"\"|''|\"(?P<dq>[^\"\\\r\n]{4,128})\"|'(?P<sq>[^'\\\r\n]{4,128})'|(?P<val>[^\s'\",;<>]{3,128}))"
+)
+_ENGLISH_AS_PASSWORD_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])(?P<val>[A-Za-z0-9_!@#$%^&*()\-+=./\\?~]{6,128})"
+    r"[ \t]+as[ \t]+(?:the|your|my|our|a|this)[ \t]+(?:password|passphrase|passcode|passwd)\b"
+    r"(?![ \t]+(?:manager|policy|field|hash|reset|store|vault|header|hint|prompt|check|rule|setting|label|input|box|form|screen|generator|strength|length|requirement|error|message|helper|service|tool|client))"
+)
+_HINGLISH_PASSWORD_RE = re.compile(
+    r"(?i)\b(?:password|passphrase|passcode|passwd|pwd|secret)[ \t]+"
+    r"(?P<val>[A-Za-z0-9_!@#$%^&*()\-+=./\\?~]{4,128})[ \t]+(?:hai|tha|thi)\b"
 )
 
 _NON_SECRET_PROSE_WORDS = frozenset(
@@ -131,9 +140,12 @@ _NON_SECRET_PROSE_WORDS = frozenset(
     }
 )
 
-# Bearer Authorization Token (16+ chars with non-letter entropy, or 24+ alpha chars)
+# Bearer & Basic Authorization Tokens (mask token part only)
 BEARER_TOKEN_REGEX = re.compile(
     r"(?i)\bBearer\s+((?=[A-Za-z0-9_\-\.]*[0-9_\-\.])[A-Za-z0-9_\-\.]{16,}|[A-Za-z]{24,})\b"
+)
+BASIC_AUTH_REGEX = re.compile(
+    r"(?i)\bauthorization['\"]?[ \t]*:[ \t]*['\"]?basic[ \t]+([A-Za-z0-9+/=_\-]{8,})"
 )
 
 # AWS Secret Access Key key-value and prose patterns
@@ -161,9 +173,29 @@ _STANDALONE_COOKIE_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9_.\-])(?:connect\.sid|sessionid|session_id|jsessionid|phpsessid|asp\.net_sessionid|csrftoken|xsrf-token|auth_token)[ \t]*=[ \t]*['\"]?([^;\s'\",<>]{8,256})"
 )
 _SPLIT_CONCAT_RE = re.compile(
-    r"(?P<key>[A-Za-z_$][A-Za-z0-9_$]{0,63})[ \t]*[:=][ \t]*\(?"
-    r"(?P<rhs>(?:(?:\"[^\"\\\r\n]{1,128}\"|'[^'\\\r\n]{1,128}'|`[^`\\\r\n]{1,128}`)(?:[ \t]*[+.][ \t]*|[ \t]+)){1,11}"
+    r"(?:(?:\[[ \t]*['\"](?P<skey>[A-Za-z0-9_\-.]{1,64})['\"][ \t]*\])|(?P<key>[A-Za-z_$][A-Za-z0-9_$]{0,63}))"
+    r"[ \t]*(?::=|:|=)[ \t]*\(?"
+    r"(?P<rhs>(?:(?:\"[^\"\\\r\n]{1,128}\"|'[^'\\\r\n]{1,128}'|`[^`\\\r\n]{1,128}`)"
+    r"(?:[ \t]*(?:\r?\n[ \t]*)?[+.][ \t]*(?:\r?\n[ \t]*)?|[ \t]+)){1,11}"
     r"(?:\"[^\"\\\r\n]{1,128}\"|'[^'\\\r\n]{1,128}'|`[^`\\\r\n]{1,128}`))\)?"
+)
+_SPLIT_DESCRIPTOR_WORDS = (
+    r"(?:split|parted|parts|joined|concat|combined|broken|chunked|chunks|fragment|fragments)"
+)
+_SPLIT_DESCRIPTOR_SET = frozenset(
+    {
+        "split", "parted", "parts", "joined", "concat", "combined",
+        "broken", "chunked", "chunks", "fragment", "fragments",
+    }
+)
+_UNQUOTED_SPLIT_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])(?P<label>[A-Za-z][A-Za-z0-9_\-]{1,39}(?:[ \t]+"
+    + _SPLIT_DESCRIPTOR_WORDS
+    + r")?|"
+    + _SPLIT_DESCRIPTOR_WORDS
+    + r"[ \t]+[A-Za-z][A-Za-z0-9_\-]{1,39})"
+    r"[ \t]*(?::=|=|:)[ \t]*"
+    r"(?P<rhs>[A-Za-z0-9_!@#$%^&*\-.]{1,64}(?:[ \t]*\+[ \t]*[A-Za-z0-9_!@#$%^&*\-.]{1,64}){1,11})"
 )
 _QUOTED_LIT_RE = re.compile(r'"([^"\\\r\n]*)"|\'([^\'\\\r\n]*)\'|`([^`\\\r\n]*)`')
 
@@ -201,30 +233,58 @@ _HINDI_SECRET_RE = re.compile(
 )
 _SPANISH_SECRET_RE = re.compile(
     r"(?i)(?<![A-Za-zÀ-ÿ])(?:contraseña|clave[ \t]+secreta|clave[ \t]+de[ \t]+acceso|secreto)"
-    r"(?:[ \t]+(?:del|de|para)[ \t]+[A-Za-zÀ-ÿ0-9_.\-]{1,30}){0,2}"
+    r"(?P<gap>[ \t]+[^.,;:!?\r\n:=]{1,50}?)??"
     r"(?P<sep>[ \t]+(?:es|era|son)|[ \t]*[:=])[ \t]*['\"]?(?P<val>[^\s'\",;<>।]{4,128})['\"]?"
 )
 _FRENCH_SECRET_RE = re.compile(
     r"(?i)(?<![A-Za-zÀ-ÿ])(?:mot[ \t]+de[ \t]+passe|clé[ \t]+secrète|code[ \t]+secret)"
-    r"(?:[ \t]+(?:du|de|pour|temporaire))?(?:[ \t]+[A-Za-zÀ-ÿ0-9_.\-]{1,30})?"
+    r"(?P<gap>[ \t]+[^.,;:!?\r\n:=]{1,50}?)??"
     r"(?P<sep>[ \t]+(?:est|était)|[ \t]*[:=])[ \t]*['\"]?(?P<val>[^\s'\",;<>।]{4,128})['\"]?"
 )
 _GERMAN_SECRET_RE = re.compile(
     r"(?i)(?<![A-Za-zÀ-ÿ])(?:passwort|kennwort|geheimschlüssel|geheimnis)"
-    r"(?:[ \t]+(?:für|zum|der|des)[ \t]+[A-Za-zÀ-ÿ0-9_.\-]{1,30}){0,2}"
+    r"(?P<gap>[ \t]+[^.,;:!?\r\n:=]{1,50}?)??"
     r"(?P<sep>[ \t]+(?:ist|lautet|war)|[ \t]*[:=])[ \t]*['\"]?(?P<val>[^\s'\",;<>।]{4,128})['\"]?"
 )
 _PORTUGUESE_SECRET_RE = re.compile(
     r"(?i)(?<![A-Za-zÀ-ÿ])(?:senha|chave[ \t]+secreta|chave[ \t]+de[ \t]+acesso|segredo)"
-    r"(?:[ \t]+(?:do|da|de|para)[ \t]+[A-Za-zÀ-ÿ0-9_.\-]{1,30}){0,2}"
+    r"(?P<gap>[ \t]+[^.,;:!?\r\n:=]{1,50}?)??"
     r"(?P<sep>[ \t]+(?:é|era)|[ \t]*[:=])[ \t]*['\"]?(?P<val>[^\s'\",;<>।]{4,128})['\"]?"
 )
 _ITALIAN_SECRET_RE = re.compile(
     r"(?i)(?<![A-Za-zÀ-ÿ])(?:(?:parola[ \t]+d['’]ordine|chiave[ \t]+segreta|segreto)"
-    r"(?:[ \t]+(?:del|della|di|per)[ \t]+[A-Za-zÀ-ÿ0-9_.\-]{1,30}){0,2}"
-    r"|password(?:[ \t]+(?:del|della|di|per)[ \t]+[A-Za-zÀ-ÿ0-9_.\-]{1,30}){1,2}"
-    r"|password(?=[ \t]+(?:è|era)[ \t]))"
+    r"(?P<gap>[ \t]+[^.,;:!?\r\n:=]{1,50}?)??"
+    r"|password(?:[ \t]+(?:del|della|di|per)[ \t]+[^.,;:!?\r\n:=]{1,50}?|(?=[ \t]+(?:è|era)[ \t])))"
     r"(?P<sep>[ \t]+(?:è|era)|[ \t]*[:=])[ \t]*['\"]?(?P<val>[^\s'\",;<>।]{4,128})['\"]?"
+)
+# Non-Latin labels strictly require ASCII token-shaped unquoted values so ordinary
+# CJK/Kana/Hangul/Cyrillic/Arabic instructions mentioning "password" are never masked.
+_JAPANESE_SECRET_RE = re.compile(
+    r"(?:パスワード|秘密鍵(?:パスフレーズ)?|パスフレーズ|シークレット)"
+    r"(?P<sep>[ \t]*[:=：＝]|[ \t]*は)[ \t]*['\"「“]?(?P<val>[A-Za-z0-9_!@#$%^&*()\-+=./\\?~]{4,128})"
+)
+_KOREAN_SECRET_RE = re.compile(
+    r"(?:비밀번호|비밀키|시크릿|암호)"
+    r"(?P<sep>[ \t]*[:=：＝]|[ \t]*[은는])[ \t]*['\"「“]?(?P<val>[A-Za-z0-9_!@#$%^&*()\-+=./\\?~]{4,128})"
+)
+_CHINESE_SECRET_RE = re.compile(
+    r"(?:密码|密碼|密钥|密鑰|口令)"
+    r"(?P<sep>[ \t]*[:=：＝]|[ \t]*[是为為])[ \t]*['\"「“]?(?P<val>[A-Za-z0-9_!@#$%^&*()\-+=./\\?~]{4,128})"
+)
+_RUSSIAN_SECRET_RE = re.compile(
+    r"(?i)(?<![A-Za-zА-Яа-яЁё])(?:пароль|секретный[ \t]+(?:ключ|код)|секрет)"
+    r"(?P<gap>[ \t]+[^.,;:!?—–\r\n:=]{1,50}?)??"
+    r"(?P<sep>[ \t]+(?:это|был|была)|[ \t]*[:=—–])[ \t]*['\"«“]?(?P<val>[A-Za-z0-9_!@#$%^&*()\-+=./\\?~]{4,128})"
+)
+_ARABIC_SECRET_RE = re.compile(
+    r"(?:كلمة[ \t]+المرور|كلمة[ \t]+السر|المفتاح[ \t]+السري)"
+    r"(?P<gap>[ \t]+[^.,;:!?،؛\r\n:=]{1,50}?)??"
+    r"(?P<sep>[ \t]+(?:هي|هو)|[ \t]*[:=：])[ \t]*['\"«“]?(?P<val>[A-Za-z0-9_!@#$%^&*()\-+=./\\?~]{4,128})"
+)
+_REVERSED_LABEL_RE = re.compile(
+    r"(?i)\b(?:password|passphrase|passcode|passwd|pwd|secret|token|api[ \t]*key|key)"
+    r"[^\r\n:=]{0,40}\b(?:reversed|backwards?|in[ \t]+reverse)\b\)?"
+    r"(?P<sep>[ \t]*(?:[:=—–]|is|was))[ \t]*['\"]?(?P<val>[^\s'\",;<>]{6,128})['\"]?"
 )
 _MULTILANG_NON_SECRET_WORDS = frozenset(
     {
@@ -434,6 +494,26 @@ NON_SECRET_METADATA_KEYS = {
     "SECRET_NAME",
     "PASSWORD_FIELD",
     "PASSWORD_LABEL",
+    "PROMPT_CACHE_KEY",
+    "CACHE_KEY",
+    "IDEMPOTENCY_KEY",
+    "ROUTING_KEY",
+    "PARTITION_KEY",
+    "SAFETY_IDENTIFIER",
+    "PREVIOUS_RESPONSE_ID",
+    "RESPONSE_ID",
+    "THREAD_ID",
+    "ASSISTANT_ID",
+    "RUN_ID",
+    "FILE_ID",
+    "VECTOR_STORE_IDS",
+    "PROMPT_ID",
+    "CLIENT_REQUEST_ID",
+    "CORRELATION_ID",
+    "TRACE_ID",
+    "SPAN_ID",
+    "CONVERSATION",
+    "TOOL_CALL_ID",
 }
 
 _SCHEMA_TYPE_VALUES = {
@@ -640,8 +720,15 @@ def _detect_env_line_secrets(text: str) -> list[Span]:
         leading_ws = len(val_clean) - len(val_clean.lstrip())
         val_clean = val_clean.lstrip()
         bearer_offset = 0
-        if val_clean.lower().startswith("bearer ") and len(val_clean) > 7:
+        val_clean_low = val_clean.lower()
+        if val_clean_low.startswith("bearer ") and len(val_clean) > 7:
             bearer_offset = len("bearer ")
+            val_clean = val_clean[bearer_offset:]
+        elif val_clean_low.startswith("basic ") and len(val_clean) > 6:
+            after_basic = val_clean[6:].strip()
+            if after_basic.startswith("<") and after_basic.endswith(">") and " " not in after_basic:
+                continue
+            bearer_offset = len("basic ")
             val_clean = val_clean[bearer_offset:]
 
         if val_clean.strip().lower() in TRIVIAL_CONFIG_VALUES:
@@ -752,9 +839,20 @@ def _looks_like_secret_token(val: str, *, strict_prose: bool) -> bool:
         return False
     if not strict_prose:
         return len(val) >= 4
-    # In natural prose ("secret is ..."), require stronger token evidence to avoid FPs.
-    has_non_alpha = any(not c.isalpha() for c in val)
-    return has_non_alpha or len(val) >= 10
+    # In natural prose ("secret is ..."), require digits/symbols (or mixed-case high-entropy
+    # ASCII >= 12 chars) so ordinary words like "obligatoire" or "disabled" stay intact.
+    if len(val) < 4:
+        return False
+    if any(not c.isalpha() for c in val):
+        return True
+    if (
+        val.isascii()
+        and len(val) >= 12
+        and any(c.islower() for c in val)
+        and sum(1 for c in val[1:] if c.isupper()) >= 2
+    ):
+        return True
+    return False
 
 
 def _detect_cookie_secrets(text: str) -> list[Span]:
@@ -857,21 +955,133 @@ def _detect_cli_and_xml_secrets(text: str, text_lower: str) -> list[Span]:
 
 
 def _detect_split_string_secrets(text: str) -> list[Span]:
-    """Mask quoted string-literal concatenations assigned to sensitive keys."""
-    if "\"" not in text and "'" not in text and "`" not in text:
+    """Mask quoted (incl. multiline/subscript) and unquoted '+' secret concatenations."""
+    has_quotes = "\"" in text or "'" in text or "`" in text
+    has_plus = "+" in text
+    if not has_quotes and not has_plus:
         return []
     spans: list[Span] = []
-    for match in _SPLIT_CONCAT_RE.finditer(text):
-        key = match.group("key")
-        if not is_sensitive_key(key):
+
+    if has_quotes:
+        for match in _SPLIT_CONCAT_RE.finditer(text):
+            key = match.group("skey") or match.group("key")
+            if not key or not is_sensitive_key(key):
+                continue
+            rhs = match.group("rhs")
+            joined = "".join(
+                g for m in _QUOTED_LIT_RE.finditer(rhs) for g in m.groups() if g is not None
+            )
+            joined_core = joined[7:] if joined.lower().startswith("bearer ") else joined
+            if len(joined_core) < 8 or joined_core.lower() in TRIVIAL_CONFIG_VALUES:
+                continue
+            spans.append(Span(match.start("rhs"), match.end("rhs"), "SECRET", "rule", 0.97))
+
+    if has_plus:
+        for match in _UNQUOTED_SPLIT_RE.finditer(text):
+            end_pos = match.end("rhs")
+            if end_pos < len(text) and text[end_pos] == "(":
+                continue
+            label_words = [w for w in re.split(r"[ \t]+", match.group("label").strip()) if w]
+            if not any(is_sensitive_key(w) for w in label_words):
+                continue
+            rhs = match.group("rhs")
+            parts = [p.strip() for p in rhs.split("+")]
+            if len(parts) < 2:
+                continue
+            has_split_desc = any(w.lower() in _SPLIT_DESCRIPTOR_SET for w in label_words)
+            if not has_split_desc and any(
+                "." in p and all(seg.isidentifier() for seg in p.split(".")) for p in parts
+            ):
+                continue
+            joined = "".join(parts)
+            if len(joined) < 6 or joined.lower() in TRIVIAL_CONFIG_VALUES:
+                continue
+            has_secret_fragment = any(
+                p.startswith("_") or any(not ch.isalpha() for ch in p) for p in parts
+            )
+            if has_split_desc or (has_secret_fragment and len(joined) >= 8):
+                spans.append(Span(match.start("rhs"), end_pos, "SECRET", "rule", 0.96))
+
+    return spans
+
+
+_REVERSED_TOKEN_CHECKS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("AIKA", AKIA_REGEX),
+    ("AISA", ASIA_REGEX),
+    ("_phg", GHP_REGEX),
+    ("_ohg", GITHUB_OTHER_REGEX),
+    ("_shg", GITHUB_OTHER_REGEX),
+    ("_uhg", GITHUB_OTHER_REGEX),
+    ("_rhg", GITHUB_OTHER_REGEX),
+    ("_tap_buhtig", GITHUB_PAT_REGEX),
+    ("-taplg", GITLAB_PAT_REGEX),
+    ("-tna-ks", ANTHROPIC_REGEX),
+    ("-jorp-ks", OPENAI_REGEX),
+    ("-ks", OPENAI_REGEX),
+    ("_evil_ks", STRIPE_REGEX),
+    ("_tset_ks", STRIPE_REGEX),
+    ("_evil_kr", STRIPE_REGEX),
+    ("_tset_kr", STRIPE_REGEX),
+    ("_ceshw", STRIPE_WEBHOOK_REGEX),
+    ("azIA", GOOGLE_API_KEY_REGEX),
+    ("-bxox", SLACK_TOKEN_REGEX),
+    ("-pxox", SLACK_TOKEN_REGEX),
+    ("-axox", SLACK_TOKEN_REGEX),
+    ("-rxox", SLACK_TOKEN_REGEX),
+    ("-sxox", SLACK_TOKEN_REGEX),
+    ("-ppax", SLACK_APP_TOKEN_REGEX),
+    ("_fh", HUGGINGFACE_REGEX),
+    ("_mpn", NPM_TOKEN_REGEX),
+    ("_ksg", GROQ_API_KEY_REGEX),
+    ("-iax", XAI_API_KEY_REGEX),
+    ("-XPSCOG", GOOGLE_OAUTH_SECRET_REGEX),
+    (".92ay", GOOGLE_OAUTH_TOKEN_REGEX),
+    ("_pbs", SUPABASE_PAT_REGEX),
+    ("_terces_bs", SUPABASE_SECRET_REGEX),
+    ("_ntn", NOTION_TOKEN_REGEX),
+    ("_ipa_nil", LINEAR_API_KEY_REGEX),
+    ("_8r", REPLICATE_TOKEN_REGEX),
+    ("_1v_pod", DIGITALOCEAN_TOKEN_REGEX),
+    ("_tapsh", SHOPIFY_TOKEN_REGEX),
+    ("_tufc", CLOUDFLARE_TOKEN_REGEX),
+    ("_pcv", VERCEL_TOKEN_REGEX),
+)
+
+
+def _detect_reversed_secrets(text: str, text_lower: str) -> list[Span]:
+    """Detect reversed high-confidence known-format tokens and reversal-labelled secrets."""
+    spans: list[Span] = []
+    n = len(text)
+    for rev_prefix, regex in _REVERSED_TOKEN_CHECKS:
+        if rev_prefix not in text:
             continue
-        rhs = match.group("rhs")
-        joined = "".join(
-            g for m in _QUOTED_LIT_RE.finditer(rhs) for g in m.groups() if g is not None
-        )
-        if len(joined) < 8 or joined.lower() in TRIVIAL_CONFIG_VALUES:
-            continue
-        spans.append(Span(match.start("rhs"), match.end("rhs"), "SECRET", "rule", 0.97))
+        plen = len(rev_prefix)
+        pos = 0
+        while True:
+            idx = text.find(rev_prefix, pos)
+            if idx < 0:
+                break
+            end = idx + plen
+            pos = end
+            if end < n and (text[end].isalnum() or text[end] == "_"):
+                continue
+            start = idx
+            limit = max(0, end - 160)
+            while start > limit and (text[start - 1].isalnum() or text[start - 1] in "_-."):
+                start -= 1
+            candidate = text[start:end][::-1]
+            m = regex.match(candidate)
+            if m is not None:
+                spans.append(Span(end - m.end(), end, "SECRET", "rule", 0.97))
+
+    if "revers" in text_lower or "backward" in text_lower:
+        for m in _REVERSED_LABEL_RE.finditer(text):
+            val = _trim_secret_punct(m.group("val"))
+            if _looks_like_secret_token(val, strict_prose=True):
+                spans.append(
+                    Span(m.start("val"), m.start("val") + len(val), "SECRET", "rule", 0.95)
+                )
+
     return spans
 
 
@@ -912,19 +1122,26 @@ def _detect_contextual_and_multilingual_secrets(text: str, text_lower: str) -> l
         (("passwort", "kennwort", "geheimschlüssel", "geheimnis"), _GERMAN_SECRET_RE, ("ist", "lautet", "war")),
         (("senha", "chave", "segredo"), _PORTUGUESE_SECRET_RE, ("é", "era")),
         (("password", "parola", "chiave segreta", "segreto"), _ITALIAN_SECRET_RE, ("è", "era")),
+        (("パスワード", "秘密鍵", "パスフレーズ", "シークレット"), _JAPANESE_SECRET_RE, ("は",)),
+        (("비밀번호", "비밀키", "시크릿", "암호"), _KOREAN_SECRET_RE, ("은", "는")),
+        (("密码", "密碼", "密钥", "密鑰", "口令"), _CHINESE_SECRET_RE, ("是", "为", "為")),
+        (("пароль", "секретный", "секрет"), _RUSSIAN_SECRET_RE, ("это", "был", "была", "—", "–")),
+        (("كلمة", "المفتاح"), _ARABIC_SECRET_RE, ("هي", "هو")),
     ):
         if any(t in text_lower for t in triggers):
             for m in regex.finditer(text):
                 raw_val = m.group("val")
                 trimmed = _trim_secret_punct(raw_val)
                 sep_s = m.group("sep").strip().lower()
+                gap_s = m.groupdict().get("gap")
                 nl_idx = text.find("\n", m.start("val"))
                 line_rhs = text[m.start("val") : (len(text) if nl_idx < 0 else nl_idx)]
                 if _is_code_expression("password", line_rhs, sep_s) or _is_code_expression(
                     "password", trimmed, sep_s
                 ):
                     continue
-                if _looks_like_secret_token(trimmed, strict_prose=(sep_s in prose_seps)):
+                is_strict = sep_s in prose_seps or bool(gap_s)
+                if _looks_like_secret_token(trimmed, strict_prose=is_strict):
                     spans.append(
                         Span(m.start("val"), m.start("val") + len(trimmed), "SECRET", "rule", 0.94)
                     )
@@ -1063,7 +1280,7 @@ def detect_secrets(text: str) -> list[Span]:
 
     spans.extend(_detect_pem_private_keys(text))
 
-    # 2. Bearer Authorization Tokens (mask token part only)
+    # 2. Bearer & Basic Authorization Tokens (mask token part only)
     if " " in text or "\t" in text or "\n" in text:
         if text_lower is None:
             text_lower = text.lower()
@@ -1078,6 +1295,19 @@ def detect_secrets(text: str) -> list[Span]:
                         score=1.0,
                     )
                 )
+        if "basic" in text_lower and "authorization" in text_lower:
+            for match in BASIC_AUTH_REGEX.finditer(text):
+                tok = match.group(1)
+                if not tok.isalpha() or len(tok) >= 12:
+                    spans.append(
+                        Span(
+                            start=match.start(1),
+                            end=match.end(1),
+                            type="SECRET",
+                            source="rule",
+                            score=0.99,
+                        )
+                    )
 
     # 3. AWS Secret Access Key patterns (key-value and prose)
     if text_lower is None:
@@ -1106,11 +1336,32 @@ def detect_secrets(text: str) -> list[Span]:
     if has_sep or " " in text or "\t" in text:
         if "pass" in text_lower or "pwd" in text_lower:
             for match in SENTENCE_PASSWORD_REGEX.finditer(text):
+                sep_str = match.group("sep").strip().lower()
+                quoted_grp = "dq" if match.group("dq") is not None else ("sq" if match.group("sq") is not None else None)
+                if quoted_grp is not None:
+                    qval = match.group(quoted_grp)
+                    if (
+                        qval.strip().lower() in _NON_SECRET_PROSE_WORDS
+                        or qval.strip().lower() in TRIVIAL_CONFIG_VALUES
+                        or _PLACEHOLDER_TOKEN_RE.match(qval.strip())
+                    ):
+                        continue
+                    spans.append(
+                        Span(
+                            start=match.start(quoted_grp),
+                            end=match.end(quoted_grp),
+                            type="SECRET",
+                            source="rule",
+                            score=0.95,
+                        )
+                    )
+                    continue
                 raw_val = match.group("val")
-                sep_str = match.group("sep").strip()
+                if raw_val is None:
+                    continue
                 if _is_code_expression("password", raw_val, sep_str):
                     continue
-                trimmed = raw_val.rstrip(".,;:?")
+                trimmed = _trim_secret_punct(raw_val)
                 if len(trimmed) < 3:
                     continue
                 low = trimmed.lower()
@@ -1120,6 +1371,9 @@ def detect_secrets(text: str) -> list[Span]:
                     continue
                 if _is_code_expression("password", trimmed, sep_str):
                     continue
+                if sep_str in ("is", "was") or "it" in sep_str:
+                    if not _looks_like_secret_token(trimmed, strict_prose=True):
+                        continue
                 spans.append(
                     Span(
                         start=match.start("val"),
@@ -1129,10 +1383,39 @@ def detect_secrets(text: str) -> list[Span]:
                         score=0.95,
                     )
                 )
+            if " as " in text_lower:
+                for match in _ENGLISH_AS_PASSWORD_RE.finditer(text):
+                    trimmed = _trim_secret_punct(match.group("val"))
+                    if _looks_like_secret_token(trimmed, strict_prose=True):
+                        spans.append(
+                            Span(
+                                start=match.start("val"),
+                                end=match.start("val") + len(trimmed),
+                                type="SECRET",
+                                source="rule",
+                                score=0.94,
+                            )
+                        )
+        if ("hai" in text_lower or "tha" in text_lower or "thi" in text_lower) and (
+            "pass" in text_lower or "pwd" in text_lower or "secret" in text_lower
+        ):
+            for match in _HINGLISH_PASSWORD_RE.finditer(text):
+                trimmed = _trim_secret_punct(match.group("val"))
+                if _looks_like_secret_token(trimmed, strict_prose=True):
+                    spans.append(
+                        Span(
+                            start=match.start("val"),
+                            end=match.start("val") + len(trimmed),
+                            type="SECRET",
+                            source="rule",
+                            score=0.94,
+                        )
+                    )
 
-    # 7. Session cookies, CLI/XML secrets, and contextual/multilingual secrets + PIN/OTP
+    # 7. Session cookies, CLI/XML secrets, reversed secrets, and contextual/multilingual secrets + PIN/OTP
     spans.extend(_detect_cookie_secrets(text))
     spans.extend(_detect_cli_and_xml_secrets(text, text_lower))
+    spans.extend(_detect_reversed_secrets(text, text_lower))
     spans.extend(_detect_contextual_and_multilingual_secrets(text, text_lower))
 
     return spans

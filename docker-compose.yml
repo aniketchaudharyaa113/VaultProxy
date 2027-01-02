@@ -13,6 +13,8 @@ services:
     environment:
       - VAULT_PROFILE=${VAULT_PROFILE:-development}
       - VAULT_AUTH_TOKEN=${VAULT_AUTH_TOKEN:-}
+      - VAULT_ALLOWED_HOSTS=${VAULT_ALLOWED_HOSTS:-}
+      - VAULT_ALLOW_UNAUTH_BIND=${VAULT_ALLOW_UNAUTH_BIND:-false}
       - UPSTREAM_BASE_URL=${UPSTREAM_BASE_URL:-https://api.openai.com/v1}
       - UPSTREAM_API_KEY=${UPSTREAM_API_KEY:-}
       - NON_TEXT_POLICY=${NON_TEXT_POLICY:-block}

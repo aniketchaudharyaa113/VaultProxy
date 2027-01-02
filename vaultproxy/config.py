@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     VAULT_AUTH_TOKEN: str = ""  # Client auth token for production access
     VAULT_AUTH_HEADER: str = "x-vault-auth-token"  # Separate header when PASS_THROUGH_CLIENT_AUTH=true
     PASS_THROUGH_CLIENT_AUTH: bool = False  # Opt-in client auth forwarding when UPSTREAM_API_KEY is empty
+    VAULT_ALLOWED_HOSTS: str = ""  # Comma-separated extra allowed Host/Origin values (loopback always allowed; '*' disables check)
+    VAULT_ALLOW_UNAUTH_BIND: bool = False  # Explicit override for non-loopback bind without VAULT_AUTH_TOKEN when UPSTREAM_API_KEY is set
     MAX_BODY_BYTES: int = 10485760  # 10MB max request body size limit
     MAX_RESPONSE_BYTES: int = 10485760  # 10MB max non-streaming upstream response size limit
     REQUEST_TIMEOUT_SECONDS: float = 60.0  # Max total request execution timeout in seconds

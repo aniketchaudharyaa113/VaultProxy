@@ -102,7 +102,7 @@ def run_demo(*, non_interactive: bool = False) -> int:
     guard.register("lookup_record", lookup_record, read_only=True)
     guard.register("send_external", send_external)  # default: write
 
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1:8000")
 
     with (
         patch.object(settings, "GEMMA_BACKEND", "off"),

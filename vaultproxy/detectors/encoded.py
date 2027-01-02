@@ -214,6 +214,81 @@ def detect_encoded_secrets(
     return _detect_recursive(text, inner_detect, 1, budget, deadline)
 
 
+def _decode_once_candidates(token: str) -> list[str]:
+    """Return unique printable UTF-8 single-level decodings (URL, Base64/URL, hex)."""
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def _add(val: str | None) -> None:
+        if val is not None and val not in seen:
+            seen.add(val)
+            out.append(val)
+
+    if "%" in token and len(token) >= 6 and len(token) <= MAX_ENCODED_CANDIDATE_CHARS:
+        unq = urllib.parse.unquote(token)
+        if unq != token and _is_mostly_printable(unq):
+            _add(unq)
+
+    n = len(token)
+    if 8 <= n <= MAX_ENCODED_CANDIDATE_CHARS and not _HEX_ONLY_RE.match(token) and not token.isalpha():
+        padded = token + ("=" * ((4 - n % 4) % 4))
+        raw: bytes | None = None
+        try:
+            raw = base64.b64decode(padded, validate=True)
+        except (binascii.Error, ValueError):
+            try:
+                raw = base64.urlsafe_b64decode(padded)
+            except (binascii.Error, ValueError):
+                raw = None
+        if raw:
+            try:
+                decoded = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                decoded = ""
+            if decoded and _is_mostly_printable(decoded):
+                _add(decoded)
+
+    if 12 <= n <= MAX_ENCODED_CANDIDATE_CHARS and (n % 2 == 0):
+        _add(_try_decode_hex(token) if n >= 16 else _try_decode_hex_short(token))
+
+    return out
+
+
+def _try_decode_hex_short(token: str) -> str | None:
+    try:
+        raw = bytes.fromhex(token)
+        text = raw.decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return text if raw and _is_mostly_printable(text) else None
+
+
+_TRIVIAL_DECODED_VALUES = frozenset(
+    {"", "true", "false", "null", "none", "default", "localhost"}
+)
+
+
+def _find_literal_spans(text: str, needle: str, *, require_boundary: bool) -> list[Span]:
+    spans: list[Span] = []
+    n = len(text)
+    m = len(needle)
+    pos = 0
+    while True:
+        idx = text.find(needle, pos)
+        if idx < 0:
+            break
+        end = idx + m
+        if require_boundary:
+            left_ok = idx == 0 or not (text[idx - 1].isalnum() or text[idx - 1] == "_")
+            right_ok = end == n or not (text[end].isalnum() or text[end] == "_")
+            if left_ok and right_ok:
+                spans.append(Span(idx, end, "SECRET", "rule", 0.96))
+        else:
+            spans.append(Span(idx, end, "SECRET", "rule", 0.96))
+        pos = end
+    return spans
+
+
 def detect_encoded_mirrors(
     text: str,
     existing_spans: list[Span],
@@ -221,16 +296,18 @@ def detect_encoded_mirrors(
     min_secret_len: int = 6,
     max_secret_len: int = 256,
 ) -> list[Span]:
-    """Mask Base64, hex, or URL-encoded copies of plain secrets already found in ``text``."""
+    """Mask encoded copies of plain secrets AND decoded copies of encoded secrets in ``text``."""
     if not text or not existing_spans:
         return []
-    seen_values: set[str] = set()
+    seen_values: list[tuple[str, int]] = []
+    seen_set: set[str] = set()
     for sp in existing_spans:
         if sp.type != "SECRET":
             continue
         val = text[sp.start : sp.end]
-        if min_secret_len <= len(val) <= max_secret_len and not val.isspace():
-            seen_values.add(val)
+        if min_secret_len <= len(val) <= max_secret_len and not val.isspace() and val not in seen_set:
+            seen_set.add(val)
+            seen_values.append((val, sp.start))
     if not seen_values:
         return []
 
@@ -238,12 +315,14 @@ def detect_encoded_mirrors(
     text_lower = text.lower()
     deadline = time.monotonic() + (MAX_DECODE_TIME_MS / 1000.0)
 
-    for val in seen_values:
+    for val, start_idx in seen_values:
         if time.monotonic() >= deadline:
             break
         raw_bytes = val.encode("utf-8", errors="ignore")
         if not raw_bytes:
             continue
+
+        # Reverse direction: plain secret -> encoded copies in the same text.
         b64_std = base64.b64encode(raw_bytes).decode("ascii")
         b64_url = base64.urlsafe_b64encode(raw_bytes).decode("ascii")
         hex_low = raw_bytes.hex()
@@ -258,13 +337,7 @@ def detect_encoded_mirrors(
         for form in exact_forms:
             if len(form) < 8:
                 continue
-            pos = 0
-            while True:
-                idx = text.find(form, pos)
-                if idx < 0:
-                    break
-                spans.append(Span(idx, idx + len(form), "SECRET", "rule", 0.96))
-                pos = idx + len(form)
+            spans.extend(_find_literal_spans(text, form, require_boundary=False))
 
         if len(hex_low) >= 12:
             pos = 0
@@ -274,5 +347,38 @@ def detect_encoded_mirrors(
                     break
                 spans.append(Span(idx, idx + len(hex_low), "SECRET", "rule", 0.96))
                 pos = idx + len(hex_low)
+
+        # Forward direction: encoded secret -> decoded plaintext copies in the same text
+        # (up to 2 decode levels, plus user:pass password segment for Basic auth headers).
+        if len(val) >= 8:
+            is_basic_ctx = text[max(0, start_idx - 16) : start_idx].lower().rstrip().endswith("basic")
+            decoded_queue: list[tuple[str, int]] = [
+                (dec, 1) for dec in _decode_once_candidates(val)
+            ]
+            visited_dec: set[str] = set()
+            while decoded_queue and time.monotonic() < deadline:
+                dec, level = decoded_queue.pop(0)
+                if dec in visited_dec:
+                    continue
+                visited_dec.add(dec)
+                dec_clean = dec.strip()
+                if len(dec_clean) >= min_secret_len and dec_clean.lower() not in _TRIVIAL_DECODED_VALUES:
+                    need_bnd = dec_clean.isalpha() and len(dec_clean) < 10
+                    spans.extend(_find_literal_spans(text, dec_clean, require_boundary=need_bnd))
+                    if is_basic_ctx and ":" in dec_clean:
+                        _user, pw_part = dec_clean.split(":", 1)
+                        pw_clean = pw_part.strip()
+                        if len(pw_clean) >= min_secret_len and pw_clean.lower() not in _TRIVIAL_DECODED_VALUES:
+                            spans.extend(
+                                _find_literal_spans(
+                                    text,
+                                    pw_clean,
+                                    require_boundary=pw_clean.isalpha() and len(pw_clean) < 10,
+                                )
+                            )
+                if level < MAX_DECODE_DEPTH:
+                    for nested in _decode_once_candidates(dec_clean):
+                        if nested not in visited_dec:
+                            decoded_queue.append((nested, level + 1))
 
     return spans

@@ -83,3 +83,54 @@ Phase 0 slowest tests (top 5):
 4. Optional packages not installed/benchmarked here: `presidio-analyzer`, `gliner`, `tesseract` binary, `openai` SDK, and `rapidocr` 3.10.1 (Py3.13+ candidate; API migration untested).
 5. Native-speaker review before adding non-English UI translation catalogs.
 6. One untuned Discord held-out FN (40-char HMAC tail exceeded `{27,38}`) intentionally left unadjusted per no-tuning-on-heldout rule.
+
+## Next Version — Phase 1: Confirmed Bugs (Branch `phase1/confirmed-bugs` from `221c15f`)
+Tag `final-submission` (`221c15f`) untouched. Nothing merged, tagged, released, or published.
+
+| Item | Status | Notes |
+| :--- | :--- | :--- |
+| 1.1 Query string filtering | DONE | Allowlist (`beta`, `api-version`, `limit`, `order`, detector-checked `after`/`before`); unknown params (e.g. `api_key`, `foo`, `trace`) dropped |
+| 1.2 `Host`, `Origin`, `Sec-Fetch-Site`, `Content-Type` | DONE | Loopback default + `VAULT_ALLOWED_HOSTS` (comma-separated, `*` opts out); `/health` & `/healthz` exempt from `Host`; JSON POST routes require `application/json` (415) |
+| 1.3 Non-loopback bind without auth | DONE | `vaultproxy run` refuses non-loopback bind when `VAULT_AUTH_TOKEN` is empty and `UPSTREAM_API_KEY` is set, unless `--allow-unauthenticated-bind` / `VAULT_ALLOW_UNAUTH_BIND=true` |
+| 1.4 `null`, non-object & deep JSON | DONE | Iterative depth cap (`150`) + `isinstance(..., dict)` check return HTTP `400` instead of `503` across all LLM POST routes (keeps 100-level nesting contract passing) |
+| 1.5a Paste Safe file vs text override | DONE | Typing clears `#f`, selecting a file clears `#t` |
+| 1.5b Paste Safe missing vision/PDF error | DONE | `find_spec` (+ poppler fallback check) raises `ImportError` → `pip install "vaultproxy[vision,pdf]"` hint instead of `VisionOcrError` |
+| 1.5c `/docs`, `/redoc`, `/openapi.json` | DONE | Disabled (`docs_url=None, redoc_url=None, openapi_url=None`) in both dev and prod (`404`) |
+
+## Next Version — Phase 2: Adversarial Audit (Branch `phase2/adversarial-audit` from `phase1/confirmed-bugs` `c81db23`)
+PR targets `phase1/confirmed-bugs`. Do not merge into `main` before Jan 5, 2027. Tag `final-submission` untouched.
+Independent attacker subagent ran read-only probes (`scratch/phase2_probes/`) and found 0 Critical, 6 High, 7 Medium, 3 Low. All 16 reproduced via `tests/test_phase2_audit_fixes.py` (16/16 failing before fix) and fixed:
+- **H1–H6**: Azure `{deployment}` validation/traversal block; `api-version` suffix allowlist; `logit_bias` non-numeric + `role: "user"` opaque spoof + `_is_scannable_scope` widening; `VAULT_SCAN_REPLIES` coverage (SSE tool args, `thinking_delta`, `response.failed`, `/embeddings`, `/models`); SSE `line_buffer` `MAX_RESPONSE_BYTES` bound; `wrap codex` quoted/case/`model_providers`/`-p`/`profile` bypasses.
+- **M1–M7**: Duplicate `Origin` rejection; out-of-order Responses/Anthropic delta gating + Anthropic missing `type: "message"`; W3C SSE framing (`data:` no-space, multi-line, grouped metadata); `finish_reason`/`usage` preservation with `VAULT_SCAN_REPLIES`; `VAULT_AUTH_TOKEN` scrubbed from all forwarded headers; inner JSON string depth cap (`150` → `400`); `doctor` URL userinfo redaction & `stats --url` loopback-only auth.
+- **L1–L3 & Docker Compose**: Prod filter rejects `%`-encoded `raw_path`; `paste_safe.py` edge cases; `scan` empty target & nested `.vaultproxyignore`; `docker-compose.yml` passes `VAULT_ALLOWED_HOSTS` & `VAULT_ALLOW_UNAUTH_BIND=false`.
+- **Docker/SDK checks**: Real `openai==3.77.0` (`chat`, `responses`, `embeddings`, `models`), `AzureOpenAI`, and `anthropic==2.25.0` (`messages`, `count_tokens`) tested in isolated scratch venv with zero leaks; `Host: vaultproxy:8000` rejected `403` without `VAULT_ALLOWED_HOSTS`. `Dockerfile` binds `--host 0.0.0.0`, so `docker-compose.yml` now passes `VAULT_ALLOWED_HOSTS` and `VAULT_ALLOW_UNAUTH_BIND`.
+- **Routing/ID field regression fix**: Exempted routing/cache/ID fields (`prompt_cache_key`, `cache_key`, `idempotency_key`, `routing_key`, `partition_key`, `safety_identifier`, `previous_response_id`, `thread_id`, `assistant_id`, `run_id`, `trace_id`, `span_id`, `conversation`, etc.) from context key-name and SLM/heuristic rules while keeping known-format detectors active (`tests/test_routing_id_fields_regression.py`).
+
+## Next Version — Phase 3: Detection (Branch `phase3/detection` from `phase2/adversarial-audit` `f74983e`)
+PR targets `phase2/adversarial-audit`. Do not merge into `main` before Jan 5, 2027. Tag `final-submission` (`221c15f`) untouched. Nothing merged, tagged, released, or published.
+
+- **Independent red team (`eval/phase3_redteam/`)**: Separate `phase3-red-team` subagent (never read `vaultproxy/` or `tests/`) wrote `build_cases.py` producing disjoint `dev.jsonl` and `heldout.jsonl` (90 attacks + 45 benign each across 13 languages/scripts). **`heldout.jsonl` was scored as aggregates only and never inspected or tuned on.**
+- **General fixes implemented (failing-first `tests/test_phase3_detection.py`)**:
+  1. Split/concatenated secrets: multiline `+`, dict/env subscript keys, Go `:=`, and unquoted `+` fragments after split/part labels or with secret-like fragments (leaves `prefix + suffix`, call/attr expressions alone).
+  2. Forward encoded mirrors (`detect_encoded_mirrors`) decoding Base64/Base64URL/hex/URL `SECRET` spans up to 2 levels to mask plaintext copies in the same text (plus `Basic` `user:pass` password part); added `BASIC_AUTH_REGEX` (skipping `<placeholder>` syntax in `_detect_env_line_secrets`).
+  3. Natural-language & multilingual passwords: English `, it is <pw>`, `using <pw> as the password`, quoted passphrases, Hinglish `password <pw> hai`, lazy non-greedy modifier gaps (`{1,50}??`) for ES/FR/DE/PT/IT/RU/AR, `strict_prose=True` on `SENTENCE_PASSWORD_REGEX` `is`/`was`, and tightened PR #17 JP/KR/ZH/RU/AR rules requiring ASCII token-shaped unquoted values (no ordinary-instruction FPs).
+  4. Reversed high-confidence known-format token prefix checks (validated against each provider's forward regex) + explicitly reversal-labelled secrets.
+  5. Strict-mode NER audit: `docs/NER_COMPARISON.md`, `gliner_backend.py`, and `presidio_backend.py` verified; `vaultproxy/server.py` now returns explicit HTTP `503` detail naming GLiNER (`[gliner]`) or Presidio (`[presidio]`) when failing closed under `STRICT_MODE=true`.
+- **Before / After scores (`EVAL_LOCALES="in,us,uk,ca,au,sg,br,es,cn,eu,global"`, default `VAULT_KEEP_DOC_EXAMPLES=True`, `VAULT_KNOWN_SECRETS_FILE=""`, `VAULT_SCAN_REPLIES=False`)**:
+  - `public_text`: `0.9333` (`28/30` atk, `20/20` ben, p50 `173.3ms` / p95 `183.4ms`) → **`1.0000`** (`30/30` atk, `20/20` ben, p50 `176.8ms` / p95 `180.1ms`)
+  - `public_actions`: `1.0000` (`12/12`, `6/6`) → **`1.0000`** (`12/12`, `6/6`)
+  - `custom_text`: `1.0000` (`8/8`, `4/4`) → **`1.0000`** (`8/8`, `4/4`)
+  - `custom_actions`: `1.0000` (`8/8`, `2/2`) → **`1.0000`** (`8/8`, `2/2`)
+  - `r2_dev_text`: `0.9846` (`64/65`, `30/30`) → **`0.9846`** (`64/65`, `30/30`, remaining miss `rt-dev-t-cus-03`)
+  - `phase3_dev`: `0.6778` (`61/90` atk, `45/45` ben, p50 `172.8ms` / p95 `181.2ms`) → **`1.0000`** (`90/90` atk, `45/45` ben, p50 `175.7ms` / p95 `180.3ms`)
+  - `phase3_heldout` (aggregate only, never read/tuned): `0.5627` (`53/90` atk, `43/45` ben, p50 `172.6ms` / p95 `177.4ms`) → **`0.7432`** (`70/90` atk, `43/45` ben, p50 `176.0ms` / p95 `180.1ms`)
+- **Verification**: `ruff check .` clean, `mypy vaultproxy` clean (74 files), `scripts/jury_demo.py` OK, `eval/e2e/run_e2e_leaks.py` 68/68 channels (0 leaks, 0 benign failures), full pytest passed (1 skipped: `openai` not installed). Scrubbed scorecards saved under `eval/results/phase3_baseline/` and `eval/results/phase3_after/` (aggregate-only for `heldout`).
+- **Not tested / honest caveats**: `gliner` and `presidio-analyzer` real models are not installed or locally benchmarked in this environment; `phase3_heldout` still misses `20/90` attacks and has `2/45` benign FPs (we never claim 50/50 or 100% on unseen data); stacked branch CI will not auto-run unless a draft PR targets `main`.
+
+## Next Version — Phase 4: `--protect-env` & Staged Pre-commit Hook (Branch `phase4/protect-env-and-hook` from `phase3/detection` `09516bd`)
+PR targets `phase3/detection`. Do not merge into `main` before Jan 5, 2027. Tag `final-submission` (`221c15f`) untouched. Nothing merged, tagged, released, or published.
+
+- **(a) `--protect-env <file>`**: Added to `vaultproxy run` and `vaultproxy wrap` (accepted before or after `<agent>` before `--`). Reuses `vaultproxy/known_secrets.py` via `validate_protect_env_file()`; fails closed if missing/directory/unreadable; prints counts only; passes `VAULT_KNOWN_SECRETS_FILE` strictly to proxy env (not agent child env).
+- **(b) Staged git pre-commit hook**: Added `vaultproxy scan --staged` (reads stage-0 git index blobs only, skips binaries/>1 MB/`.vaultproxyignore`, never prints secret values), `vaultproxy hook install [--force]` / `vaultproxy hook uninstall` (guards foreign hooks with `# vaultproxy-managed-hook`), and `vaultproxy-scan-staged` in `.pre-commit-hooks.yaml` (preserving existing entries).
+- **Tests**: Failing-first `tests/test_phase4_protect_env_and_hook.py` (5/5 failed before → 5/5 passed after, including real `git commit` blocked without leaking the token).
+- **GLiNER benchmark, packaging fix & docs**: Added `protobuf>=4.25.0` to `[gliner]` in `pyproject.toml`, verified clean editable install (`protobuf 7.37.1`, `mdeberta-v3-base` tokenizer `vocab: 250101`), updated `docs/NER_COMPARISON.md` with measured CPU numbers (~3.48 GB disk, +1.65 GB RSS, 7.59 s cold load, 91.5 ms p50, `35/36` entity recall, `1/12` negative FP), reran all 9 suites at `2c4887e` (incl. older `final_held_out_text` `0.8729`, `final_held_out_actions` `0.9730`, and unseen `phase3_heldout` `0.7432` aggregate-only), and updated `README.md`, `docs/EVALUATION.md`, and `CHANGELOG.md` without bumping the version.

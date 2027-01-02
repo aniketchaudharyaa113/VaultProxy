@@ -106,7 +106,8 @@ def test_other_routes_forward_query_string_and_preserve_upstream_errors() -> Non
             json={"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]},
         )
         assert r2.status_code == 429
-        assert str(captured[-1].url) == "https://api.openai.com/v1/chat/completions?foo=bar"
+        # Unknown query params are dropped (Phase 1 fix: prevents leaking query secrets upstream).
+        assert str(captured[-1].url) == "https://api.openai.com/v1/chat/completions"
 
         r3 = client.post(
             "/v1/responses?api-version=2025",
@@ -120,4 +121,4 @@ def test_other_routes_forward_query_string_and_preserve_upstream_errors() -> Non
             json={"model": "text-embedding-3-small", "input": "hello"},
         )
         assert r4.status_code == 429
-        assert str(captured[-1].url) == "https://api.openai.com/v1/embeddings?trace=1"
+        assert str(captured[-1].url) == "https://api.openai.com/v1/embeddings"

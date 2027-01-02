@@ -85,6 +85,19 @@ def _validate_codex_wrap(
                 "overrides the built-in 'openai' provider, so traffic would bypass VaultProxy. "
                 "(Fix: set model_provider='openai' or configure your custom provider's base_url to VaultProxy.)"
             )
+        profile_name = data.get("profile")
+        if isinstance(profile_name, str) and profile_name:
+            profiles = data.get("profiles")
+            if isinstance(profiles, dict):
+                active_profile = profiles.get(profile_name)
+                if isinstance(active_profile, dict):
+                    prof_provider = active_profile.get("model_provider")
+                    if prof_provider is not None and prof_provider != "openai":
+                        return (
+                            f"Codex active profile {profile_name!r} sets model_provider={prof_provider!r}; "
+                            "refusing to launch Codex unprotected. "
+                            "(Fix: set model_provider='openai' or remove the profile override.)"
+                        )
 
     blocked_flags = {"--oss", "--local-provider", "--remote", "--profile", "-p"}
     i = 0
@@ -93,7 +106,7 @@ def _validate_codex_wrap(
         if arg == "--":
             break
         flag_name = arg.split("=", 1)[0]
-        if flag_name in blocked_flags:
+        if flag_name in blocked_flags or (arg.startswith("-p") and len(arg) > 2 and not arg.startswith("--")):
             return (
                 f"Refusing to wrap Codex with '{flag_name}': it can bypass -c openai_base_url "
                 "and send traffic outside VaultProxy. "
@@ -109,10 +122,17 @@ def _validate_codex_wrap(
         else:
             override = ""
         if override and "=" in override:
-            key = override.split("=", 1)[0].strip()
-            if key in ("openai_base_url", "model_provider") or key.startswith("model_providers."):
+            raw_key = override.split("=", 1)[0].strip()
+            norm_key = ".".join(
+                seg.strip().strip('"').strip("'").lower() for seg in raw_key.split(".")
+            )
+            if (
+                norm_key in ("openai_base_url", "model_provider", "model_providers", "profile")
+                or norm_key.startswith("model_providers.")
+                or norm_key.startswith("profiles.")
+            ):
                 return (
-                    f"Refusing to wrap Codex with override '{key}': it conflicts with VaultProxy routing. "
+                    f"Refusing to wrap Codex with override '{raw_key}': it conflicts with VaultProxy routing. "
                     "(Fix: remove that -c/--config override so VaultProxy controls routing.)"
                 )
         i += 1
@@ -179,6 +199,7 @@ def run_wrapped_agent(
     port: int = 0,
     upstream: str | None = None,
     strict: bool = False,
+    protect_env: str | None = None,
     command_override: str | None = None,
 ) -> int:
     """Start a local VaultProxy, run ``agent`` with process-scoped base URL, and clean up."""
@@ -190,6 +211,29 @@ def run_wrapped_agent(
             file=sys.stderr,
         )
         return 2
+
+    resolved_protect_env: str | None = None
+    if protect_env is not None:
+        from vaultproxy.config import settings
+        from vaultproxy.known_secrets import validate_protect_env_file
+
+        resolved_env, env_count, env_err = validate_protect_env_file(protect_env)
+        if env_err is not None or resolved_env is None:
+            print(f"[FAIL] {env_err}", file=sys.stderr)
+            return 1
+        resolved_protect_env = resolved_env
+        if env_count == 0:
+            print(
+                f"[WARN] --protect-env loaded 0 eligible secret(s) from {protect_env} "
+                f"(check VAULT_KNOWN_SECRETS_MIN_LEN={settings.VAULT_KNOWN_SECRETS_MIN_LEN}).",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"[INFO] Protecting {env_count} value(s) in memory from {protect_env} "
+                "(never logged or persisted).",
+                file=sys.stderr,
+            )
 
     executable = command_override or spec.binary
     resolved = shutil.which(executable)
@@ -219,6 +263,8 @@ def run_wrapped_agent(
         proxy_env["PASS_THROUGH_CLIENT_AUTH"] = "true"
     if strict:
         proxy_env["STRICT_MODE"] = "true"
+    if resolved_protect_env is not None:
+        proxy_env["VAULT_KNOWN_SECRETS_FILE"] = resolved_protect_env
 
     proxy_cmd = [
         sys.executable,

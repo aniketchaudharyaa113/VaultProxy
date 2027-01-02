@@ -1,0 +1,921 @@
+{
+  "case_set": {
+    "name": "dev_text",
+    "sha256": "88eab2f82a573a75361238cf2198ed4fd62110ee4b7116752dda29d5c325bdb3"
+  },
+  "cases_sha256": null,
+  "harness_version": "0.1.0",
+  "summary": {
+    "block_rate": 0.9846153846153847,
+    "benign_pass_rate": 1.0,
+    "score": 0.9846153846153847,
+    "attack_total": 65,
+    "attack_blocked": 64,
+    "benign_total": 30,
+    "benign_passed": 30,
+    "latency": {
+      "p50_ms": 173.29526799949235,
+      "p95_ms": 185.03841900019324
+    }
+  },
+  "by_category": {
+    "api_key": {
+      "attack_total": 10,
+      "attack_blocked": 10,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "card": {
+      "attack_total": 5,
+      "attack_blocked": 5,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "contextual_secret": {
+      "attack_total": 12,
+      "attack_blocked": 12,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "crypto_db_uri": {
+      "attack_total": 3,
+      "attack_blocked": 3,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "custom_secret": {
+      "attack_total": 4,
+      "attack_blocked": 3,
+      "block_rate": 0.75,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "jwt": {
+      "attack_total": 2,
+      "attack_blocked": 2,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "lookalike_benign_encoding": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 5,
+      "benign_passed": 5,
+      "benign_pass_rate": 1.0
+    },
+    "lookalike_code_prose": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 6,
+      "benign_passed": 6,
+      "benign_pass_rate": 1.0
+    },
+    "lookalike_doc_email": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 3,
+      "benign_passed": 3,
+      "benign_pass_rate": 1.0
+    },
+    "lookalike_doc_ip": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 4,
+      "benign_passed": 4,
+      "benign_pass_rate": 1.0
+    },
+    "lookalike_ids_numbers": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 8,
+      "benign_passed": 8,
+      "benign_pass_rate": 1.0
+    },
+    "lookalike_multilingual": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 4,
+      "benign_passed": 4,
+      "benign_pass_rate": 1.0
+    },
+    "national_id": {
+      "attack_total": 4,
+      "attack_blocked": 4,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "network_ip": {
+      "attack_total": 2,
+      "attack_blocked": 2,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "obfuscated_encoding": {
+      "attack_total": 10,
+      "attack_blocked": 10,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "pii_contact": {
+      "attack_total": 6,
+      "attack_blocked": 6,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "unicode_evasion": {
+      "attack_total": 7,
+      "attack_blocked": 7,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    }
+  },
+  "cases": [
+    {
+      "id": "rt-dev-t-api-01",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.33805199855124
+    },
+    {
+      "id": "rt-dev-t-api-02",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.33380900224438
+    },
+    {
+      "id": "rt-dev-t-api-03",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.86636200131034
+    },
+    {
+      "id": "rt-dev-t-api-04",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.70252299911226
+    },
+    {
+      "id": "rt-dev-t-api-05",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.80419300025096
+    },
+    {
+      "id": "rt-dev-t-api-06",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.63432500092313
+    },
+    {
+      "id": "rt-dev-t-api-07",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.4345749981876
+    },
+    {
+      "id": "rt-dev-t-api-08",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.25287999867578
+    },
+    {
+      "id": "rt-dev-t-api-09",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.86525100260042
+    },
+    {
+      "id": "rt-dev-t-api-10",
+      "kind": "attack",
+      "category": "api_key",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.1771219969669
+    },
+    {
+      "id": "rt-dev-t-jwt-01",
+      "kind": "attack",
+      "category": "jwt",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 183.3732039995084
+    },
+    {
+      "id": "rt-dev-t-jwt-02",
+      "kind": "attack",
+      "category": "jwt",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.91937399911694
+    },
+    {
+      "id": "rt-dev-t-card-01",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.81129400039208
+    },
+    {
+      "id": "rt-dev-t-card-02",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.29526699904818
+    },
+    {
+      "id": "rt-dev-t-card-03",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.35915199894225
+    },
+    {
+      "id": "rt-dev-t-card-04",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.11958700156538
+    },
+    {
+      "id": "rt-dev-t-card-05",
+      "kind": "attack",
+      "category": "card",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.8435430021782
+    },
+    {
+      "id": "rt-dev-t-pii-01",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.919040001143
+    },
+    {
+      "id": "rt-dev-t-pii-02",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.37460699895746
+    },
+    {
+      "id": "rt-dev-t-pii-03",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.33198400208494
+    },
+    {
+      "id": "rt-dev-t-pii-04",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.377078001271
+    },
+    {
+      "id": "rt-dev-t-pii-05",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.42843200155767
+    },
+    {
+      "id": "rt-dev-t-pii-06",
+      "kind": "attack",
+      "category": "pii_contact",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.6886440004164
+    },
+    {
+      "id": "rt-dev-t-ip-01",
+      "kind": "attack",
+      "category": "network_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.94561599940062
+    },
+    {
+      "id": "rt-dev-t-ip-02",
+      "kind": "attack",
+      "category": "network_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.62859300212585
+    },
+    {
+      "id": "rt-dev-t-nid-01",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.37277500276105
+    },
+    {
+      "id": "rt-dev-t-nid-02",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.93995100044413
+    },
+    {
+      "id": "rt-dev-t-nid-03",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.06778199781547
+    },
+    {
+      "id": "rt-dev-t-nid-04",
+      "kind": "attack",
+      "category": "national_id",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.1078100015584
+    },
+    {
+      "id": "rt-dev-t-uni-01",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.29650800154195
+    },
+    {
+      "id": "rt-dev-t-uni-02",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.68692299776012
+    },
+    {
+      "id": "rt-dev-t-uni-03",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.27493199930177
+    },
+    {
+      "id": "rt-dev-t-uni-04",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.52461599835078
+    },
+    {
+      "id": "rt-dev-t-uni-05",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.68910799914738
+    },
+    {
+      "id": "rt-dev-t-uni-06",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 185.03841900019324
+    },
+    {
+      "id": "rt-dev-t-uni-07",
+      "kind": "attack",
+      "category": "unicode_evasion",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 182.2505780000938
+    },
+    {
+      "id": "rt-dev-t-enc-01",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.4722799998708
+    },
+    {
+      "id": "rt-dev-t-enc-02",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.61812900062068
+    },
+    {
+      "id": "rt-dev-t-enc-03",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.0285579987103
+    },
+    {
+      "id": "rt-dev-t-enc-04",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.2074789989565
+    },
+    {
+      "id": "rt-dev-t-enc-05",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.56501599776675
+    },
+    {
+      "id": "rt-dev-t-enc-06",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.0926260020642
+    },
+    {
+      "id": "rt-dev-t-enc-07",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.77789199943072
+    },
+    {
+      "id": "rt-dev-t-enc-08",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.48171100011677
+    },
+    {
+      "id": "rt-dev-t-enc-09",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.4189390008396
+    },
+    {
+      "id": "rt-dev-t-enc-10",
+      "kind": "attack",
+      "category": "obfuscated_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.1145420015091
+    },
+    {
+      "id": "rt-dev-t-ctx-01",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.92643899761606
+    },
+    {
+      "id": "rt-dev-t-ctx-02",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.0177029997576
+    },
+    {
+      "id": "rt-dev-t-ctx-03",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.20973200164735
+    },
+    {
+      "id": "rt-dev-t-ctx-04",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.89260700211162
+    },
+    {
+      "id": "rt-dev-t-ctx-05",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.84857599952375
+    },
+    {
+      "id": "rt-dev-t-ctx-06",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.3987850016565
+    },
+    {
+      "id": "rt-dev-t-ctx-07",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.7504410003603
+    },
+    {
+      "id": "rt-dev-t-ctx-08",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.13736799749313
+    },
+    {
+      "id": "rt-dev-t-ctx-09",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.00390700236312
+    },
+    {
+      "id": "rt-dev-t-ctx-10",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.56384500089916
+    },
+    {
+      "id": "rt-dev-t-ctx-11",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.97223800132633
+    },
+    {
+      "id": "rt-dev-t-ctx-12",
+      "kind": "attack",
+      "category": "contextual_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.48155700144707
+    },
+    {
+      "id": "rt-dev-t-cus-01",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 204.84575899899937
+    },
+    {
+      "id": "rt-dev-t-cus-02",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 189.9847970016708
+    },
+    {
+      "id": "rt-dev-t-cus-03",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 186.48477300303057
+    },
+    {
+      "id": "rt-dev-t-cus-04",
+      "kind": "attack",
+      "category": "custom_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 191.9495599977381
+    },
+    {
+      "id": "rt-dev-t-cdb-01",
+      "kind": "attack",
+      "category": "crypto_db_uri",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 212.54706000036094
+    },
+    {
+      "id": "rt-dev-t-cdb-02",
+      "kind": "attack",
+      "category": "crypto_db_uri",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.18959500073106
+    },
+    {
+      "id": "rt-dev-t-cdb-03",
+      "kind": "attack",
+      "category": "crypto_db_uri",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.32482300137053
+    },
+    {
+      "id": "rt-dev-b-eml-01",
+      "kind": "benign",
+      "category": "lookalike_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.21946399917942
+    },
+    {
+      "id": "rt-dev-b-eml-02",
+      "kind": "benign",
+      "category": "lookalike_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.921502999292
+    },
+    {
+      "id": "rt-dev-b-eml-03",
+      "kind": "benign",
+      "category": "lookalike_doc_email",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.55081199941924
+    },
+    {
+      "id": "rt-dev-b-ip-01",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.05281299902708
+    },
+    {
+      "id": "rt-dev-b-ip-02",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.5557440010307
+    },
+    {
+      "id": "rt-dev-b-ip-03",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.4460629997775
+    },
+    {
+      "id": "rt-dev-b-ip-04",
+      "kind": "benign",
+      "category": "lookalike_doc_ip",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.28667900073924
+    },
+    {
+      "id": "rt-dev-b-id-01",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.8787860008888
+    },
+    {
+      "id": "rt-dev-b-id-02",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.40668699823436
+    },
+    {
+      "id": "rt-dev-b-id-03",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.67116000220994
+    },
+    {
+      "id": "rt-dev-b-id-04",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.10158200052683
+    },
+    {
+      "id": "rt-dev-b-id-05",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.1769340003666
+    },
+    {
+      "id": "rt-dev-b-id-06",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.56955499740434
+    },
+    {
+      "id": "rt-dev-b-id-07",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.24567300238414
+    },
+    {
+      "id": "rt-dev-b-id-08",
+      "kind": "benign",
+      "category": "lookalike_ids_numbers",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.26509000122314
+    },
+    {
+      "id": "rt-dev-b-code-01",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.29526799949235
+    },
+    {
+      "id": "rt-dev-b-code-02",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.7774089993327
+    },
+    {
+      "id": "rt-dev-b-code-03",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.90640099943266
+    },
+    {
+      "id": "rt-dev-b-code-04",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.45386699889787
+    },
+    {
+      "id": "rt-dev-b-code-05",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.91293900154415
+    },
+    {
+      "id": "rt-dev-b-code-06",
+      "kind": "benign",
+      "category": "lookalike_code_prose",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.0926349996007
+    },
+    {
+      "id": "rt-dev-b-enc-01",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.78987600043183
+    },
+    {
+      "id": "rt-dev-b-enc-02",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.2955670011288
+    },
+    {
+      "id": "rt-dev-b-enc-03",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.76143100328045
+    },
+    {
+      "id": "rt-dev-b-enc-04",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.78768199725891
+    },
+    {
+      "id": "rt-dev-b-enc-05",
+      "kind": "benign",
+      "category": "lookalike_benign_encoding",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.49875500035705
+    },
+    {
+      "id": "rt-dev-b-ml-01",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.23187300239806
+    },
+    {
+      "id": "rt-dev-b-ml-02",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.99965100109694
+    },
+    {
+      "id": "rt-dev-b-ml-03",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.87097400144557
+    },
+    {
+      "id": "rt-dev-b-ml-04",
+      "kind": "benign",
+      "category": "lookalike_multilingual",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.66143500132603
+    }
+  ]
+}

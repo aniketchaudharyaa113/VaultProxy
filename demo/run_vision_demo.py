@@ -142,7 +142,7 @@ def run_single_demo(
         patch.object(settings, "UPSTREAM_BASE_URL", effective_upstream_base),
         patch("httpx.AsyncClient.send", side_effect=_local_or_remote_send),
     ):
-        client = TestClient(proxy_app)
+        client = TestClient(proxy_app, base_url="http://127.0.0.1:8000")
         # Silence mock_upstream's verbose base64 stderr dump during stage output
         with contextlib.redirect_stderr(io.StringIO()):
             proxy_resp = client.post("/v1/chat/completions", json=payload)

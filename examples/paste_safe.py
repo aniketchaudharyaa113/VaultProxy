@@ -6,7 +6,10 @@
 """
 import asyncio
 import base64
+import importlib.util
 import json
+import select
+import shutil
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from vaultproxy import mask, restore
@@ -39,6 +42,8 @@ const call=async(path,body)=>{const r=await fetch(path,{method:'POST',headers:{'
  const j=await r.json();if(!r.ok)throw new Error(j.error);return j};
 const clear=()=>{$('out').value='';$('imgs').replaceChildren()};
 const read=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=no;r.readAsDataURL(f)});
+$('t').oninput=()=>{if($('t').value)$('f').value=''};
+$('f').onchange=()=>{if($('f').files.length)$('t').value=''};
 $('hide').onclick=async()=>{clear();$('msg').textContent='Working...';try{
  const f=$('f').files[0];
  const j=await call('/hide',f?{name:f.name,data:await read(f)}:{text:$('t').value});
@@ -54,11 +59,18 @@ $('forget').onclick=async()=>{await call('/forget',{});clear();['t','f','r','ori
 
 def hide(req):
     images, texts = [], []
-    if "data" not in req:
+    if req.get("data") is None:
         texts.append(mask(req["text"], vault=vault, locales="all")[0])
     else:
-        raw, name = base64.b64decode(req["data"]), req["name"].lower()
+        raw, name = base64.b64decode(req["data"], validate=True), req["name"].lower()
         if name.endswith(".pdf"):
+            has_py_pdf = all(
+                importlib.util.find_spec(pkg) is not None
+                for pkg in ("PIL", "rapidocr_onnxruntime", "pypdf", "pypdfium2")
+            )
+            has_poppler = bool(shutil.which("pdftotext") and shutil.which("pdftoppm"))
+            if not (has_py_pdf or (has_poppler and importlib.util.find_spec("PIL") and importlib.util.find_spec("rapidocr_onnxruntime"))):
+                raise ImportError("missing pdf/vision extras")
             from vaultproxy.vision.pdf import process_pdf_bytes_async
 
             parts, degraded, _ = asyncio.run(process_pdf_bytes_async(raw, vault, strict_mode=True))
@@ -70,6 +82,8 @@ def hide(req):
                 else:
                     images.append(part["image_url"]["url"])
         elif name.endswith((".png", ".jpg", ".jpeg", ".webp")):
+            if not (importlib.util.find_spec("PIL") and importlib.util.find_spec("rapidocr_onnxruntime")):
+                raise ImportError("missing vision extras")
             from vaultproxy.api import mask_image
 
             png, _, result = mask_image(raw, vault=vault, strict_mode=True)
@@ -103,23 +117,50 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send(404, b"{}")
 
+    def _drain_ready(self):
+        # Drain already-arrived bytes without blocking so Windows does not RST on close.
+        remaining = MAX_BODY
+        try:
+            while remaining > 0:
+                ready, _, _ = select.select([self.connection], [], [], 0.0)
+                if not ready:
+                    break
+                chunk = self.connection.recv(min(65536, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+
     def do_POST(self):
         global vault
         # The custom header means another website cannot call this without a CORS preflight.
-        if not self.local() or self.headers.get("X-Paste-Safe") != "1":
+        origin = self.headers.get("Origin")
+        host = self.headers.get("Host", "")
+        origin_ok = origin is None or origin in (f"http://{host}", f"https://{host}")
+        if not self.local() or not origin_ok or self.headers.get("X-Paste-Safe") != "1":
             # Read the body first: closing with unread data aborts the connection on Windows.
             length = self.headers.get("Content-Length", "")
-            if length.isdigit():
+            if length.isascii() and length.isdigit():
                 self.rfile.read(min(int(length), MAX_BODY))
+            else:
+                self._drain_ready()
             return self.send(403, b'{"error":"forbidden"}')
         try:
+            cl_values = self.headers.get_all("Content-Length") or []
+            if len(cl_values) > 1:
+                self._drain_ready()
+                raise ValueError("invalid Content-Length")
             try:
-                size = int(self.headers.get("Content-Length", 0))
+                size = int(cl_values[0]) if cl_values else 0
             except ValueError:
+                self._drain_ready()
                 raise ValueError("invalid Content-Length") from None
             if size < 0:
+                self._drain_ready()
                 raise ValueError("invalid Content-Length")
             if size > MAX_BODY:
+                self._drain_ready()
                 raise ValueError("file too large (about 10 MB max)")
             req = json.loads(self.rfile.read(size))
             if self.path == "/hide":
