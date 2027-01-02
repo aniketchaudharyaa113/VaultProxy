@@ -171,8 +171,10 @@ def test_scan_staged_checks_only_index_and_never_prints_secrets(
     assert "config.txt" in parsed["findings"]
     assert parsed["findings"]["config.txt"]["SECRET"] >= 1
 
-    # Case 3: .vaultproxyignore skips ignored staged path.
+    # Case 3: staged .vaultproxyignore skips ignored staged path.
+    # (Unstaged worktree .vaultproxyignore must NOT suppress staged scan; tested in test_round5_fixes.py.)
     (repo / ".vaultproxyignore").write_text("config.txt\n", encoding="utf-8")
+    _git(repo, "add", ".vaultproxyignore")
     clean_file.write_text("ordinary documentation\n", encoding="utf-8")
     _git(repo, "add", "notes.md")
     rc = main(["scan", "--staged", "--fail-on-secrets", "--json"])
@@ -181,6 +183,7 @@ def test_scan_staged_checks_only_index_and_never_prints_secrets(
     assert jdata["files_with_findings"] == 0
 
     # Case 4: unusual extensionless staged file with secret is still scanned.
+    _git(repo, "rm", "--cached", "-f", ".vaultproxyignore")
     (repo / ".vaultproxyignore").unlink()
     extless = repo / "credentials_blob"
     extless.write_text(f"API_TOKEN={gh_tok}\n", encoding="utf-8")
@@ -192,16 +195,19 @@ def test_scan_staged_checks_only_index_and_never_prints_secrets(
     assert "credentials_blob" in out2.out
     assert gh_tok not in out2.out
 
-    # Case 5: binary staged file is skipped cleanly.
+    # Case 5: binary staged file fails closed by default (Task 1); passes only with --allow-unscanned.
     bin_file = repo / "blob.dat"
     bin_file.write_bytes(b"\x00\x01\x02" + gh_tok.encode("ascii"))
     _git(repo, "rm", "--cached", "-f", "credentials_blob")
     _git(repo, "add", "blob.dat")
     rc = main(["scan", "--staged", "--fail-on-secrets", "--json"])
     jbin = json.loads(capsys.readouterr().out)
-    assert rc == 0
-    assert jbin["files_with_findings"] == 0
-    assert any(s["reason"] == "binary" for s in jbin["skipped_files"])
+    assert rc == 1
+    assert any(s["reason"] == "binary" for s in jbin["unscanned_files"])
+    rc_override = main(["scan", "--staged", "--fail-on-secrets", "--allow-unscanned", "--json"])
+    jbin_ov = json.loads(capsys.readouterr().out)
+    assert rc_override == 0
+    assert any(s["reason"] == "binary" for s in jbin_ov["skipped_files"])
 
 
 def test_hook_install_blocks_secret_commit_and_uninstall_respects_foreign_hook(

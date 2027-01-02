@@ -7,8 +7,10 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import tomllib
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -78,6 +80,19 @@ def _validate_codex_wrap(
                 "refusing to launch Codex unprotected. "
                 "(Fix: repair or move config.toml, or point CODEX_HOME at a clean directory.)"
             )
+        if data.get("openai_base_url") is not None:
+            return (
+                "Codex config sets openai_base_url explicitly; refusing to launch Codex with conflicting routing. "
+                "(Fix: remove openai_base_url from config.toml so VaultProxy controls it.)"
+            )
+        model_providers = data.get("model_providers")
+        if isinstance(model_providers, dict):
+            openai_cfg = model_providers.get("openai")
+            if isinstance(openai_cfg, dict) and openai_cfg.get("base_url") is not None:
+                return (
+                    "Codex config sets model_providers.openai.base_url; refusing to launch Codex unprotected. "
+                    "(Fix: remove the base_url override from config.toml.)"
+                )
         provider = data.get("model_provider")
         if provider is not None and provider != "openai":
             return (
@@ -99,7 +114,7 @@ def _validate_codex_wrap(
                             "(Fix: set model_provider='openai' or remove the profile override.)"
                         )
 
-    blocked_flags = {"--oss", "--local-provider", "--remote", "--profile", "-p"}
+    blocked_flags = {"--oss", "--local-provider", "--remote", "--profile", "-p", "--config-file"}
     i = 0
     while i < len(agent_args):
         arg = agent_args[i]
@@ -123,18 +138,33 @@ def _validate_codex_wrap(
             override = ""
         if override and "=" in override:
             raw_key = override.split("=", 1)[0].strip()
-            norm_key = ".".join(
-                seg.strip().strip('"').strip("'").lower() for seg in raw_key.split(".")
-            )
-            if (
-                norm_key in ("openai_base_url", "model_provider", "model_providers", "profile")
-                or norm_key.startswith("model_providers.")
-                or norm_key.startswith("profiles.")
-            ):
+            try:
+                parsed_override = tomllib.loads(f"{raw_key} = true\n")
+                flat_keys: list[str] = []
+
+                def _collect_keys(d: dict[str, object], target: list[str], prefix: str = "") -> None:
+                    for k, v in d.items():
+                        full = f"{prefix}.{k.lower()}" if prefix else k.lower()
+                        target.append(full)
+                        if isinstance(v, dict):
+                            _collect_keys(v, target, full)
+
+                _collect_keys(parsed_override, flat_keys)
+            except tomllib.TOMLDecodeError:
                 return (
-                    f"Refusing to wrap Codex with override '{raw_key}': it conflicts with VaultProxy routing. "
+                    f"Refusing to wrap Codex with unparseable override '{raw_key}'. "
                     "(Fix: remove that -c/--config override so VaultProxy controls routing.)"
                 )
+            for norm_key in flat_keys:
+                if (
+                    norm_key in ("openai_base_url", "model_provider", "model_providers", "profile")
+                    or norm_key.startswith("model_providers.")
+                    or norm_key.startswith("profiles.")
+                ):
+                    return (
+                        f"Refusing to wrap Codex with override '{raw_key}': it conflicts with VaultProxy routing. "
+                        "(Fix: remove that -c/--config override so VaultProxy controls routing.)"
+                    )
         i += 1
     return None
 
@@ -287,14 +317,23 @@ def run_wrapped_agent(
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
     )
+    stderr_tail: deque[str] = deque(maxlen=64)
+
+    def _drain_stderr() -> None:
+        if proxy_proc.stderr is None:
+            return
+        try:
+            for raw_line in proxy_proc.stderr:
+                stderr_tail.append(raw_line.decode("utf-8", errors="replace"))
+        except OSError:
+            pass
+
+    drain_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    drain_thread.start()
     try:
         if not _wait_for_health(host, chosen_port, proxy_proc):
-            err_tail = ""
-            if proxy_proc.stderr is not None:
-                try:
-                    err_tail = proxy_proc.stderr.read().decode("utf-8", errors="replace").strip()[-400:]
-                except OSError:
-                    pass
+            drain_thread.join(timeout=1.0)
+            err_tail = "".join(stderr_tail).strip()[-400:]
             print(
                 f"[FAIL] VaultProxy failed to start on {host}:{chosen_port}. "
                 f"(Fix: run `vaultproxy doctor --port {chosen_port}` to diagnose. {err_tail})",
@@ -310,6 +349,7 @@ def run_wrapped_agent(
         )
 
         child_env = os.environ.copy()
+        child_env.pop("VAULT_KNOWN_SECRETS_FILE", None)
         child_env[spec.base_url_env] = proxy_base
 
         cmd = build_agent_command(spec, resolved, proxy_base, agent_args)

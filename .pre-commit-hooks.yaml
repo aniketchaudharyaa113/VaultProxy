@@ -10,7 +10,7 @@
 - id: vaultproxy-scan
   name: VaultProxy Sensitive Data & Secret Scanner
   description: Scan files for secrets, credentials, and PII leaks before commit
-  entry: vaultproxy scan --fail-on-secrets
+  entry: vaultproxy scan --fail-on-secrets --
   language: python
   types: [text]
   stages: [pre-commit]

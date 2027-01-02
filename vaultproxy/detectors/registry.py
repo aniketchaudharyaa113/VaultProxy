@@ -16,6 +16,7 @@ from vaultproxy.detectors.email import is_generic_doc_email
 from vaultproxy.detectors.encoded import (
     detect_encoded_mirrors,
     detect_encoded_secrets,
+    detect_structural_encoded_pairs,
 )
 from vaultproxy.detectors.normalize import (
     collapse_spaced_chars,
@@ -234,6 +235,7 @@ def run_rule_detectors(text: str, *, locales: str | None = None) -> list[Span]:
                         raw_spans.append(mapped_sp)
 
     raw_spans.extend(detect_encoded_mirrors(normalized_text, raw_spans))
+    raw_spans.extend(detect_structural_encoded_pairs(normalized_text))
 
     if settings.VAULT_KNOWN_SECRETS_FILE:
         raw_spans.extend(detect_known_secrets(normalized_text))

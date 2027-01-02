@@ -1,0 +1,302 @@
+"""Round 5 failing-first tests: fail-closed chunked staged scan, high-risk hook
+policy, PR #17 curl/CDATA ports, structural split & paired Base64/hex/URL
+detection, and critical/high CLI/hook/scan reviewer findings.
+
+All synthetic tokens are assembled via string concatenation.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from vaultproxy.api import mask
+from vaultproxy.cli import main
+from vaultproxy.config import reload_settings, settings
+from vaultproxy.known_secrets import (
+    clear_known_secrets_cache,
+    detect_known_secrets,
+    load_known_secrets,
+    validate_protect_env_file,
+)
+from vaultproxy.masking import MaskingEngine
+from vaultproxy.vault import RequestVault
+
+LOC = "in,us,uk,ca,au,sg,br,es,cn,eu,global"
+
+
+def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env["GIT_AUTHOR_NAME"] = "Test"
+    env["GIT_AUTHOR_EMAIL"] = "test@example.com"
+    env["GIT_COMMITTER_NAME"] = "Test"
+    env["GIT_COMMITTER_EMAIL"] = "test@example.com"
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=check,
+    )
+
+
+def _init_repo(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    _git(path, "init")
+    _git(path, "config", "core.autocrlf", "false")
+    return path
+
+
+def test_staged_scan_chunks_large_text_and_fails_closed_on_binary(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    monkeypatch.chdir(repo)
+    tok = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"
+
+    # Large file (> 1 MB) with secret near the end AND secret spanning a 256 KB boundary
+    big = repo / "dump.txt"
+    prefix = ("# clean log line\n" * 70_000)  # > 1.1 MB
+    big.write_text(prefix + f"\nAPI_KEY={tok}\n", encoding="utf-8")
+    _git(repo, "add", "dump.txt")
+    rc = main(["scan", "--staged", "--fail-on-secrets", "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert rc == 1
+    assert data["files_scanned"] == 1
+    assert "dump.txt" in data["blocking_findings"]
+    assert tok not in json.dumps(data)
+
+    # Secret crossing 262144-byte chunk boundary
+    _git(repo, "rm", "--cached", "-f", "dump.txt")
+    pad_len = 262_144 - 8
+    cross = repo / "cross.txt"
+    cross.write_text("x" * (pad_len - 1) + " " + tok + "\n" + "y" * 2000, encoding="utf-8")
+    _git(repo, "add", "cross.txt")
+    rc = main(["scan", "--staged", "--fail-on-secrets", "--json"])
+    cdata = json.loads(capsys.readouterr().out)
+    assert rc == 1
+    assert cdata["blocking_findings"]["cross.txt"]["SECRET"] == 1
+
+    # Binary file blocks by default unless --allow-unscanned is passed
+    _git(repo, "rm", "--cached", "-f", "cross.txt")
+    binf = repo / "blob.bin"
+    binf.write_bytes(b"\x00\x01\x02" + tok.encode("ascii"))
+    _git(repo, "add", "blob.bin")
+    rc = main(["scan", "--staged", "--fail-on-secrets", "--json"])
+    bdata = json.loads(capsys.readouterr().out)
+    assert rc == 1
+    assert any(u["path"] == "blob.bin" for u in bdata["unscanned_files"])
+
+    rc_allow = main(["scan", "--staged", "--fail-on-secrets", "--allow-unscanned", "--json"])
+    assert rc_allow == 0
+    _ = capsys.readouterr()
+
+    # UTF-16 BOM text file is decoded and scanned rather than treated as binary
+    _git(repo, "rm", "--cached", "-f", "blob.bin")
+    u16 = repo / "notes_u16.txt"
+    u16.write_bytes(f"token={tok}\n".encode("utf-16"))
+    _git(repo, "add", "notes_u16.txt")
+    rc_u16 = main(["scan", "--staged", "--fail-on-secrets", "--json"])
+    udata = json.loads(capsys.readouterr().out)
+    assert rc_u16 == 1
+    assert "notes_u16.txt" in udata["blocking_findings"]
+
+
+def test_hook_and_staged_scan_warn_on_contact_details_and_block_high_risk(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    monkeypatch.chdir(repo)
+
+    # Email only -> warns (exit 0) by default
+    contact = repo / "AUTHORS.md"
+    contact.write_text("Maintainer: dev.author@gmail.com\nHost: 192.168.1.10\n", encoding="utf-8")
+    _git(repo, "add", "AUTHORS.md")
+    rc = main(["scan", "--staged", "--fail-on-secrets", "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert data["blocking_findings"] == {}
+    assert "AUTHORS.md" in data["warning_findings"]
+    assert "dev.author@gmail.com" not in json.dumps(data)
+
+    # With --block-types all -> email blocks
+    rc_all = main(["scan", "--staged", "--fail-on-secrets", "--block-types", "all", "--json"])
+    data_all = json.loads(capsys.readouterr().out)
+    assert rc_all == 1
+    assert "AUTHORS.md" in data_all["blocking_findings"]
+
+    # High-risk ID (PAN) -> blocks by default
+    id_file = repo / "id.txt"
+    id_file.write_text("PAN: ABCPB1234F\n", encoding="utf-8")
+    _git(repo, "add", "id.txt")
+    rc_id = main(["scan", "--staged", "--fail-on-secrets", "--json"])
+    idata = json.loads(capsys.readouterr().out)
+    assert rc_id == 1
+    assert "id.txt" in idata["blocking_findings"]
+    assert "ABCPB1234F" not in json.dumps(idata)
+
+
+def test_curl_quoted_passwords_with_spaces_and_xml_cdata() -> None:
+    attacks = [
+        ('curl -u "alice:my secret pass" https://api.internal.test/v1', "my secret pass"),
+        ("curl -sS -u\"bot:two word#42\" https://api.internal.test/v1", "two word#42"),
+        ("curl --proxy-user 'bob:px pass 99' --user 'api:rd pass 77' https://api.internal.test", "px pass 99"),
+        ("curl --proxy-user 'bob:px pass 99' --user 'api:rd pass 77' https://api.internal.test", "rd pass 77"),
+        ("<password><![CDATA[MyRealPass99!]]></password>", "MyRealPass99!"),
+        ('<sec:password xmlns:sec="urn:ex"><![CDATA[sMMS!NsGbujc9RhYg]]></sec:password>', "sMMS!NsGbujc9RhYg"),
+        ("<secret>\n  sec_abc123def456\n</secret>", "sec_abc123def456"),
+        ('<property name="apiSecret">\n  <value><![CDATA[bZ6L3wWWU1FP@vQxr$Q]]></value>\n</property>', "bZ6L3wWWU1FP@vQxr$Q"),
+    ]
+    for text, secret in attacks:
+        out, _ = mask(text, locales=LOC)
+        assert secret not in out, f"Leaked {secret!r} in {text!r} -> {out!r}"
+
+    lookalikes = [
+        'curl -u "alice:" https://example.com',
+        'curl --user "$SVC_USER:$SVC_PASS" https://internal.example.org/ready',
+        "curl -H 'Accept: application/json' https://example.com",
+        "<passwordPolicy><![CDATA[strict]]></passwordPolicy>",
+        "<settings><passwordMinLength>12</passwordMinLength></settings>",
+        "<cfg><password><![CDATA[true]]></password></cfg>",
+        "<cfg><password><![CDATA[   ]]></password></cfg>",
+        "<script><![CDATA[function f(a){return a+1;}]]></script>",
+    ]
+    for text in lookalikes:
+        assert mask(text, locales=LOC)[0] == text, f"FP on {text!r}"
+
+
+def test_structural_paired_encoded_and_split_pieces() -> None:
+    raw = "tok_R5_" + "Qx7!mP2#z9"
+    b64 = base64.b64encode(raw.encode()).decode()
+    b64u = base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+    hx = raw.encode().hex().upper()
+    gh_p1 = "ghp_" + "qns0Wgsj7YjaZB"
+    gh_p2 = "k293X9VnXUR2LTt6b49M6L"
+    sk_p1 = "sk_" + "live_Sqz"
+    sk_p2 = "YPBgCfqr4k"
+    sk_p3 = "PZi9ByYJYKY"
+    op_p1 = "sk-" + "proj-_X"
+    op_p2 = "-5aLwWUQSM"
+    op_p3 = "mqK_ysM5f0"
+    op_p4 = "IzI3eJUFyf"
+
+    attacks = [
+        # Both orders, no explicit label
+        (f"{raw} | {b64}", [raw, b64]),
+        (f"{b64u}\n{raw}", [raw, b64u]),
+        (f"note ({raw}) and hex ({hx})", [raw, hx]),
+        # Diverse structural splits (no phrase hardcoding!)
+        (f'api_val = "".join(["{op_p1}", "{op_p2}", "{op_p3}", "{op_p4}"])', [op_p2, op_p3, op_p4]),
+        (f'Join these segments:\n["{gh_p1}", "{gh_p2}"]', [gh_p1, gh_p2]),
+        (f'key in pieces:\n- {sk_p1}\n- {sk_p2}\n- {sk_p3}', [sk_p2, sk_p3]),
+        (f'cred = "{gh_p1}" + "{gh_p2}"', [gh_p2]),
+        ('redis_pass = "oxjCR7hd" << "iGz%ZWm3" << "et9cnVgj"', ["iGz%ZWm3", "et9cnVgj"]),
+    ]
+    for text, must_hide in attacks:
+        out, _ = mask(text, locales=LOC)
+        for frag in must_hide:
+            assert frag not in out, f"Leaked {frag!r} in {text!r} -> {out!r}"
+
+    lookalikes = [
+        'hello -> aGVsbG8=',
+        'This is a test: VGhpcyBpcyBhIHRlc3Q=',
+        'trace_id=4bf92f3577b34da6a3ce929d0e0e4736',
+        'token_label = "design" + "-" + "surface"',
+        'cache_key = "catalog:" + region_slug + ":" + "featured"',
+        'key fields:\n- email\n- phone\n- role',
+    ]
+    for text in lookalikes:
+        assert mask(text, locales=LOC)[0] == text, f"FP on {text!r}"
+
+
+def test_reviewer_critical_and_high_cli_regressions(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    monkeypatch.chdir(repo)
+    tok = "ghp_" + "z9Y8x7W6v5U4t3S2r1Q0p9O8n7M6"
+
+    # Critical #1: installed hook includes -P (safe path) so repo vaultproxy.py cannot hijack
+    assert main(["hook", "install"]) == 0
+    _ = capsys.readouterr()
+    hook_text = (repo / ".git" / "hooks" / "pre-commit").read_text(encoding="utf-8")
+    assert " -P -m vaultproxy" in hook_text
+    if os.name != "nt":
+        (repo / "vaultproxy.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
+        (repo / "leak.txt").write_text(f"tok={tok}\n", encoding="utf-8")
+        _git(repo, "add", "leak.txt")
+        cres = _git(repo, "commit", "-m", "hijack attempt", check=False)
+        assert cres.returncode != 0
+        assert tok not in cres.stdout + cres.stderr
+        (repo / "vaultproxy.py").unlink()
+        _git(repo, "rm", "--cached", "-f", "leak.txt")
+
+    # Critical #2: repo .env with VAULT_ALLOWLIST_EXACT must not bypass scan --staged hook
+    (repo / ".env").write_text(f"VAULT_ALLOWLIST_EXACT={tok}\n", encoding="utf-8")
+    (repo / "leak2.txt").write_text(f"tok={tok}\n", encoding="utf-8")
+    _git(repo, "add", "leak2.txt")
+    if os.name != "nt":
+        cres2 = _git(repo, "commit", "-m", "dotenv bypass", check=False)
+        assert cres2.returncode != 0
+        assert tok not in cres2.stdout + cres2.stderr
+    (repo / ".env").unlink()
+    _git(repo, "rm", "--cached", "-f", "leak2.txt")
+
+    # Critical #3: unstaged worktree .vaultproxyignore must NOT suppress staged scan
+    (repo / ".vaultproxyignore").write_text("*\n", encoding="utf-8")
+    (repo / "leak3.txt").write_text(f"tok={tok}\n", encoding="utf-8")
+    _git(repo, "add", "leak3.txt")
+    rc3 = main(["scan", "--staged", "--fail-on-secrets", "--json"])
+    d3 = json.loads(capsys.readouterr().out)
+    assert rc3 == 1
+    assert "leak3.txt" in d3["blocking_findings"]
+    (repo / ".vaultproxyignore").unlink()
+    _git(repo, "rm", "--cached", "-f", "leak3.txt")
+
+    # Critical #4: POSIX filename with literal backslash vs slash
+    if os.name != "nt":
+        (repo / "a").mkdir(exist_ok=True)
+        (repo / "a" / "b.txt").write_text("clean\n", encoding="utf-8")
+        bs = repo / r"a\b.txt"
+        bs.write_text(f"tok={tok}\n", encoding="utf-8")
+        _git(repo, "add", "a/b.txt", r"a\b.txt")
+        rc4 = main(["scan", "--staged", "--fail-on-secrets", "--json"])
+        d4 = json.loads(capsys.readouterr().out)
+        assert rc4 == 1
+        assert d4["files_with_findings"] >= 1
+
+    # High #5: Turkish dotted capital İ case-fold expansion does not crash or shift spans
+    ktok = "cobalt_quartz_9941_maple"
+    kfile = tmp_path / "k.env"
+    kfile.write_text(f"\ufeffAPI_TOKEN=\"{ktok}\" # prod\nTAB_TOK={ktok}_t\t# comment\n", encoding="utf-8")
+    old_f = settings.VAULT_KNOWN_SECRETS_FILE
+    try:
+        settings.VAULT_KNOWN_SECRETS_FILE = str(kfile)
+        clear_known_secrets_cache()
+        loaded = load_known_secrets()
+        assert ktok in loaded
+        assert f"{ktok}_t" in loaded
+        res_text = MaskingEngine(RequestVault()).mask_text("İ" * 3 + " " + ktok)
+        assert ktok not in res_text
+        res_text2 = MaskingEngine(RequestVault()).mask_text("İ" * 4 + " " + ktok + " trailing words")
+        assert ktok not in res_text2
+        assert "trailing words" in res_text2
+        assert validate_protect_env_file(str(kfile))[1] >= 2
+        assert detect_known_secrets("plain " + ktok)
+    finally:
+        settings.VAULT_KNOWN_SECRETS_FILE = old_f
+        clear_known_secrets_cache()
+        reload_settings()
+
+    # High #7: .vaultproxyignore preserves dotfiles like .env and .github/workflows/ci.yml
+    from vaultproxy.cli_scan import _match_ignore_pattern
+
+    assert _match_ignore_pattern(".env", False, ".env") is True
+    assert _match_ignore_pattern(".env", False, "env") is False
+    assert _match_ignore_pattern(".github/workflows/ci.yml", False, ".github/workflows/*.yml") is True
+    assert _match_ignore_pattern("sub/secret.txt", False, "/secret.txt") is False
+    assert _match_ignore_pattern("secrets/api.env", False, "/secrets/") is True
+    assert _match_ignore_pattern("foo.txt", False, "**/foo.txt") is True

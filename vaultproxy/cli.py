@@ -181,6 +181,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Scan only staged git index blobs (never prints secret values)",
     )
+    scan_parser.add_argument(
+        "--allow-unscanned",
+        action="store_true",
+        help="Allow exit 0 even when staged binary, unreadable, or oversized (>20 MB) files could not be scanned",
+    )
+    scan_parser.add_argument(
+        "--block-types",
+        default=None,
+        help="Comma-separated entity types to block on --fail-on-secrets, or 'high-risk' (default for --staged: blocks secrets & IDs, warns on contact/network) or 'all' (overrides VAULT_SCAN_BLOCK_TYPES)",
+    )
 
     # 5b. hook
     hook_parser = subparsers.add_parser(
@@ -194,6 +204,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--force",
         action="store_true",
         help="Overwrite an existing non-VaultProxy pre-commit hook",
+    )
+    hook_install.add_argument(
+        "--block-types",
+        default=None,
+        help="Blocking policy embedded in hook ('high-risk', 'all', or comma-separated entity types)",
     )
     hook_sub.add_parser(
         "uninstall", help="Remove a VaultProxy-managed pre-commit hook"
@@ -327,6 +342,13 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     from vaultproxy.config import reload_settings, settings
 
+    if args.workers < 1:
+        print(
+            f"{_tag('FAIL', use_stderr=True)} --workers must be >= 1 (got {args.workers}).",
+            file=sys.stderr,
+        )
+        return 1
+
     if args.upstream:
         parsed = urlparse(args.upstream)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -364,12 +386,6 @@ def cmd_run(args: argparse.Namespace) -> int:
                 f"from {protect_env} (never logged or persisted).",
                 file=sys.stderr,
             )
-    if args.workers < 1:
-        print(
-            f"{_tag('FAIL', use_stderr=True)} --workers must be >= 1 (got {args.workers}).",
-            file=sys.stderr,
-        )
-        return 1
 
     if args.upstream or args.strict or protect_env is not None:
         try:
@@ -423,9 +439,17 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
 
+    if args.command == "scan" and getattr(args, "staged", False):
+        os.environ["VAULT_IGNORE_DOTENV"] = "1"
+        from vaultproxy.config import reload_settings
+
+        reload_settings()
+
     import vaultproxy.config as _cfg
 
-    if _cfg.config_error is not None and args.command not in ("version", "init"):
+    if _cfg.config_error is not None and args.command not in ("version", "init", "hook") and not (
+        args.command == "scan" and getattr(args, "staged", False)
+    ):
         print(_cfg.config_error, file=sys.stderr)
         return 1
 
@@ -448,6 +472,7 @@ def main(argv: list[str] | None = None) -> int:
 
         raw_passthrough = list(args.agent_args or [])
         protect_env = args.protect_env
+        seen_protect_env = protect_env is not None
         passthrough: list[str] = []
         i = 0
         while i < len(raw_passthrough):
@@ -456,6 +481,12 @@ def main(argv: list[str] | None = None) -> int:
                 passthrough.extend(raw_passthrough[i + 1 :])
                 break
             if tok == "--protect-env":
+                if seen_protect_env:
+                    print(
+                        f"{_tag('FAIL', use_stderr=True)} Duplicate --protect-env flag; specify one secrets file.",
+                        file=sys.stderr,
+                    )
+                    return 2
                 if i + 1 >= len(raw_passthrough):
                     print(
                         f"{_tag('FAIL', use_stderr=True)} --protect-env requires a file path.",
@@ -463,10 +494,18 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     return 2
                 protect_env = raw_passthrough[i + 1]
+                seen_protect_env = True
                 i += 2
                 continue
             if tok.startswith("--protect-env="):
+                if seen_protect_env:
+                    print(
+                        f"{_tag('FAIL', use_stderr=True)} Duplicate --protect-env flag; specify one secrets file.",
+                        file=sys.stderr,
+                    )
+                    return 2
                 protect_env = tok.split("=", 1)[1]
+                seen_protect_env = True
                 i += 1
                 continue
             passthrough.append(tok)

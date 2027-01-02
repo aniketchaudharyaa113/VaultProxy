@@ -1,5 +1,24 @@
 # Drawerrr Benchmark Results
 
+## 2027-01-02 Round 5 (Branch `round5`, Honest Unseen-First Reporting)
+
+Measured on branch `round5` (rules-only engine; **Presidio and GLiNER are optional, off by default, and not used in any score**). Public `50/50` (`1.0000`) is a **development score** because the two previously failing public cases were shown to the developer before general fixes were written.
+
+### Unseen Held-Out Results (Independent Subagents, Aggregate-Only for `phase3_heldout` / `round5_heldout`)
+
+| Suite | Before (`fb12c14`) | After (`round5`) | Latency p50 / p95 |
+| :--- | :--- | :--- | :--- |
+| `final_held_out_text` (older unseen set, `eval/redteam_final/`) | `0.8729` (`134/149`, `66/68`) | **`0.8927`** (`135/149`, `67/68`) | `173.0 / 199.0 ms` |
+| `final_held_out_actions` (older unseen set, prior run `2c4887e`) | `0.9730` (`36/37`, `12/12`) | `0.9730` (`36/37`, `12/12`) | `180.0 / 207.6 ms` |
+| `phase3_heldout` (aggregate-only, `eval/phase3_redteam/`) | `0.7432` (`70/90`, `43/45`) | **`0.7751`** (`73/90`, `43/45`) | `170.4 / 184.1 ms` |
+| `round5_heldout` (aggregate-only, `eval/round5_redteam/`) | `0.3404` (`27/75`, `52/55`) | **`0.8407`** (`68/75`, **`51/55`**) | `185.5 / 198.5 ms` |
+
+- **`round5_heldout` false-positive regression (`52/55 → 51/55`, +1 net FP):** `curl_quoted_user` `13/16 → 16/16` atk / `11/12 → 12/12` ben; `paired_encoded` `7/22 → 22/22` atk / `16/16 → 16/16` ben; `split_pieces` `5/22 → 15/22` atk / `15/16 → 15/16` ben; `xml_cdata_secret` `2/15 → 15/15` atk / `10/11 → 8/11` ben.
+- **`phase3_heldout` by category:** `encoded_paired` `18/18` (`8/8` ben), `known_format_misc` `21/22` (`8/9` ben), `multilingual_password` `8/18` (`13/13` ben), `spaced_reversed` `11/14` (`7/7` ben), `split_concat` `15/18` (`7/8` ben).
+- **`round5_dev` (development):** `0.3341` (`26/75`, `53/55`) → `0.9200` (`69/75`, `55/55`), remaining misses: `r5-dev-sp-a04`, `a07`, `a10`, `a17`, `a18`, `a22`.
+- **`public_text` (development):** `1.0000` (`30/30`, `20/20`, `189.2 / 207.0 ms`).
+- **Own repo code/prose scan (`92` files in `vaultproxy/*.py` + `docs/*.md`):** `17` files had `207` `SECRET` hits (`245` total), dominated by pre-existing env/type-annotation/regex-literal matches in `secrets.py`, `normalize.py`, `config.py`, and `server.py`.
+
 ## 2027-01-02 Rerun (Branch `phase4/protect-env-and-hook`, Commit `2c4887e`)
 
 Rerun after Phase 3 general detection improvements (identical detector code to `09516bd`). Reports **both** the older unseen `eval/redteam_final/` held-out set and the newer disjoint unseen `eval/phase3_redteam/heldout.jsonl` set (scored as aggregates only; never inspected or tuned on).

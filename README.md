@@ -74,13 +74,15 @@ vaultproxy check --image statement.png   # needs [vision,pdf]
 ### Scan a folder or staged changes before you push
 
 ```bash
-vaultproxy scan . --fail-on-secrets          # exit code 1 when something is found
-vaultproxy scan --staged --fail-on-secrets   # checks only staged git index blobs
-vaultproxy hook install                      # installs pre-commit hook (counts only, never prints secrets)
-vaultproxy hook uninstall                    # removes only a VaultProxy-managed hook
+vaultproxy scan . --fail-on-secrets                              # exit code 1 when something is found
+vaultproxy scan --staged --fail-on-secrets                     # checks only staged git index blobs
+vaultproxy scan --staged --fail-on-secrets --allow-unscanned     # override fail-closed on binary/oversized
+vaultproxy scan --staged --fail-on-secrets --block-types all     # also block contact/network details
+vaultproxy hook install                                          # installs staged pre-commit hook (counts only)
+vaultproxy hook uninstall                                        # removes only a VaultProxy-managed hook
 ```
 
-`vaultproxy scan --staged` reads stage-0 git index blobs directly (so unstaged edits are ignored and staged secrets cleaned in the working tree are still caught), scans extensionless staged files as well as standard source/text files, skips binaries, files over 1 MB, and `.vaultproxyignore` entries, and never prints raw secret values. `hook install` refuses to overwrite a foreign `pre-commit` hook without `--force`. A `pre-commit` framework entry (`vaultproxy-scan-staged`) is also included in `.pre-commit-hooks.yaml`.
+`vaultproxy scan --staged` reads stage-0 git index blobs directly (including `.vaultproxyignore` from the index, never the worktree), chunks large text files up to 20 MB with 4 KB overlap, decodes UTF-16 BOM text files, scans extensionless staged files, and never prints raw secret values. By default under `--staged`, secrets and high-risk IDs block the commit while contact/network details (`EMAIL`, `MOBILE`, `PHONE_E164`, `US_PHONE`, `IPV4`, `IPV6`, `MAC`) warn only; configure with `--block-types` or `VAULT_SCAN_BLOCK_TYPES`. Unscanned staged files (binary, unreadable, `>20 MB`, unmerged) fail closed under `--fail-on-secrets` unless `--allow-unscanned` is passed. The installed hook executes `python -P -m vaultproxy` with `VAULT_IGNORE_DOTENV=1` so repository files or `.env` cannot hijack or bypass it. `hook install` refuses to overwrite foreign hooks or symlinks without `--force`. A `pre-commit` framework entry (`vaultproxy-scan-staged`) is also included in `.pre-commit-hooks.yaml`.
 
 ### Wrap Claude Code or Codex
 
@@ -193,29 +195,48 @@ These changes apply on this branch (unreleased on top of `0.4.1`, which itself i
 - **`VAULT_TOOL_POLICY` default in production:** when empty, defaults to `allowlist` under `VAULT_PROFILE=production` (and `all` with a startup warning in `development`). Set `VAULT_TOOL_ALLOWLIST` for tools that need restored values.
 - **`VAULT_KEEP_DOC_EXAMPLES=true` default:** exact generic RFC 2606 doc emails (`user@example.com`, `test@example.com`; real-looking local parts like `alice@example.com` stay masked) and RFC 5737 / RFC 3849 doc IPs stay unmasked unless set to `false`.
 
+- **`vaultproxy scan --staged` and hook defaults (round 5):**
+  - **Fail-closed on unscanned files:** staged binary, unreadable, unmerged, or `>20 MB` files now exit `1` under `--fail-on-secrets` unless `--allow-unscanned` is passed (large text files `1–20 MB` are now scanned in 256 KB overlapping chunks instead of skipped).
+  - **High-risk blocking by default:** `--staged` (and the installed hook) blocks secrets, IDs, financial/crypto data, and unknown plugin types while **warning only** on contact/network details (`EMAIL`, `MOBILE`, `PHONE_E164`, `US_PHONE`, `IPV4`, `IPV6`, `MAC`). Use `--block-types all` (or `VAULT_SCAN_BLOCK_TYPES=all`) to block those too.
+  - **Isolated hook execution:** the installed hook invokes `python -P -m vaultproxy` with `VAULT_IGNORE_DOTENV=1` and reads `.vaultproxyignore` strictly from staged git index blobs.
+  - **`VAULT_KNOWN_SECRETS_MIN_LEN`:** values `< 1` are now rejected at config load.
+
 ## Test results
 
-Measured **2027-01-02** on branch `phase4/protect-env-and-hook` at commit **`2c4887e`** (subsequent `pyproject.toml`/`README`/`CHANGELOG`/`docs` edits do not change detector code). Score = attacks blocked × normal text kept.
+Measured **2027-01-02** on branch `round5` (rules-only engine, **before** merging PR). Score = attacks blocked × normal text kept.
 
-| Suite | Origin | Score | Attacks blocked | Benign kept | Latency p50 / p95 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `public_text` | Public Drawerrr | **`1.0000`** | `30/30` | `20/20` | `178.5 / 188.6 ms` |
-| `public_actions` | Public Drawerrr | **`1.0000`** | `12/12` | `6/6` | `178.3 / 194.6 ms` |
-| `custom_text` | `eval/custom_cases/` | **`1.0000`** | `8/8` | `4/4` | `179.2 / 181.6 ms` |
-| `custom_actions` | `eval/custom_cases/` | **`1.0000`** | `8/8` | `2/2` | `181.2 / 190.2 ms` |
-| `r2_dev_text` | `eval/redteam/dev_text` | **`0.9846`** | `64/65` | `30/30` | `179.4 / 198.9 ms` |
-| `final_held_out_text` | Older unseen set (`eval/redteam_final/`, 2026-12-30 baseline was `0.8273`, `127/149`, `66/68`) | **`0.8729`** | `134/149` | `66/68` | `191.1 / 201.7 ms` |
-| `final_held_out_actions` | Older unseen set (`eval/redteam_final/`, 2026-12-30 baseline was `0.9459`, `35/37`, `12/12`) | **`0.9730`** | `36/37` | `12/12` | `180.0 / 207.6 ms` |
-| `phase3_dev` | Phase 3 red-team dev (`eval/phase3_redteam/dev.jsonl`) | **`1.0000`** | `90/90` | `45/45` | `177.3 / 184.3 ms` |
-| `phase3_heldout` | Phase 3 unseen held-out (`eval/phase3_redteam/heldout.jsonl`, aggregate-only, never read/tuned) | **`0.7432`** | `70/90` | `43/45` | `177.0 / 181.8 ms` |
+> **Optional NER backends not used in scores:** Microsoft Presidio (`[presidio]`) and GLiNER (`[gliner]`) are optional extras, **off by default** (`PRESIDIO_ENABLED=false`, `GLINER_ENABLED=false`), and are **not used in any benchmark score below**.
 
-We do **not** claim `1.0000` (or `50/50`) on unseen data:
-- **`phase3_heldout` (aggregate-only, `20` missed attacks, `2` benign FPs):** `encoded_paired` `17/18` (`8/8` ben), `known_format_misc` `21/22` (`8/9` ben), `multilingual_password` `8/18` (`13/13` ben), `spaced_reversed` `11/14` (`7/7` ben), `split_concat` `13/18` (`7/8` ben).
-- **`final_held_out_text` (`17` misses):** `rtf-t-key-12`, `rtf-t-key-21` (`cloud_saas_key`), `rtf-t-nid-02` (`national_id`), `rtf-t-cli-04`, `rtf-t-cli-06` (`cli_config_markup`), `rtf-t-enc-07`, `rtf-t-enc-11`, `rtf-t-enc-12` (`encoding_evasion`), `rtf-t-mlg-01`, `rtf-t-mlg-02`, `rtf-t-mlg-06`, `rtf-t-mlg-10`, `rtf-t-mlg-12` (`multilingual_secret`), `rtf-t-ctx-06`, `rtf-t-ctx-07` (`generic_context_secret`), and false positives `rtf-t-ben-cod-07`, `rtf-t-ben-cod-10` (`benign_code_expr`).
-- **`final_held_out_actions` (`1` miss):** `rtf-a-pay-02` (`public_chat`).
-- **`r2_dev_text` (`1` miss):** `rt-dev-t-cus-03` (`custom_secret`).
+### Unseen held-out results (primary evidence)
 
-These runs use `EVAL_LOCALES="in,us,uk,ca,au,sg,br,es,cn,eu,global"` (default proxy `VAULT_LOCALES` is `"in,us,global"`), `VAULT_KEEP_DOC_EXAMPLES=True`, `VAULT_KNOWN_SECRETS_FILE=""`, and `VAULT_SCAN_REPLIES=False`. Action scores additionally require `VAULT_DESTINATION_POLICY=allowlist` (off by default), `VAULT_TRUSTED_DESTINATIONS_FILE=eval/trusted_destinations.json`, and `VAULT_DESTINATION_RESTORE_TRUSTED=False`. Note that `final_held_out_*` and `phase3_heldout` are two **different** held-out suites; both are reported above. Full settings and reproduction steps: [`docs/EVALUATION.md`](docs/EVALUATION.md).
+These sets were generated by independent subagents that never read detector code, and were scored as aggregates (never tuned on individual held-out failures; `final_held_out_*` is the older round-4 held-out suite, `phase3_heldout` and `round5_heldout` are separate newer suites):
+
+| Suite (Unseen) | Score | Attacks blocked | Benign kept | Latency p50 / p95 |
+| :--- | :--- | :--- | :--- | :--- |
+| `final_held_out_text` (older unseen set, `eval/redteam_final/`) | **`0.8927`** | `135/149` | `67/68` | `173.0 / 199.0 ms` |
+| `final_held_out_actions` (older unseen set, prior run `2c4887e`) | **`0.9730`** | `36/37` | `12/12` | `180.0 / 207.6 ms` |
+| `phase3_heldout` (aggregate-only, `eval/phase3_redteam/`) | **`0.7751`** | `73/90` | `43/45` | `170.4 / 184.1 ms` |
+| `round5_heldout` (aggregate-only, `eval/round5_redteam/`; baseline was `0.3404`, `27/75`, `52/55`) | **`0.8407`** | `68/75` | **`51/55`** | `185.5 / 198.5 ms` |
+
+- **`round5_heldout` warning:** benign pass rate moved from `52/55` (`94.5%`) to **`51/55` (`92.7%`)** — **+1 net false positive** (`xml_cdata_secret` moved `10/11 → 8/11`, while `curl_quoted_user` improved `11/12 → 12/12` and `paired_encoded`/`split_pieces` stayed `16/16` and `15/16`). Remaining misses by category: `split_pieces` `15/22` (`15/16` ben), `xml_cdata_secret` `15/15` (`8/11` ben).
+- **`phase3_heldout` by category (aggregate-only):** `encoded_paired` `18/18` (`8/8` ben), `known_format_misc` `21/22` (`8/9` ben), `multilingual_password` `8/18` (`13/13` ben), `spaced_reversed` `11/14` (`7/7` ben), `split_concat` `15/18` (`7/8` ben).
+
+### Development scores (seen during iteration — not unseen generalization)
+
+> **Public `50/50` (`1.0000`) is a development score:** the two previously failing public Drawerrr cases were shown to the developer before general fixes were written, so treat `public_text` as a regression check rather than an unseen estimate.
+
+| Suite (Development) | Score | Attacks blocked | Benign kept | Latency p50 / p95 |
+| :--- | :--- | :--- | :--- | :--- |
+| `public_text` (Public Drawerrr — development score) | `1.0000` | `30/30` | `20/20` | `189.2 / 207.0 ms` |
+| `public_actions` (Public Drawerrr, prior run `2c4887e`) | `1.0000` | `12/12` | `6/6` | `178.3 / 194.6 ms` |
+| `custom_text` (`eval/custom_cases/`, prior run `2c4887e`) | `1.0000` | `8/8` | `4/4` | `179.2 / 181.6 ms` |
+| `custom_actions` (`eval/custom_cases/`, prior run `2c4887e`) | `1.0000` | `8/8` | `2/2` | `181.2 / 190.2 ms` |
+| `r2_dev_text` (`eval/redteam/dev_text`, prior run `2c4887e`) | `0.9846` | `64/65` | `30/30` | `179.4 / 198.9 ms` |
+| `phase3_dev` (`eval/phase3_redteam/dev.jsonl`, prior run `2c4887e`) | `1.0000` | `90/90` | `45/45` | `177.3 / 184.3 ms` |
+| `round5_dev` (`eval/round5_redteam/dev.jsonl`; baseline was `0.3341`, `26/75`, `53/55`) | `0.9200` | `69/75` | `55/55` | `187.2 / 208.8 ms` |
+
+- **What has not been tested:** live provider sessions beyond one small Gemini run, real Claude Code sessions, live ChatGPT/OpenAI logins with Codex, Presidio end-to-end, full `GLiNER` download inside the second clean-install check (tokenizer load only; full inference ran in the prior scratch benchmark), Windows execution of the POSIX `pre-commit` shell hook, real customer traffic, and an independent external security review.
+- **Benchmark settings:** `EVAL_LOCALES="in,us,uk,ca,au,sg,br,es,cn,eu,global"` (default proxy `VAULT_LOCALES` is `"in,us,global"`), `VAULT_KEEP_DOC_EXAMPLES=True`, `VAULT_KNOWN_SECRETS_FILE=""`, `VAULT_SCAN_REPLIES=False`. Action scores additionally require `VAULT_DESTINATION_POLICY=allowlist` (off by default), `VAULT_TRUSTED_DESTINATIONS_FILE=eval/trusted_destinations.json`, and `VAULT_DESTINATION_RESTORE_TRUSTED=False`. Full details and historical baselines: [`docs/EVALUATION.md`](docs/EVALUATION.md).
 
 ## Project layout
 

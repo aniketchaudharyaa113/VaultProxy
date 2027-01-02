@@ -14,6 +14,13 @@ from pathlib import Path
 from vaultproxy.cli_output import _tag
 
 _HOOK_MARKER = "# vaultproxy-managed-hook"
+_CHUNK_CHARS = 262_144
+_CHUNK_OVERLAP_CHARS = 4_096
+_MAX_CHUNKED_SCAN_BYTES = 20 * 1024 * 1024  # 20 MB ceiling before reporting too_large
+CONTACT_AND_NETWORK_TYPES = frozenset(
+    {"EMAIL", "MOBILE", "PHONE_E164", "US_PHONE", "IPV4", "IPV6", "MAC"}
+)
+_UNSCANNED_FAIL_REASONS = frozenset({"binary", "unreadable", "too_large", "unmerged"})
 
 
 def _cmd_check_image(args: argparse.Namespace) -> int:
@@ -148,10 +155,12 @@ def cmd_check(args: argparse.Namespace) -> int:
                 return 1
             try:
                 raw_content = file_path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as exc:
+            except UnicodeDecodeError:
+                raw_content = file_path.read_text(encoding="latin-1", errors="replace")
+            except OSError as exc:
                 print(
                     f"{_tag('FAIL', use_stderr=True)} Could not read {f_str} ({type(exc).__name__}). "
-                    "(Fix: ensure the file is readable UTF-8 text.)",
+                    "(Fix: ensure the file is readable text.)",
                     file=sys.stderr,
                 )
                 return 1
@@ -163,7 +172,7 @@ def cmd_check(args: argparse.Namespace) -> int:
                 f"--- {item['file']} ---\n{item['masked_output']}" for item in file_results
             )
         )
-    elif args.text:
+    elif args.text is not None:
         masked_text = engine.mask_text(args.text)
     elif not sys.stdin.isatty():
         masked_text = engine.mask_text(sys.stdin.read())
@@ -218,23 +227,42 @@ def _load_ignore_patterns(ignore_file: Path) -> list[str]:
     return patterns
 
 
+def _safe_display_path(path: str) -> str:
+    return path.encode("utf-8", errors="backslashreplace").decode("utf-8", errors="replace")
+
+
 def _match_ignore_pattern(rel_posix: str, is_dir: bool, pattern: str) -> bool:
     dir_only = pattern.endswith("/")
     pat = pattern.rstrip("/")
     if not pat:
         return False
+    anchored = pat.startswith("/")
+    pat_clean = pat.lstrip("/")
+    if not pat_clean:
+        return False
+
+    rel_norm = rel_posix
+    while rel_norm.startswith("./"):
+        rel_norm = rel_norm[2:]
+    if not rel_norm:
+        return False
+
     if dir_only and not is_dir:
-        parts = rel_posix.split("/")[:-1]
-        return any(
-            fnmatch.fnmatch(seg, pat) or fnmatch.fnmatch("/".join(parts[: i + 1]), pat)
-            for i, seg in enumerate(parts)
-        )
-    rel_norm = rel_posix.lstrip("./")
-    basename = rel_norm.rsplit("/", 1)[-1]
-    pat_norm = pat.lstrip("/")
-    if "/" in pat_norm:
-        return fnmatch.fnmatch(rel_norm, pat_norm)
-    return fnmatch.fnmatch(basename, pat_norm)
+        parts = rel_norm.split("/")[:-1]
+        if anchored or "/" in pat_clean:
+            return any(fnmatch.fnmatch("/".join(parts[: i + 1]), pat_clean) for i in range(len(parts)))
+        return any(fnmatch.fnmatch(seg, pat_clean) for seg in parts)
+
+    if pat_clean.startswith("**/"):
+        tail = pat_clean[3:]
+        if fnmatch.fnmatch(rel_norm, tail) or fnmatch.fnmatch(rel_norm, f"*/{tail}"):
+            return True
+        if "/" not in tail:
+            return fnmatch.fnmatch(rel_norm.rsplit("/", 1)[-1], tail)
+
+    if anchored or "/" in pat_clean:
+        return fnmatch.fnmatch(rel_norm, pat_clean)
+    return fnmatch.fnmatch(rel_norm.rsplit("/", 1)[-1], pat_clean)
 
 
 def _is_ignored_path(rel_posix: str, is_dir: bool, patterns: list[str]) -> bool:
@@ -247,29 +275,169 @@ def _is_ignored_path(rel_posix: str, is_dir: bool, patterns: list[str]) -> bool:
     return ignored
 
 
+def _is_ignored_scoped(
+    rel_posix: str, is_dir: bool, scoped_patterns: list[tuple[str, list[str]]]
+) -> bool:
+    """Evaluate ignore patterns relative to each ignore file's owning directory."""
+    ignored = False
+    for base_dir, patterns in scoped_patterns:
+        if base_dir:
+            prefix = base_dir + "/"
+            if not rel_posix.startswith(prefix):
+                continue
+            sub_rel = rel_posix[len(prefix) :]
+        else:
+            sub_rel = rel_posix
+        for pat in patterns:
+            negated = pat.startswith("!")
+            body = pat[1:] if negated else pat
+            if body and _match_ignore_pattern(sub_rel, is_dir, body):
+                ignored = not negated
+    return ignored
+
+
 def _is_binary_bytes(sample: bytes) -> bool:
     return b"\x00" in sample
 
 
+def _decode_scan_bytes(raw_bytes: bytes) -> str | None:
+    """Decode text bytes (handling UTF-16 BOM); return ``None`` if binary."""
+    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            return raw_bytes.decode("utf-16")
+        except UnicodeDecodeError:
+            return None
+    if _is_binary_bytes(raw_bytes):
+        return None
+    return raw_bytes.decode("utf-8", errors="ignore")
+
+
+def _scan_text_chunked(content: str) -> dict[str, int]:
+    """Detect entity counts across arbitrarily large text using overlapping chunks."""
+    if not content.strip():
+        return {}
+    from vaultproxy.detectors.registry import run_rule_detectors
+    from vaultproxy.merge import merge_spans
+
+    n = len(content)
+    if n <= _CHUNK_CHARS:
+        counts: dict[str, int] = {}
+        for sp in merge_spans(run_rule_detectors(content)):
+            counts[sp.type] = counts.get(sp.type, 0) + 1
+        return counts
+
+    step = _CHUNK_CHARS - _CHUNK_OVERLAP_CHARS
+    seen_spans: set[tuple[int, int, str]] = set()
+    counts = {}
+    pos = 0
+    while pos < n:
+        end = min(n, pos + _CHUNK_CHARS)
+        chunk = content[pos:end]
+        for sp in merge_spans(run_rule_detectors(chunk)):
+            key = (pos + sp.start, pos + sp.end, sp.type)
+            if key in seen_spans:
+                continue
+            seen_spans.add(key)
+            counts[sp.type] = counts.get(sp.type, 0) + 1
+        if end >= n:
+            break
+        pos += step
+    return counts
+
+
+def _resolve_block_policy(args: argparse.Namespace, *, staged: bool) -> tuple[str, frozenset[str] | None]:
+    """Return ``(policy_label, explicit_block_set_or_None_for_all)``.
+
+    ``high-risk`` blocks everything NOT in ``CONTACT_AND_NETWORK_TYPES`` (fail-closed
+    for unknown/plugin types). ``all`` blocks every entity type.
+    """
+    raw = getattr(args, "block_types", None)
+    if not raw:
+        raw = os.getenv("VAULT_SCAN_BLOCK_TYPES", "").strip()
+    if not raw:
+        return ("high-risk", None) if staged else ("all", None)
+    low = raw.strip().lower()
+    if low == "all":
+        return ("all", None)
+    if low in ("high-risk", "high_risk", "secrets-and-ids"):
+        return ("high-risk", None)
+    parsed = frozenset(item.strip().upper() for item in raw.split(",") if item.strip())
+    return (",".join(sorted(parsed)), parsed)
+
+
+def _split_findings(
+    total_findings: dict[str, dict[str, int]],
+    policy_label: str,
+    explicit_block: frozenset[str] | None,
+) -> tuple[dict[str, dict[str, int]], dict[str, dict[str, int]]]:
+    blocking: dict[str, dict[str, int]] = {}
+    warning: dict[str, dict[str, int]] = {}
+    for fpath, counts in total_findings.items():
+        b_counts: dict[str, int] = {}
+        w_counts: dict[str, int] = {}
+        for etype, cnt in counts.items():
+            if policy_label == "all":
+                is_block = True
+            elif explicit_block is not None:
+                is_block = etype.upper() in explicit_block
+            else:
+                is_block = etype.upper() not in CONTACT_AND_NETWORK_TYPES
+            if is_block:
+                b_counts[etype] = cnt
+            else:
+                w_counts[etype] = cnt
+        if b_counts:
+            blocking[fpath] = b_counts
+        if w_counts:
+            warning[fpath] = w_counts
+    return blocking, warning
+
+
 def _git_output(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
-        ["git", *args],
-        cwd=str(cwd) if cwd is not None else None,
-        capture_output=True,
-        check=False,
-    )
+    try:
+        return subprocess.run(
+            ["git", *args],
+            cwd=str(cwd) if cwd is not None else None,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as exc:
+        return subprocess.CompletedProcess(
+            args=["git", *args],
+            returncode=127,
+            stdout=b"",
+            stderr=str(type(exc).__name__).encode("ascii", errors="replace"),
+        )
 
 
-def _load_staged_ignore_patterns(repo_root: Path, rel_posix: str) -> list[str]:
-    patterns = _load_ignore_patterns(repo_root / ".vaultproxyignore")
+def _load_staged_ignore_patterns(
+    repo_root: Path, rel_posix: str, cache: dict[str, list[str]]
+) -> list[tuple[str, list[str]]]:
+    """Load ``.vaultproxyignore`` strictly from stage-0 git index blobs (never worktree)."""
+    dirs = [""]
     parts = rel_posix.split("/")[:-1]
-    cur = repo_root
+    cur = ""
     for seg in parts:
-        cur = cur / seg
-        local = cur / ".vaultproxyignore"
-        if local.is_file():
-            patterns = patterns + _load_ignore_patterns(local)
-    return patterns
+        cur = f"{cur}/{seg}" if cur else seg
+        dirs.append(cur)
+
+    scoped: list[tuple[str, list[str]]] = []
+    for d in dirs:
+        if d not in cache:
+            ignore_path = f"{d}/.vaultproxyignore" if d else ".vaultproxyignore"
+            proc = _git_output("show", f":0:{ignore_path}", cwd=repo_root)
+            if proc.returncode == 0 and not _is_binary_bytes(proc.stdout):
+                pats: list[str] = []
+                for raw_line in proc.stdout.decode("utf-8", errors="ignore").splitlines():
+                    line = raw_line.strip()
+                    if line and not line.startswith("#"):
+                        pats.append(line)
+                cache[d] = pats
+            else:
+                cache[d] = []
+        if cache[d]:
+            scoped.append((d, cache[d]))
+    return scoped
 
 
 def _emit_scan_report(
@@ -281,6 +449,17 @@ def _emit_scan_report(
     total_entities_count: int,
     staged: bool = False,
 ) -> int:
+    policy_label, explicit_block = _resolve_block_policy(args, staged=staged)
+    blocking_findings, warning_findings = _split_findings(
+        total_findings, policy_label, explicit_block
+    )
+    unscanned_files = [
+        item for item in skipped_files if item.get("reason") in _UNSCANNED_FAIL_REASONS
+    ]
+    allow_unscanned = bool(getattr(args, "allow_unscanned", False))
+    fail_on_secrets = bool(getattr(args, "fail_on_secrets", False))
+    block_on_unscanned = staged and fail_on_secrets and bool(unscanned_files) and not allow_unscanned
+
     if getattr(args, "json", False):
         import json as _json
 
@@ -290,7 +469,11 @@ def _emit_scan_report(
             "total_entities": total_entities_count,
             "skipped_count": len(skipped_files),
             "skipped_files": skipped_files,
+            "unscanned_files": unscanned_files,
+            "block_policy": policy_label,
             "findings": total_findings,
+            "blocking_findings": blocking_findings,
+            "warning_findings": warning_findings,
         }
         if staged:
             output_data["staged"] = True
@@ -307,87 +490,140 @@ def _emit_scan_report(
                 reason_counts[r] = reason_counts.get(r, 0) + 1
             reason_summary = ", ".join(f"{k}: {v}" for k, v in sorted(reason_counts.items()))
             print(f"[INFO] Skipped {len(skipped_files)} path(s) ({reason_summary}).")
-        if scanned_count == 0:
+        if unscanned_files:
+            tag = "FAIL" if block_on_unscanned else "WARN"
+            print(
+                f"{_tag(tag)} {len(unscanned_files)} staged file(s) could not be scanned "
+                "(pass --allow-unscanned or add safe files to .vaultproxyignore to allow):"
+            )
+            for item in unscanned_files:
+                print(f"  - {_safe_display_path(item['path'])}: {item['reason']}")
+        if blocking_findings:
+            print(
+                f"{_tag('FAIL' if fail_on_secrets else 'WARN')} Blocking findings "
+                f"(policy={policy_label}) in {len(blocking_findings)} file(s):"
+            )
+            for fpath, counts in sorted(blocking_findings.items()):
+                summary = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items()))
+                print(f"  - {_safe_display_path(fpath)}: {summary}")
+        if warning_findings:
+            print(
+                f"{_tag('WARN')} Non-blocking contact/network findings "
+                f"(policy={policy_label}; commit allowed) in {len(warning_findings)} file(s):"
+            )
+            for fpath, counts in sorted(warning_findings.items()):
+                summary = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items()))
+                print(f"  - {_safe_display_path(fpath)}: {summary}")
+        if scanned_count == 0 and not unscanned_files:
             msg = (
                 "No staged files were scanned."
                 if staged
                 else "No files were scanned. (Check target path, supported extensions, or .vaultproxyignore.)"
             )
             print(f"{_tag('WARN')} {msg}")
-        elif total_findings:
-            print(f"[WARN] Sensitive entities found in {len(total_findings)} file(s):")
-            for fpath, counts in sorted(total_findings.items()):
-                summary = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items()))
-                print(f"  - {fpath}: {summary}")
-        else:
+        elif not blocking_findings and not warning_findings and not unscanned_files:
             print("[PASS] No sensitive entities or credentials detected.")
 
-    if getattr(args, "fail_on_secrets", False) and total_findings:
+    if fail_on_secrets and (blocking_findings or block_on_unscanned):
         return 1
     return 0
+
+
+def _emit_staged_error(args: argparse.Namespace, message: str) -> int:
+    if getattr(args, "json", False):
+        import json as _json
+
+        print(_json.dumps({"error": message, "staged": True}))
+    else:
+        print(f"{_tag('FAIL', use_stderr=True)} {message}", file=sys.stderr)
+    return 1
 
 
 def _scan_staged(args: argparse.Namespace) -> int:
     """Scan only staged git index blobs; never reads worktree contents or prints secrets."""
     top = _git_output("rev-parse", "--show-toplevel")
     if top.returncode != 0:
-        print(
-            f"{_tag('FAIL', use_stderr=True)} Not inside a git repository. "
-            "(Fix: run `vaultproxy scan --staged` from inside a git working tree.)",
-            file=sys.stderr,
+        return _emit_staged_error(
+            args,
+            "Not inside a git repository. (Fix: run `vaultproxy scan --staged` from inside a git working tree.)",
         )
-        return 1
-    repo_root = Path(top.stdout.decode("utf-8", errors="surrogateescape").strip())
+    repo_root = Path(top.stdout.decode("utf-8", errors="surrogateescape").rstrip("\r\n"))
 
-    diff = _git_output(
-        "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", cwd=repo_root
-    )
+    # Inspect git index directly for modes (submodules=160000) and unmerged stages.
+    stage_proc = _git_output("ls-files", "--stage", "-z", "--unmerged", cwd=repo_root)
+    unmerged_paths: set[str] = set()
+    if stage_proc.returncode == 0 and stage_proc.stdout:
+        for rec in stage_proc.stdout.split(b"\x00"):
+            if not rec or b"\t" not in rec:
+                continue
+            _meta, raw_p = rec.split(b"\t", 1)
+            unmerged_paths.add(raw_p.decode("utf-8", errors="surrogateescape"))
+
+    diff_args = ["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"]
+    raw_paths = [p for p in (getattr(args, "paths", None) or []) if p and p != "."]
+    if raw_paths:
+        diff_args.append("--")
+        diff_args.extend(raw_paths)
+
+    diff = _git_output(*diff_args, cwd=repo_root)
     if diff.returncode != 0:
-        print(
-            f"{_tag('FAIL', use_stderr=True)} Failed listing staged files from git index. "
-            "(Fix: verify git is installed and the repository index is readable.)",
-            file=sys.stderr,
+        return _emit_staged_error(
+            args,
+            "Failed listing staged files from git index. (Fix: verify git is installed and the repository index is readable.)",
         )
-        return 1
 
     raw_entries = [e for e in diff.stdout.split(b"\x00") if e]
-    max_scan_bytes = 1048576
     scanned_count = 0
     skipped_files: list[dict[str, str]] = []
     total_findings: dict[str, dict[str, int]] = {}
     total_entities_count = 0
+    ignore_cache: dict[str, list[str]] = {}
+
+    for u_path in sorted(unmerged_paths):
+        skipped_files.append({"path": _safe_display_path(u_path), "reason": "unmerged"})
 
     for entry in raw_entries:
-        rel_posix = entry.decode("utf-8", errors="surrogateescape").replace("\\", "/")
-        patterns = _load_staged_ignore_patterns(repo_root, rel_posix)
-        if patterns and _is_ignored_path(rel_posix, False, patterns):
-            skipped_files.append({"path": rel_posix, "reason": "ignored"})
+        rel_path = entry.decode("utf-8", errors="surrogateescape")
+        if rel_path in unmerged_paths:
+            continue
+        disp_path = _safe_display_path(rel_path)
+        scoped = _load_staged_ignore_patterns(repo_root, rel_path, ignore_cache)
+        if scoped and _is_ignored_scoped(rel_path, False, scoped):
+            skipped_files.append({"path": disp_path, "reason": "ignored"})
             continue
 
-        blob = _git_output("show", f":0:{rel_posix}", cwd=repo_root)
+        # Check index entry mode/size BEFORE reading blob into memory.
+        ls_proc = _git_output("ls-files", "--stage", "-z", "--", rel_path, cwd=repo_root)
+        if ls_proc.returncode == 0 and ls_proc.stdout.startswith(b"160000 "):
+            skipped_files.append({"path": disp_path, "reason": "submodule"})
+            continue
+
+        sz_proc = _git_output("cat-file", "-s", f":0:{rel_path}", cwd=repo_root)
+        if sz_proc.returncode != 0:
+            skipped_files.append({"path": disp_path, "reason": "unreadable"})
+            continue
+        try:
+            blob_size = int(sz_proc.stdout.decode("ascii", errors="ignore").strip())
+        except ValueError:
+            skipped_files.append({"path": disp_path, "reason": "unreadable"})
+            continue
+        if blob_size > _MAX_CHUNKED_SCAN_BYTES:
+            skipped_files.append({"path": disp_path, "reason": "too_large"})
+            continue
+
+        blob = _git_output("show", f":0:{rel_path}", cwd=repo_root)
         if blob.returncode != 0:
-            skipped_files.append({"path": rel_posix, "reason": "unreadable"})
+            skipped_files.append({"path": disp_path, "reason": "unreadable"})
             continue
-        raw_bytes = blob.stdout
-        if len(raw_bytes) > max_scan_bytes:
-            skipped_files.append({"path": rel_posix, "reason": "too_large"})
+        content = _decode_scan_bytes(blob.stdout)
+        if content is None:
+            skipped_files.append({"path": disp_path, "reason": "binary"})
             continue
-        if _is_binary_bytes(raw_bytes[:8192]):
-            skipped_files.append({"path": rel_posix, "reason": "binary"})
-            continue
-        content = raw_bytes.decode("utf-8", errors="ignore")
         scanned_count += 1
-        if not content.strip():
-            continue
-
-        from vaultproxy.masking import MaskingEngine
-        from vaultproxy.vault import RequestVault
-
-        vault = RequestVault()
-        MaskingEngine(vault).mask_text(content)
-        if vault.type_counts:
-            total_findings[rel_posix] = dict(vault.type_counts)
-            total_entities_count += sum(vault.type_counts.values())
+        counts = _scan_text_chunked(content)
+        if counts:
+            total_findings[disp_path] = counts
+            total_entities_count += sum(counts.values())
 
     return _emit_scan_report(
         args=args,
@@ -397,6 +633,11 @@ def _scan_staged(args: argparse.Namespace) -> int:
         total_entities_count=total_entities_count,
         staged=True,
     )
+
+
+def _has_managed_hook_marker(text: str) -> bool:
+    lines = text.splitlines()
+    return len(lines) >= 2 and lines[1].strip() == _HOOK_MARKER
 
 
 def cmd_hook(args: argparse.Namespace) -> int:
@@ -409,44 +650,90 @@ def cmd_hook(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
-    hooks_dir = Path(hooks_proc.stdout.decode("utf-8", errors="replace").strip())
+    hooks_dir = Path(hooks_proc.stdout.decode("utf-8", errors="replace").rstrip("\r\n"))
     hook_path = hooks_dir / "pre-commit"
     action = getattr(args, "hook_action", "")
 
     if action == "install":
-        if hook_path.exists():
-            existing = hook_path.read_text(encoding="utf-8", errors="ignore")
-            if _HOOK_MARKER not in existing and not getattr(args, "force", False):
+        if hook_path.is_dir():
+            print(
+                f"{_tag('FAIL', use_stderr=True)} Cannot install hook: {hook_path} is a directory.",
+                file=sys.stderr,
+            )
+            return 1
+        if hook_path.exists() or hook_path.is_symlink():
+            if hook_path.is_symlink() and not getattr(args, "force", False):
                 print(
-                    f"{_tag('FAIL', use_stderr=True)} Refusing to overwrite existing pre-commit hook at {hook_path}. "
-                    "(Fix: pass --force to replace it, or call `vaultproxy scan --staged --fail-on-secrets` from it.)",
+                    f"{_tag('FAIL', use_stderr=True)} Refusing to overwrite symlink pre-commit hook at {hook_path}. "
+                    "(Fix: pass --force to replace the symlink.)",
                     file=sys.stderr,
                 )
                 return 1
+            if not hook_path.is_symlink():
+                existing = hook_path.read_text(encoding="utf-8", errors="ignore")
+                if not _has_managed_hook_marker(existing) and not getattr(args, "force", False):
+                    print(
+                        f"{_tag('FAIL', use_stderr=True)} Refusing to overwrite existing pre-commit hook at {hook_path}. "
+                        "(Fix: pass --force to replace it, or call `vaultproxy scan --staged --fail-on-secrets` from it.)",
+                        file=sys.stderr,
+                    )
+                    return 1
+            if hook_path.is_symlink():
+                hook_path.unlink()
         hooks_dir.mkdir(parents=True, exist_ok=True)
         py_exec = shlex.quote(sys.executable.replace("\\", "/"))
+        extra_args = ""
+        block_types = getattr(args, "block_types", None)
+        if block_types:
+            extra_args = f" --block-types {shlex.quote(block_types)}"
         script = (
             "#!/usr/bin/env sh\n"
             f"{_HOOK_MARKER}\n"
             "# Checks only staged git content and never prints secret values.\n"
-            f"exec {py_exec} -m vaultproxy scan --staged --fail-on-secrets\n"
+            "VAULT_IGNORE_DOTENV=1 export VAULT_IGNORE_DOTENV\n"
+            f"exec {py_exec} -P -m vaultproxy scan --staged --fail-on-secrets{extra_args}\n"
         )
-        hook_path.write_text(script, encoding="utf-8", newline="\n")
-        if os.name != "nt":
-            mode = hook_path.stat().st_mode
-            hook_path.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        try:
+            hook_path.write_text(script, encoding="utf-8", newline="\n")
+            if os.name != "nt":
+                mode = hook_path.stat().st_mode
+                hook_path.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        except OSError as exc:
+            print(
+                f"{_tag('FAIL', use_stderr=True)} Could not write pre-commit hook at {hook_path} ({type(exc).__name__}).",
+                file=sys.stderr,
+            )
+            return 1
+        hp_cfg = _git_output("config", "--get", "core.hooksPath")
+        if hp_cfg.returncode == 0 and hp_cfg.stdout.strip():
+            print(
+                f"{_tag('WARN', use_stderr=True)} core.hooksPath is configured; this hook applies to all repos sharing {hooks_dir}.",
+                file=sys.stderr,
+            )
         print(
             f"{_tag('PASS')} Installed VaultProxy pre-commit hook at {hook_path} "
-            "(checks staged content only; never prints secret values)."
+            "(checks staged content only; blocks secrets/IDs, warns on contact details; never prints secret values)."
         )
         return 0
 
     if action == "uninstall":
-        if not hook_path.exists():
+        if hook_path.is_dir():
+            print(
+                f"{_tag('FAIL', use_stderr=True)} Cannot remove hook: {hook_path} is a directory.",
+                file=sys.stderr,
+            )
+            return 1
+        if not hook_path.exists() and not hook_path.is_symlink():
             print(f"[INFO] No pre-commit hook found at {hook_path}.")
             return 0
+        if hook_path.is_symlink():
+            print(
+                f"{_tag('FAIL', use_stderr=True)} Refusing to remove symlink pre-commit hook at {hook_path}.",
+                file=sys.stderr,
+            )
+            return 1
         existing = hook_path.read_text(encoding="utf-8", errors="ignore")
-        if _HOOK_MARKER not in existing:
+        if not _has_managed_hook_marker(existing):
             print(
                 f"{_tag('FAIL', use_stderr=True)} Refusing to remove non-VaultProxy pre-commit hook at {hook_path}.",
                 file=sys.stderr,
@@ -470,7 +757,6 @@ def cmd_scan(args: argparse.Namespace) -> int:
     files_to_scan: list[Path] = []
     skipped_files: list[dict[str, str]] = []
     seen_files: set[Path] = set()
-    max_scan_bytes = 1048576
 
     ignore_dirs = {
         ".git",
@@ -515,10 +801,29 @@ def cmd_scan(args: argparse.Namespace) -> int:
         ".csv",
         ".sql",
         ".log",
+        ".pem",
+        ".key",
+        ".p12",
+        ".pfx",
+        ".tfvars",
+        ".tf",
+        ".npmrc",
+        ".pypirc",
+        ".netrc",
+        ".htpasswd",
     )
-    scan_filenames = {"Dockerfile", "docker-compose.yml", "Podfile"}
-
-    cwd_patterns = _load_ignore_patterns(Path.cwd() / ".vaultproxyignore")
+    scan_filenames = {
+        "dockerfile",
+        "docker-compose.yml",
+        "docker-compose.yaml",
+        "podfile",
+        "credentials",
+        ".npmrc",
+        ".pypirc",
+        ".netrc",
+        ".htpasswd",
+        ".git-credentials",
+    }
 
     for p_str in raw_paths:
         scan_target = Path(p_str)
@@ -527,15 +832,17 @@ def cmd_scan(args: argparse.Namespace) -> int:
             return 1
 
         if scan_target.is_file():
-            try:
-                rel_posix = scan_target.resolve().relative_to(Path.cwd().resolve()).as_posix()
-            except ValueError:
-                rel_posix = scan_target.name
-            if cwd_patterns and _is_ignored_path(rel_posix, False, cwd_patterns):
+            target_dir = scan_target.resolve().parent
+            file_patterns = _load_ignore_patterns(target_dir / ".vaultproxyignore")
+            if file_patterns and _is_ignored_path(scan_target.name, False, file_patterns):
                 skipped_files.append({"path": str(scan_target), "reason": "ignored"})
                 continue
             try:
-                if scan_target.stat().st_size > max_scan_bytes:
+                st = scan_target.stat()
+                if not stat.S_ISREG(st.st_mode):
+                    skipped_files.append({"path": str(scan_target), "reason": "special_file"})
+                    continue
+                if st.st_size > _MAX_CHUNKED_SCAN_BYTES:
                     skipped_files.append({"path": str(scan_target), "reason": "too_large"})
                     continue
             except OSError:
@@ -546,24 +853,31 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 seen_files.add(resolved)
                 files_to_scan.append(scan_target)
         else:
+            target_root_resolved = scan_target.resolve()
             root_ignore = scan_target / ".vaultproxyignore"
-            active_patterns = _load_ignore_patterns(root_ignore) if root_ignore.is_file() else cwd_patterns
-            dir_patterns_map: dict[Path, list[str]] = {scan_target: active_patterns}
+            root_scoped: list[tuple[str, list[str]]] = (
+                [("", _load_ignore_patterns(root_ignore))] if root_ignore.is_file() else []
+            )
+            dir_patterns_map: dict[Path, list[tuple[str, list[str]]]] = {scan_target: root_scoped}
             for root, dirs, files in os.walk(scan_target):
                 root_path = Path(root)
-                parent_patterns = dir_patterns_map.get(root_path.parent, active_patterns)
+                parent_scoped = dir_patterns_map.get(root_path.parent, root_scoped)
                 local_ignore = root_path / ".vaultproxyignore"
                 if root_path != scan_target and local_ignore.is_file():
-                    current_patterns = parent_patterns + _load_ignore_patterns(local_ignore)
+                    rel_d = root_path.relative_to(scan_target).as_posix()
+                    current_scoped = parent_scoped + [(rel_d, _load_ignore_patterns(local_ignore))]
                 else:
-                    current_patterns = active_patterns if root_path == scan_target else parent_patterns
-                dir_patterns_map[root_path] = current_patterns
+                    current_scoped = root_scoped if root_path == scan_target else parent_scoped
+                dir_patterns_map[root_path] = current_scoped
                 kept_dirs: list[str] = []
+                has_negation = any(
+                    pat.startswith("!") for _b, pats in current_scoped for pat in pats
+                )
                 for d in dirs:
                     if d in ignore_dirs:
                         continue
                     rel_dir = (root_path / d).relative_to(scan_target).as_posix()
-                    if current_patterns and _is_ignored_path(rel_dir, True, current_patterns):
+                    if current_scoped and not has_negation and _is_ignored_scoped(rel_dir, True, current_scoped):
                         skipped_files.append({"path": str(root_path / d), "reason": "ignored"})
                         continue
                     kept_dirs.append(d)
@@ -571,18 +885,32 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
                 for file in files:
                     p = root_path / file
+                    f_low = file.lower()
                     if not (
-                        file.startswith(".env")
-                        or file.endswith(scan_extensions)
-                        or file in scan_filenames
+                        f_low.startswith(".env")
+                        or f_low.startswith("dockerfile.")
+                        or f_low.endswith(".env")
+                        or f_low.endswith(scan_extensions)
+                        or f_low in scan_filenames
                     ):
                         continue
                     rel_file = p.relative_to(scan_target).as_posix()
-                    if current_patterns and _is_ignored_path(rel_file, False, current_patterns):
+                    if current_scoped and _is_ignored_scoped(rel_file, False, current_scoped):
                         skipped_files.append({"path": str(p), "reason": "ignored"})
                         continue
                     try:
-                        if p.stat().st_size > max_scan_bytes:
+                        if p.is_symlink():
+                            resolved_link = p.resolve()
+                            try:
+                                resolved_link.relative_to(target_root_resolved)
+                            except ValueError:
+                                skipped_files.append({"path": str(p), "reason": "symlink_outside"})
+                                continue
+                        st = p.stat()
+                        if not stat.S_ISREG(st.st_mode):
+                            skipped_files.append({"path": str(p), "reason": "special_file"})
+                            continue
+                        if st.st_size > _MAX_CHUNKED_SCAN_BYTES:
                             skipped_files.append({"path": str(p), "reason": "too_large"})
                             continue
                         resolved = p.resolve()
@@ -606,30 +934,15 @@ def cmd_scan(args: argparse.Namespace) -> int:
             )
             skipped_files.append({"path": str(file_path), "reason": "unreadable"})
             continue
-        if _is_binary_bytes(raw_bytes[:8192]):
+        content = _decode_scan_bytes(raw_bytes)
+        if content is None:
             skipped_files.append({"path": str(file_path), "reason": "binary"})
             continue
-        try:
-            content = raw_bytes.decode("utf-8", errors="ignore")
-        except UnicodeError as exc:
-            print(
-                f"{_tag('WARN', use_stderr=True)} Skipping unreadable file {file_path} ({type(exc).__name__}).",
-                file=sys.stderr,
-            )
-            skipped_files.append({"path": str(file_path), "reason": "unreadable"})
-            continue
         scanned_count += 1
-        if not content.strip():
-            continue
-        from vaultproxy.masking import MaskingEngine
-        from vaultproxy.vault import RequestVault
-
-        vault = RequestVault()
-        engine = MaskingEngine(vault)
-        engine.mask_text(content)
-        if vault.type_counts:
-            total_findings[str(file_path)] = dict(vault.type_counts)
-            total_entities_count += sum(vault.type_counts.values())
+        counts = _scan_text_chunked(content)
+        if counts:
+            total_findings[str(file_path)] = counts
+            total_entities_count += sum(counts.values())
 
     return _emit_scan_report(
         args=args,

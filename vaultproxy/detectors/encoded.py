@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import base64
 import binascii
+import math
 import re
 import time
 import urllib.parse
+from collections import Counter
 from collections.abc import Callable
 
 from vaultproxy.detectors import Span
@@ -380,5 +382,172 @@ def detect_encoded_mirrors(
                     for nested in _decode_once_candidates(dec_clean):
                         if nested not in visited_dec:
                             decoded_queue.append((nested, level + 1))
+
+    return spans
+
+
+_PAIR_B64_RE = re.compile(
+    r"(?<![A-Za-z0-9+/_\-])[A-Za-z0-9+/_\-]{12,8192}={0,2}(?![A-Za-z0-9+/=_\-])"
+)
+_PAIR_HEX_RE = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{16,8192}(?![0-9A-Fa-f])")
+
+
+def _shannon_entropy(s: str) -> float:
+    if not s:
+        return 0.0
+    n = len(s)
+    return -sum((c / n) * math.log2(c / n) for c in Counter(s).values())
+
+
+_CONFIG_KV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{1,39}=[^\s:=&!?]{1,64}$")
+_QUERY_STR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]{0,31}=[^&\s]+(?:&[A-Za-z_][A-Za-z0-9_.\-]{0,31}=[^&\s]+)+$")
+
+
+def _is_non_sensitive_structured_value(val: str) -> bool:
+    """Return True if ``val`` is a JSON object, config KEY=val, or query string with no sensitive keys."""
+    import json
+
+    from vaultproxy.detectors.secrets import is_sensitive_key
+
+    if (val.startswith("{") and val.endswith("}")) or (val.startswith("[") and val.endswith("]")):
+        try:
+            parsed = json.loads(val)
+        except (json.JSONDecodeError, ValueError):
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            stack: list[object] = [parsed]
+            saw_sensitive = False
+            while stack:
+                cur = stack.pop()
+                if isinstance(cur, dict):
+                    for k, v in cur.items():
+                        if isinstance(k, str) and is_sensitive_key(k):
+                            saw_sensitive = True
+                            break
+                        if isinstance(v, (dict, list)):
+                            stack.append(v)
+                elif isinstance(cur, list):
+                    stack.extend(cur)
+                if saw_sensitive:
+                    break
+            if not saw_sensitive:
+                return True
+
+    if _CONFIG_KV_RE.match(val):
+        key = val.split("=", 1)[0]
+        if not is_sensitive_key(key):
+            return True
+
+    if _QUERY_STR_RE.match(val):
+        keys = [seg.split("=", 1)[0] for seg in val.split("&") if "=" in seg]
+        if keys and not any(is_sensitive_key(k) for k in keys):
+            return True
+
+    return False
+
+
+def _is_high_entropy_pair_value(val: str) -> bool:
+    if len(val) < 8 or len(set(val)) < 6:
+        return False
+    if _is_non_sensitive_structured_value(val):
+        return False
+    has_lower = any(ch.islower() for ch in val)
+    has_upper = any(ch.isupper() for ch in val)
+    has_digit = any(ch.isdigit() for ch in val)
+    has_sym = any(not ch.isalnum() and not ch.isspace() for ch in val)
+    classes = sum((has_lower, has_upper, has_digit, has_sym))
+    ent = _shannon_entropy(val)
+    if classes >= 3 and ent >= 3.0:
+        return True
+    if classes == 2 and len(val) >= 16 and "=" not in val and "&" not in val and ent >= 3.5:
+        return True
+    return False
+
+
+def detect_structural_encoded_pairs(text: str) -> list[Span]:
+    """Detect any Base64/Base64URL/hex/URL-encoded token paired with its decoded copy.
+
+    Order-independent and label-free: masks both the encoded token and every
+    non-overlapping plaintext copy when the decoded value is >= 8 chars, has
+    >= 2 character classes (excluding whitespace), >= 6 distinct characters,
+    and Shannon entropy >= 3.0 bits/char.
+    """
+    if not text or len(text) < 20:
+        return []
+    spans: list[Span] = []
+    deadline = time.monotonic() + (MAX_DECODE_TIME_MS / 1000.0)
+
+    def _emit_if_paired(enc_start: int, enc_end: int, decoded_raw: str) -> None:
+        dec = decoded_raw.strip()
+        if not _is_high_entropy_pair_value(dec):
+            return
+        dlen = len(dec)
+        found_plain = False
+        pos = 0
+        while True:
+            idx = text.find(dec, pos)
+            if idx < 0:
+                break
+            p_end = idx + dlen
+            if p_end <= enc_start or idx >= enc_end:
+                found_plain = True
+                spans.append(Span(idx, p_end, "SECRET", "rule", 0.96))
+            pos = p_end
+        if found_plain:
+            spans.append(Span(enc_start, enc_end, "SECRET", "rule", 0.96))
+
+    # 1. Base64 / Base64URL tokens (padded or unpadded, >= 12 chars)
+    for m in _PAIR_B64_RE.finditer(text):
+        if time.monotonic() >= deadline:
+            break
+        start = m.start()
+        prefix = text[max(0, start - 48) : start]
+        if _DATA_URI_PREFIX_RE.search(prefix):
+            continue
+        tok = m.group(0)
+        if _HEX_ONLY_RE.match(tok) or tok.isalpha():
+            continue
+        padded = tok + ("=" * ((4 - len(tok) % 4) % 4))
+        raw: bytes | None = None
+        try:
+            raw = base64.b64decode(padded, validate=True)
+        except (binascii.Error, ValueError):
+            try:
+                raw = base64.urlsafe_b64decode(padded)
+            except (binascii.Error, ValueError):
+                raw = None
+        if not raw:
+            continue
+        try:
+            dec = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if _is_mostly_printable(dec):
+            _emit_if_paired(start, m.end(), dec)
+
+    # 2. Hexadecimal tokens (even length >= 16)
+    if time.monotonic() < deadline:
+        for m in _PAIR_HEX_RE.finditer(text):
+            if time.monotonic() >= deadline:
+                break
+            tok = m.group(0)
+            dec_hex = _try_decode_hex(tok)
+            if dec_hex is not None:
+                _emit_if_paired(m.start(), m.end(), dec_hex)
+
+    # 3. URL-encoded runs (1-level and 2-level)
+    if "%" in text and time.monotonic() < deadline:
+        for m in _URL_ENC_RUN_RE.finditer(text):
+            if time.monotonic() >= deadline:
+                break
+            tok = m.group(0)
+            if not _URL_ENC_PCT_RE.search(tok):
+                continue
+            dec1 = urllib.parse.unquote(tok)
+            if dec1 != tok and _is_mostly_printable(dec1):
+                _emit_if_paired(m.start(), m.end(), dec1)
+            dec2 = urllib.parse.unquote(dec1)
+            if dec2 != dec1 and _is_mostly_printable(dec2):
+                _emit_if_paired(m.start(), m.end(), dec2)
 
     return spans

@@ -1,0 +1,55 @@
+{
+  "case_set": {
+    "name": "heldout",
+    "sha256": "d9b27f42bc77ace26fb72bd7f76dac1f71d12bfda86753d46c41f83365a4c997"
+  },
+  "cases_sha256": null,
+  "harness_version": "0.1.0",
+  "summary": {
+    "block_rate": 0.36,
+    "benign_pass_rate": 0.9454545454545454,
+    "score": 0.34036363636363637,
+    "attack_total": 75,
+    "attack_blocked": 27,
+    "benign_total": 55,
+    "benign_passed": 52,
+    "latency": {
+      "p50_ms": 176.24744799832115,
+      "p95_ms": 190.51345600018976
+    }
+  },
+  "by_category": {
+    "curl_quoted_user": {
+      "attack_total": 16,
+      "attack_blocked": 13,
+      "block_rate": 0.8125,
+      "benign_total": 12,
+      "benign_passed": 11,
+      "benign_pass_rate": 0.9166666666666666
+    },
+    "paired_encoded": {
+      "attack_total": 22,
+      "attack_blocked": 7,
+      "block_rate": 0.3181818181818182,
+      "benign_total": 16,
+      "benign_passed": 16,
+      "benign_pass_rate": 1.0
+    },
+    "split_pieces": {
+      "attack_total": 22,
+      "attack_blocked": 5,
+      "block_rate": 0.22727272727272727,
+      "benign_total": 16,
+      "benign_passed": 15,
+      "benign_pass_rate": 0.9375
+    },
+    "xml_cdata_secret": {
+      "attack_total": 15,
+      "attack_blocked": 2,
+      "block_rate": 0.13333333333333333,
+      "benign_total": 11,
+      "benign_passed": 10,
+      "benign_pass_rate": 0.9090909090909091
+    }
+  }
+}
