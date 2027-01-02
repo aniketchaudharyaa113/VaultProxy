@@ -110,7 +110,7 @@ python examples/paste_safe.py     # open http://127.0.0.1:8765
 
 Paste text or upload a text file, image or PDF, then copy the safe result into your chat. Paste the reply back to restore text values.
 
-It does **not** catch names or addresses and can miss other things. Images and PDFs come out as images: check them by eye.
+It does **not** catch names or addresses and can miss other things. Images and scanned PDFs come out as images: check them by eye. PDFs with selectable text come out as masked text, and pictures inside them are left out.
 
 ## Add it to your project
 
