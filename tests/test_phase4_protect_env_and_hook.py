@@ -51,7 +51,17 @@ def test_run_protect_env_sets_known_secrets_and_never_logs_values(
     old_env = os.environ.get("VAULT_KNOWN_SECRETS_FILE")
     try:
         with patch("uvicorn.run") as mock_uvicorn:
-            rc = main(["run", "--protect-env", str(env_file), "--port", "8123"])
+            rc = main(
+                [
+                    "run",
+                    "--upstream",
+                    "http://127.0.0.1:8001",
+                    "--protect-env",
+                    str(env_file),
+                    "--port",
+                    "8123",
+                ]
+            )
         assert rc == 0
         assert mock_uvicorn.call_count == 1
         assert Path(settings.VAULT_KNOWN_SECRETS_FILE).resolve() == env_file.resolve()
@@ -75,13 +85,13 @@ def test_run_protect_env_missing_or_directory_fails_closed(
 ) -> None:
     missing = tmp_path / "nope.env"
     with patch("uvicorn.run") as mock_uvicorn:
-        assert main(["run", "--protect-env", str(missing)]) == 1
+        assert main(["run", "--upstream", "http://127.0.0.1:8001", "--protect-env", str(missing)]) == 1
         assert mock_uvicorn.call_count == 0
     err = capsys.readouterr().err
     assert "not found" in err.lower() or "missing" in err.lower()
 
     with patch("uvicorn.run") as mock_uvicorn:
-        assert main(["run", "--protect-env", str(tmp_path)]) == 1
+        assert main(["run", "--upstream", "http://127.0.0.1:8001", "--protect-env", str(tmp_path)]) == 1
         assert mock_uvicorn.call_count == 0
 
 

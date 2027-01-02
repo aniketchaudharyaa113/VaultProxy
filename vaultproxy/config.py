@@ -1,9 +1,59 @@
 import os
+import re
 import warnings
 from urllib.parse import urlparse
 
 from pydantic import ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+CONTACT_AND_NETWORK_TYPES = frozenset(
+    {"EMAIL", "MOBILE", "PHONE_E164", "US_PHONE", "IPV4", "IPV6", "MAC"}
+)
+_BLOCK_TYPE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_\-]+$")
+
+
+def parse_exact_allowlist(raw: str) -> frozenset[str]:
+    """Parse comma-separated exact literal allowlist values (case-sensitive)."""
+    if not raw:
+        return frozenset()
+    return frozenset(item.strip() for item in raw.split(",") if item.strip())
+
+
+def normalize_block_types(raw: str) -> str:
+    """Validate and normalize a ``VAULT_BLOCK_TYPES`` policy string."""
+    if not raw or not raw.strip():
+        return ""
+    low = raw.strip().lower()
+    if low == "all":
+        return "all"
+    if low in ("high-risk", "high_risk", "secrets-and-ids"):
+        return "high-risk"
+    parts = sorted({item.strip().upper() for item in raw.split(",") if item.strip()})
+    if not parts:
+        return ""
+    for part in parts:
+        if not _BLOCK_TYPE_TOKEN_RE.match(part):
+            raise ValueError(
+                f"Invalid VAULT_BLOCK_TYPES entry '{part}'. Use 'all', 'high-risk', or comma-separated entity types (e.g. SECRET,CARD,PAN)."
+            )
+    return ",".join(parts)
+
+
+def blocked_types_in_counts(counts: dict[str, int], policy_raw: str) -> dict[str, int]:
+    """Return subset of ``counts`` that must be blocked under ``policy_raw``."""
+    norm = normalize_block_types(policy_raw) if policy_raw else ""
+    if not norm or not counts:
+        return {}
+    if norm == "all":
+        return {k: v for k, v in counts.items() if v > 0}
+    if norm == "high-risk":
+        return {
+            k: v
+            for k, v in counts.items()
+            if v > 0 and k.upper() not in CONTACT_AND_NETWORK_TYPES
+        }
+    chosen = frozenset(norm.split(","))
+    return {k: v for k, v in counts.items() if v > 0 and k.upper() in chosen}
 
 
 def build_upstream_url(base_url: str, endpoint: str) -> str:
@@ -71,6 +121,12 @@ class Settings(BaseSettings):
     # Optional exact-match allowlist / denylist (comma-separated literal values)
     VAULT_ALLOWLIST_EXACT: str = ""
     VAULT_DENYLIST_EXACT: str = ""
+
+    # Opt-in dry-run (reports what would be masked without modifying requests; refused in production)
+    VAULT_DRY_RUN: bool = False
+
+    # Opt-in request block policy: "", "high-risk", "all", or comma-separated types (e.g. "SECRET,CARD,PAN")
+    VAULT_BLOCK_TYPES: str = ""
 
     # Keep exact generic RFC 2606 doc emails and RFC 5737/3849 doc IPs unmasked by default.
     # Real-looking local parts (e.g. alice@example.com) and non-doc IPs stay masked.
@@ -288,12 +344,21 @@ class Settings(BaseSettings):
             raise ValueError(f"{field_name} must be greater than zero.")
         return v
 
+    @field_validator("VAULT_BLOCK_TYPES")
+    @classmethod
+    def validate_vault_block_types(cls, v: str) -> str:
+        return normalize_block_types(v)
+
     @model_validator(mode="after")
     def check_production_constraints(self) -> "Settings":
         """Validate startup production rules."""
         if self.VAULT_PROFILE.lower() == "production":
             if self.DEMO_MODE:
                 raise ValueError("DEMO_MODE=true is refused when VAULT_PROFILE=production.")
+            if self.VAULT_DRY_RUN:
+                raise ValueError(
+                    "VAULT_DRY_RUN=true is refused when VAULT_PROFILE=production (nothing would be protected)."
+                )
             if not self.VAULT_AUTH_TOKEN or len(self.VAULT_AUTH_TOKEN) < 24:
                 raise ValueError(
                     "VAULT_AUTH_TOKEN is required in production profile and must be at least 24 characters long."
@@ -345,6 +410,16 @@ def format_config_error(exc: ValidationError) -> str:
         return (
             "Configuration error: VAULT_AUTH_TOKEN is required in production profile and must be at least 24 characters long. "
             "Fix: run 'vaultproxy init' or set a strong VAULT_AUTH_TOKEN (>=24 chars) in your environment."
+        )
+    if "VAULT_DRY_RUN=true is refused" in err_str:
+        return (
+            "Configuration error: VAULT_DRY_RUN=true is refused when VAULT_PROFILE=production "
+            "(nothing would be protected). Fix: set VAULT_DRY_RUN=false."
+        )
+    if "Invalid VAULT_BLOCK_TYPES" in err_str:
+        return (
+            "Configuration error: Invalid VAULT_BLOCK_TYPES value. "
+            "Fix: use 'all', 'high-risk', or comma-separated entity types such as SECRET,CARD,PAN."
         )
     if "DEMO_MODE=true is refused" in err_str:
         return (

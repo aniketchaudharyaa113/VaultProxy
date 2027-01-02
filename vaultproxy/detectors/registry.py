@@ -275,7 +275,7 @@ def run_rule_detectors(text: str, *, locales: str | None = None) -> list[Span]:
             if raw_span.type == "IPV6" and is_doc_ipv6(orig_slice):
                 continue
         if allowlist:
-            if norm_slice in allowlist or orig_slice in allowlist:
+            if orig_slice in allowlist:
                 continue
         spans.append(mapped_span)
 
