@@ -223,6 +223,7 @@ def test_run_refuses_non_loopback_bind_without_auth_when_upstream_key_set(
     fake_key = "sk" + "-" + "fake-upstream-key-123456"
     with (
         patch("uvicorn.run") as mock_uv,
+        patch.dict("os.environ", {"UPSTREAM_BASE_URL": "https://api.openai.com/v1"}, clear=False),
         patch.object(settings, "VAULT_AUTH_TOKEN", ""),
         patch.object(settings, "UPSTREAM_API_KEY", fake_key),
         patch.object(settings, "VAULT_ALLOW_UNAUTH_BIND", False),
@@ -243,6 +244,7 @@ def test_run_refuses_non_loopback_bind_without_auth_when_upstream_key_set(
     # Auth token configured permits non-loopback bind
     with (
         patch("uvicorn.run") as mock_uv,
+        patch.dict("os.environ", {"UPSTREAM_BASE_URL": "https://api.openai.com/v1"}, clear=False),
         patch.object(settings, "VAULT_AUTH_TOKEN", "fake_vault_auth_token_1234567890"),
         patch.object(settings, "UPSTREAM_API_KEY", fake_key),
     ):

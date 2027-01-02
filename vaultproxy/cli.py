@@ -6,6 +6,7 @@ import argparse
 import ipaddress
 import os
 import sys
+from pathlib import Path
 from urllib.parse import urlparse
 
 from vaultproxy import __version__
@@ -40,6 +41,7 @@ __all__ = [
     "cmd_init",
     "cmd_run",
     "cmd_scan",
+    "cmd_start",
     "cmd_stats",
     "cmd_version",
     "main",
@@ -54,7 +56,39 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", help="Available subcommands")
 
-    # 1. run
+    # 1. start (zero-.env loopback quick start)
+    start_parser = subparsers.add_parser(
+        "start",
+        help="Start VaultProxy on loopback with no .env; your app keeps its own API key",
+    )
+    start_parser.add_argument(
+        "--provider",
+        required=True,
+        choices=("openai", "anthropic", "gemini", "openrouter", "ollama"),
+        help="Target LLM provider (openai, anthropic, gemini, openrouter, or ollama)",
+    )
+    start_parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Loopback host to bind (default: 127.0.0.1; non-loopback is refused)",
+    )
+    start_parser.add_argument(
+        "--port",
+        type=int,
+        default=8000,
+        help="Local port to bind (default: 8000)",
+    )
+    start_parser.add_argument(
+        "--strict", action="store_true", help="Enable STRICT_MODE"
+    )
+    start_parser.add_argument(
+        "--protect-env",
+        metavar="FILE",
+        default=None,
+        help="Load secret values from FILE into the in-memory known-secrets guard (never logged or persisted)",
+    )
+
+    # 1b. run
     run_parser = subparsers.add_parser("run", help="Start the VaultProxy server")
     run_parser.add_argument(
         "--host", default="127.0.0.1", help="Host to bind (default: 127.0.0.1)"
@@ -331,6 +365,176 @@ def _is_loopback_host(host: str) -> bool:
         return False
 
 
+_START_PROVIDERS: dict[str, tuple[str, str, bool, bool, str]] = {
+    # provider -> (upstream_base_url, client_env_var, include_v1_suffix, passthrough_auth, key_note)
+    "openai": (
+        "https://api.openai.com/v1",
+        "OPENAI_BASE_URL",
+        True,
+        True,
+        "Keep your OPENAI_API_KEY in your app.",
+    ),
+    "anthropic": (
+        "https://api.anthropic.com/v1",
+        "ANTHROPIC_BASE_URL",
+        False,
+        True,
+        "Keep your ANTHROPIC_API_KEY in your app (no /v1 suffix — SDKs append /v1/messages).",
+    ),
+    "gemini": (
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "OPENAI_BASE_URL",
+        True,
+        True,
+        "Keep your GEMINI_API_KEY in your OpenAI-compatible client.",
+    ),
+    "openrouter": (
+        "https://openrouter.ai/api/v1",
+        "OPENAI_BASE_URL",
+        True,
+        True,
+        "Keep your OPENROUTER_API_KEY in your app.",
+    ),
+    "ollama": (
+        "http://127.0.0.1:11434/v1",
+        "OPENAI_BASE_URL",
+        True,
+        False,
+        "Ollama needs no API key (OpenAI SDKs accept api_key='ollama').",
+    ),
+}
+
+
+def _dotenv_has_upstream(env_path: Path) -> bool:
+    if os.getenv("VAULT_IGNORE_DOTENV") == "1" or not env_path.is_file():
+        return False
+    try:
+        raw = env_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("export "):
+            stripped = stripped[7:].strip()
+        if stripped.startswith("UPSTREAM_BASE_URL") and "=" in stripped:
+            key, val = stripped.split("=", 1)
+            if key.strip() == "UPSTREAM_BASE_URL" and val.strip().strip("\"'"):
+                return True
+    return False
+
+
+def _is_upstream_configured(args_upstream: str | None) -> bool:
+    if args_upstream and args_upstream.strip():
+        return True
+    if os.getenv("UPSTREAM_BASE_URL", "").strip():
+        return True
+    return _dotenv_has_upstream(Path(".env"))
+
+
+def _format_host_for_url(host: str) -> str:
+    clean = host.strip().strip("[]")
+    return f"[{clean}]" if ":" in clean else clean
+
+
+def _apply_protect_env(protect_env: str, min_len: int) -> str | None:
+    from vaultproxy.known_secrets import (
+        clear_known_secrets_cache,
+        validate_protect_env_file,
+    )
+
+    resolved_env, env_count, env_err = validate_protect_env_file(protect_env)
+    if env_err is not None or resolved_env is None:
+        return env_err or "Invalid --protect-env file."
+    os.environ["VAULT_KNOWN_SECRETS_FILE"] = resolved_env
+    clear_known_secrets_cache()
+    if env_count == 0:
+        print(
+            f"{_tag('WARN', use_stderr=True)} --protect-env loaded 0 eligible secret(s) "
+            f"from {protect_env} (check VAULT_KNOWN_SECRETS_MIN_LEN={min_len}).",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            f"{_tag('INFO', use_stderr=True)} Protecting {env_count} value(s) in memory "
+            f"from {protect_env} (never logged or persisted).",
+            file=sys.stderr,
+        )
+    return None
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    if not _is_loopback_host(args.host):
+        print(
+            f"{_tag('FAIL', use_stderr=True)} Refusing to bind 'vaultproxy start' to non-loopback host '{args.host}'. "
+            "VaultProxy never forwards client API keys unless bound to loopback (127.0.0.1, ::1, or localhost). "
+            "(Fix: omit --host or pass --host 127.0.0.1.)",
+            file=sys.stderr,
+        )
+        return 1
+
+    import uvicorn
+
+    from vaultproxy.config import reload_settings, settings
+
+    upstream_url, env_var, include_v1, passthrough, key_note = _START_PROVIDERS[args.provider]
+    os.environ["VAULT_IGNORE_DOTENV"] = "1"
+    os.environ["UPSTREAM_BASE_URL"] = upstream_url
+    os.environ["UPSTREAM_API_KEY"] = ""
+    os.environ["VAULT_AUTH_TOKEN"] = ""
+    os.environ["VAULT_PROFILE"] = "development"
+    os.environ["VAULT_ALLOWED_HOSTS"] = ""
+    os.environ["VAULT_SERVER_BIND_HOST"] = args.host
+    os.environ["PASS_THROUGH_CLIENT_AUTH"] = "true" if passthrough else "false"
+    os.environ["STRICT_MODE"] = "true" if args.strict else "false"
+
+    protect_env = getattr(args, "protect_env", None)
+    if protect_env is not None:
+        env_err = _apply_protect_env(protect_env, settings.VAULT_KNOWN_SECRETS_MIN_LEN)
+        if env_err is not None:
+            print(f"{_tag('FAIL', use_stderr=True)} {env_err}", file=sys.stderr)
+            return 1
+
+    try:
+        reload_settings()
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    url_host = _format_host_for_url(args.host)
+    client_base = f"http://{url_host}:{args.port}" + ("/v1" if include_v1 else "")
+    print(f"{_tag('PASS')} VaultProxy started locally (no .env required)", flush=True)
+    print(f"  Provider:  {args.provider} -> {upstream_url} (live session untested unless verified)", flush=True)
+    print(f"  Listening: http://{url_host}:{args.port} (loopback only)", flush=True)
+    print(f"  Copy this line (POSIX):      export {env_var}={client_base}", flush=True)
+    print(f"  Copy this line (PowerShell): $env:{env_var}=\"{client_base}\"", flush=True)
+    print(f"  Note: {key_note}", flush=True)
+    print(
+        f"{_tag('INFO')} Loopback blocks remote callers and cross-site browser requests, "
+        "not other local OS users on a shared host (see docs/LOCAL_AUTH_DESIGN.md).",
+        flush=True,
+    )
+
+    prev_bind_host = os.environ.get("VAULT_SERVER_BIND_HOST")
+    os.environ["VAULT_SERVER_BIND_HOST"] = args.host
+    try:
+        uvicorn.run("vaultproxy.server:app", host=args.host, port=args.port, workers=1)
+    except OSError as exc:
+        print(
+            f"{_tag('FAIL', use_stderr=True)} Failed to bind {args.host}:{args.port} ({type(exc).__name__}). "
+            "(Fix: pick another --port or stop the process already using it.)",
+            file=sys.stderr,
+        )
+        return 1
+    finally:
+        if prev_bind_host is None:
+            os.environ.pop("VAULT_SERVER_BIND_HOST", None)
+        else:
+            os.environ["VAULT_SERVER_BIND_HOST"] = prev_bind_host
+    return 0
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     snippet_lang = getattr(args, "print_sdk_snippet", None)
     if snippet_lang:
@@ -349,6 +553,18 @@ def cmd_run(args: argparse.Namespace) -> int:
         )
         return 1
 
+    if not _is_upstream_configured(args.upstream):
+        print(
+            f"{_tag('FAIL', use_stderr=True)} UPSTREAM_BASE_URL is not configured "
+            "(no --upstream flag, environment variable, or .env entry found).\n"
+            "  Quick start (no .env, keep your own key): vaultproxy start --provider openai\n"
+            "    (also supports: anthropic, gemini, openrouter, ollama)\n"
+            "  Config file setup:                        vaultproxy init\n"
+            "  Explicit upstream URL:                    vaultproxy run --upstream https://api.openai.com/v1",
+            file=sys.stderr,
+        )
+        return 1
+
     if args.upstream:
         parsed = urlparse(args.upstream)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -363,29 +579,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         os.environ["STRICT_MODE"] = "true"
     protect_env = getattr(args, "protect_env", None)
     if protect_env is not None:
-        from vaultproxy.known_secrets import (
-            clear_known_secrets_cache,
-            validate_protect_env_file,
-        )
-
-        resolved_env, env_count, env_err = validate_protect_env_file(protect_env)
-        if env_err is not None or resolved_env is None:
+        env_err = _apply_protect_env(protect_env, settings.VAULT_KNOWN_SECRETS_MIN_LEN)
+        if env_err is not None:
             print(f"{_tag('FAIL', use_stderr=True)} {env_err}", file=sys.stderr)
             return 1
-        os.environ["VAULT_KNOWN_SECRETS_FILE"] = resolved_env
-        clear_known_secrets_cache()
-        if env_count == 0:
-            print(
-                f"{_tag('WARN', use_stderr=True)} --protect-env loaded 0 eligible secret(s) "
-                f"from {protect_env} (check VAULT_KNOWN_SECRETS_MIN_LEN={settings.VAULT_KNOWN_SECRETS_MIN_LEN}).",
-                file=sys.stderr,
-            )
-        else:
-            print(
-                f"{_tag('INFO', use_stderr=True)} Protecting {env_count} value(s) in memory "
-                f"from {protect_env} (never logged or persisted).",
-                file=sys.stderr,
-            )
 
     if args.upstream or args.strict or protect_env is not None:
         try:
@@ -393,6 +590,15 @@ def cmd_run(args: argparse.Namespace) -> int:
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 1
+
+    if not _is_loopback_host(args.host) and settings.PASS_THROUGH_CLIENT_AUTH:
+        print(
+            f"{_tag('FAIL', use_stderr=True)} Refusing to bind {args.host} with PASS_THROUGH_CLIENT_AUTH=true. "
+            "VaultProxy never forwards client API keys unless bound to loopback (127.0.0.1, ::1, or localhost). "
+            "(Fix: bind 127.0.0.1, or disable PASS_THROUGH_CLIENT_AUTH and set UPSTREAM_API_KEY + VAULT_AUTH_TOKEN.)",
+            file=sys.stderr,
+        )
+        return 1
 
     if not _is_loopback_host(args.host) and not settings.VAULT_AUTH_TOKEN:
         override = bool(
@@ -414,6 +620,9 @@ def cmd_run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
 
+    prev_bind_host = os.environ.get("VAULT_SERVER_BIND_HOST")
+    os.environ["VAULT_SERVER_BIND_HOST"] = args.host
+
     try:
         uvicorn.run(
             "vaultproxy.server:app",
@@ -428,6 +637,11 @@ def cmd_run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+    finally:
+        if prev_bind_host is None:
+            os.environ.pop("VAULT_SERVER_BIND_HOST", None)
+        else:
+            os.environ["VAULT_SERVER_BIND_HOST"] = prev_bind_host
     return 0
 
 
@@ -447,7 +661,7 @@ def main(argv: list[str] | None = None) -> int:
 
     import vaultproxy.config as _cfg
 
-    if _cfg.config_error is not None and args.command not in ("version", "init", "hook") and not (
+    if _cfg.config_error is not None and args.command not in ("version", "init", "hook", "start") and not (
         args.command == "scan" and getattr(args, "staged", False)
     ):
         print(_cfg.config_error, file=sys.stderr)
@@ -520,6 +734,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     elif args.command == "stats":
         return cmd_stats(args)
+    elif args.command == "start":
+        return cmd_start(args)
     elif args.command == "run":
         return cmd_run(args)
     else:
