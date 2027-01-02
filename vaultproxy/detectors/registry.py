@@ -9,7 +9,6 @@ import threading
 from collections import OrderedDict
 from importlib.metadata import entry_points
 
-from vaultproxy.config import settings
 from vaultproxy.detectors import Span
 from vaultproxy.detectors.base import DetectorSpec, parse_locales, run_detector
 from vaultproxy.detectors.email import is_generic_doc_email
@@ -38,11 +37,24 @@ from vaultproxy.detectors.packs.india import INDIA_DETECTORS
 from vaultproxy.detectors.packs.sg import SG_DETECTORS
 from vaultproxy.detectors.packs.uk import UK_DETECTORS
 from vaultproxy.detectors.packs.us import US_DETECTORS
-from vaultproxy.known_secrets import detect_known_secrets, known_secrets_cache_tag
 
 logger = logging.getLogger("vaultproxy.detectors.registry")
 
 ENTRY_POINT_GROUP = "vaultproxy.detectors"
+
+# Non-locale-pack entity types emitted by VaultProxy's denylist and optional backends.
+BUILTIN_BACKEND_ENTITY_TYPES: frozenset[str] = frozenset(
+    {
+        "ADDRESS",
+        "DENYLIST",
+        "IP",
+        "MEDICAL_LICENSE",
+        "NAME",
+        "NRP",
+        "PERSON",
+        "PHONE",
+    }
+)
 
 BUILTIN_LOCALE_PACKS: dict[str, tuple[DetectorSpec, ...]] = {
     "in": INDIA_DETECTORS,
@@ -79,6 +91,9 @@ def clear_detection_cache() -> None:
 
 
 def _detection_cache_key(text: str, locales_raw: str) -> str:
+    from vaultproxy.config import settings
+    from vaultproxy.known_secrets import known_secrets_cache_tag
+
     h = hashlib.sha256()
     h.update(locales_raw.encode("utf-8"))
     h.update(b"\x00")
@@ -148,8 +163,21 @@ def available_locales() -> list[str]:
     return sorted(names)
 
 
+def available_entity_types() -> list[str]:
+    """Return all known built-in, optional-backend, and plugin entity types sorted."""
+    names = set(BUILTIN_BACKEND_ENTITY_TYPES)
+    for specs in BUILTIN_LOCALE_PACKS.values():
+        for spec in specs:
+            names.add(spec.output_type.upper())
+    for plugin_spec in load_plugin_detectors():
+        names.add(plugin_spec.output_type.upper())
+    return sorted(names)
+
+
 def get_detectors_for_locales(locales_raw: str | None = None) -> list[DetectorSpec]:
     """Return active ``DetectorSpec`` objects for ``locales_raw`` (or ``settings.VAULT_LOCALES``)."""
+    from vaultproxy.config import settings
+
     chosen = parse_locales(
         settings.VAULT_LOCALES if locales_raw is None else locales_raw
     )
@@ -171,6 +199,9 @@ def run_rule_detectors(text: str, *, locales: str | None = None) -> list[Span]:
     """Run active rule-based detectors on normalized text and map spans back to original offsets."""
     if not text:
         return []
+    from vaultproxy.config import settings
+    from vaultproxy.known_secrets import detect_known_secrets
+
     locales_raw = settings.VAULT_LOCALES if locales is None else locales
     use_cache = not settings.PRESIDIO_ENABLED and not settings.GLINER_ENABLED and len(text) <= 65536
     cache_key = ""

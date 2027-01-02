@@ -854,7 +854,11 @@ def main(argv: list[str] | None = None) -> int:
         os.environ["VAULT_IGNORE_DOTENV"] = "1"
         from vaultproxy.config import reload_settings
 
-        reload_settings()
+        try:
+            reload_settings()
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
 
     import vaultproxy.config as _cfg
 

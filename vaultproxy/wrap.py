@@ -310,6 +310,15 @@ def run_wrapped_agent(
         )
         return 2
 
+    if block_types:
+        from vaultproxy.config import normalize_block_types
+
+        try:
+            block_types = normalize_block_types(block_types)
+        except ValueError as exc:
+            print(f"[FAIL] {exc}", file=sys.stderr)
+            return 2
+
     resolved_protect_env: str | None = None
     if protect_env is not None:
         from vaultproxy.config import settings

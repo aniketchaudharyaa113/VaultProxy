@@ -1,3 +1,4 @@
+import difflib
 import os
 import re
 import warnings
@@ -19,6 +20,40 @@ def parse_exact_allowlist(raw: str) -> frozenset[str]:
     return frozenset(item.strip() for item in raw.split(",") if item.strip())
 
 
+def _format_invalid_list_error(
+    setting_name: str,
+    invalid_tokens: list[str],
+    valid_names: list[str],
+) -> str:
+    valid_str = ", ".join(valid_names)
+    parts_msg: list[str] = []
+    for tok in invalid_tokens:
+        matches = difflib.get_close_matches(tok, valid_names, n=1, cutoff=0.6)
+        if matches:
+            parts_msg.append(f"'{tok}' (Did you mean '{matches[0]}'?)")
+        else:
+            parts_msg.append(f"'{tok}'")
+    joined = ", ".join(parts_msg)
+    return f"Invalid {setting_name}: {joined}. Valid values are: {valid_str}."
+
+
+def normalize_locales(raw: str) -> str:
+    """Validate and normalize a comma-separated ``VAULT_LOCALES`` string."""
+    if not raw or not raw.strip():
+        return ""
+    from vaultproxy.detectors.registry import available_locales
+
+    valid_list = sorted(set(available_locales()) | {"all"})
+    valid_set = set(valid_list)
+    parts = list(dict.fromkeys(item.strip().lower() for item in raw.split(",") if item.strip()))
+    if not parts:
+        return ""
+    invalid = [p for p in parts if p not in valid_set]
+    if invalid:
+        raise ValueError(_format_invalid_list_error("VAULT_LOCALES", invalid, valid_list))
+    return ",".join(parts)
+
+
 def normalize_block_types(raw: str) -> str:
     """Validate and normalize a ``VAULT_BLOCK_TYPES`` policy string."""
     if not raw or not raw.strip():
@@ -31,11 +66,16 @@ def normalize_block_types(raw: str) -> str:
     parts = sorted({item.strip().upper() for item in raw.split(",") if item.strip()})
     if not parts:
         return ""
-    for part in parts:
-        if not _BLOCK_TYPE_TOKEN_RE.match(part):
-            raise ValueError(
-                f"Invalid VAULT_BLOCK_TYPES entry '{part}'. Use 'all', 'high-risk', or comma-separated entity types (e.g. SECRET,CARD,PAN)."
-            )
+    from vaultproxy.detectors.registry import available_entity_types
+
+    entity_types = available_entity_types()
+    valid_display = ["all", "high-risk", *entity_types]
+    valid_set = set(entity_types)
+    invalid = [p for p in parts if not _BLOCK_TYPE_TOKEN_RE.match(p) or p not in valid_set]
+    if invalid:
+        raise ValueError(
+            _format_invalid_list_error("VAULT_BLOCK_TYPES", invalid, valid_display)
+        )
     return ",".join(parts)
 
 
@@ -344,6 +384,11 @@ class Settings(BaseSettings):
             raise ValueError(f"{field_name} must be greater than zero.")
         return v
 
+    @field_validator("VAULT_LOCALES")
+    @classmethod
+    def validate_vault_locales(cls, v: str) -> str:
+        return normalize_locales(v)
+
     @field_validator("VAULT_BLOCK_TYPES")
     @classmethod
     def validate_vault_block_types(cls, v: str) -> str:
@@ -416,7 +461,13 @@ def format_config_error(exc: ValidationError) -> str:
             "Configuration error: VAULT_DRY_RUN=true is refused when VAULT_PROFILE=production "
             "(nothing would be protected). Fix: set VAULT_DRY_RUN=false."
         )
-    if "Invalid VAULT_BLOCK_TYPES" in err_str:
+    if "Invalid VAULT_BLOCK_TYPES" in err_str or "Invalid VAULT_LOCALES" in err_str:
+        for item in exc.errors():
+            loc = item.get("loc", ())
+            if loc and loc[0] in ("VAULT_BLOCK_TYPES", "VAULT_LOCALES"):
+                msg = str(item.get("msg", "")).removeprefix("Value error, ").strip()
+                if msg:
+                    return f"Configuration error: {msg}"
         return (
             "Configuration error: Invalid VAULT_BLOCK_TYPES value. "
             "Fix: use 'all', 'high-risk', or comma-separated entity types such as SECRET,CARD,PAN."
