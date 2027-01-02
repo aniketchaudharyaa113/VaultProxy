@@ -87,6 +87,30 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Load secret values from FILE into the in-memory known-secrets guard (never logged or persisted)",
     )
+    start_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report what would be masked without changing outbound requests (NOTHING IS PROTECTED)",
+    )
+    start_parser.add_argument(
+        "--allowlist",
+        action="append",
+        default=None,
+        metavar="VALUE",
+        help="Exact literal value never to mask (repeatable; weakens protection; count only shown)",
+    )
+    start_parser.add_argument(
+        "--allowlist-file",
+        default=None,
+        metavar="FILE",
+        help="File containing exact literal values never to mask (one per line; # comments ignored)",
+    )
+    start_parser.add_argument(
+        "--block-types",
+        default=None,
+        metavar="TYPES",
+        help="Refuse requests containing these types (HTTP 400): 'high-risk', 'all', or comma-separated (e.g. SECRET,CARD,PAN)",
+    )
 
     # 1b. run
     run_parser = subparsers.add_parser("run", help="Start the VaultProxy server")
@@ -121,6 +145,30 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         default=None,
         help="Load secret values from FILE into the in-memory known-secrets guard (never logged or persisted)",
+    )
+    run_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report what would be masked without changing outbound requests (NOTHING IS PROTECTED)",
+    )
+    run_parser.add_argument(
+        "--allowlist",
+        action="append",
+        default=None,
+        metavar="VALUE",
+        help="Exact literal value never to mask (repeatable; weakens protection; count only shown)",
+    )
+    run_parser.add_argument(
+        "--allowlist-file",
+        default=None,
+        metavar="FILE",
+        help="File containing exact literal values never to mask (one per line; # comments ignored)",
+    )
+    run_parser.add_argument(
+        "--block-types",
+        default=None,
+        metavar="TYPES",
+        help="Refuse requests containing these types (HTTP 400): 'high-risk', 'all', or comma-separated (e.g. SECRET,CARD,PAN)",
     )
 
     # 2. init
@@ -464,6 +512,67 @@ def _apply_protect_env(protect_env: str, min_len: int) -> str | None:
     return None
 
 
+def _resolve_allowlist_args(
+    args: argparse.Namespace,
+) -> tuple[str | None, int, str | None]:
+    """Return ``(csv_or_none, count, error_or_none)`` without echoing raw values."""
+    cli_vals = getattr(args, "allowlist", None) or []
+    allow_file = getattr(args, "allowlist_file", None)
+    if not cli_vals and allow_file is None:
+        return None, 0, None
+
+    entries: list[str] = []
+    for raw_item in cli_vals:
+        for piece in raw_item.split(","):
+            clean = piece.strip()
+            if clean:
+                entries.append(clean)
+
+    if allow_file is not None:
+        path = Path(allow_file)
+        if not path.exists():
+            return None, 0, f"Allowlist file not found: {allow_file} (Fix: verify the path exists.)"
+        if not path.is_file():
+            return None, 0, f"Allowlist path is not a regular file: {allow_file}"
+        try:
+            content = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            return None, 0, f"Could not read allowlist file {allow_file} ({type(exc).__name__})."
+        for line in content.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            entries.append(stripped)
+
+    unique = list(dict.fromkeys(entries))
+    return ",".join(unique), len(unique), None
+
+
+def _print_policy_banner(
+    *,
+    dry_run: bool,
+    allowlist_count: int,
+    block_types: str,
+) -> None:
+    if dry_run:
+        print(
+            f"{_tag('WARN')} DRY-RUN MODE ACTIVE — NOTHING IS PROTECTED. "
+            "Outbound requests are sent unmasked.",
+            flush=True,
+        )
+    if allowlist_count > 0:
+        print(
+            f"{_tag('WARN')} Allowlist active: {allowlist_count} exact value(s) "
+            "will NOT be masked (weakens protection).",
+            flush=True,
+        )
+    if block_types:
+        print(
+            f"{_tag('INFO')} Block mode active: requests containing {block_types} return HTTP 400.",
+            flush=True,
+        )
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     if not _is_loopback_host(args.host):
         print(
@@ -476,8 +585,25 @@ def cmd_start(args: argparse.Namespace) -> int:
 
     import uvicorn
 
-    from vaultproxy.config import reload_settings, settings
+    from vaultproxy.config import (
+        normalize_block_types,
+        reload_settings,
+        settings,
+    )
 
+    allow_csv, allow_count, allow_err = _resolve_allowlist_args(args)
+    if allow_err is not None:
+        print(f"{_tag('FAIL', use_stderr=True)} {allow_err}", file=sys.stderr)
+        return 1
+
+    raw_block = getattr(args, "block_types", None) or ""
+    try:
+        norm_block = normalize_block_types(raw_block)
+    except ValueError as exc:
+        print(f"{_tag('FAIL', use_stderr=True)} {exc}", file=sys.stderr)
+        return 1
+
+    dry_run_flag = bool(getattr(args, "dry_run", False))
     upstream_url, env_var, include_v1, passthrough, key_note = _START_PROVIDERS[args.provider]
     os.environ["VAULT_IGNORE_DOTENV"] = "1"
     os.environ["UPSTREAM_BASE_URL"] = upstream_url
@@ -485,9 +611,11 @@ def cmd_start(args: argparse.Namespace) -> int:
     os.environ["VAULT_AUTH_TOKEN"] = ""
     os.environ["VAULT_PROFILE"] = "development"
     os.environ["VAULT_ALLOWED_HOSTS"] = ""
-    os.environ["VAULT_SERVER_BIND_HOST"] = args.host
     os.environ["PASS_THROUGH_CLIENT_AUTH"] = "true" if passthrough else "false"
     os.environ["STRICT_MODE"] = "true" if args.strict else "false"
+    os.environ["VAULT_DRY_RUN"] = "true" if dry_run_flag else "false"
+    os.environ["VAULT_ALLOWLIST_EXACT"] = allow_csv or ""
+    os.environ["VAULT_BLOCK_TYPES"] = norm_block
 
     protect_env = getattr(args, "protect_env", None)
     if protect_env is not None:
@@ -510,6 +638,11 @@ def cmd_start(args: argparse.Namespace) -> int:
     print(f"  Copy this line (POSIX):      export {env_var}={client_base}", flush=True)
     print(f"  Copy this line (PowerShell): $env:{env_var}=\"{client_base}\"", flush=True)
     print(f"  Note: {key_note}", flush=True)
+    _print_policy_banner(
+        dry_run=dry_run_flag,
+        allowlist_count=allow_count,
+        block_types=norm_block,
+    )
     print(
         f"{_tag('INFO')} Loopback blocks remote callers and cross-site browser requests, "
         "not other local OS users on a shared host (see docs/LOCAL_AUTH_DESIGN.md).",
@@ -577,6 +710,24 @@ def cmd_run(args: argparse.Namespace) -> int:
         os.environ["UPSTREAM_BASE_URL"] = args.upstream
     if args.strict:
         os.environ["STRICT_MODE"] = "true"
+    dry_run_arg = bool(getattr(args, "dry_run", False))
+    if dry_run_arg:
+        os.environ["VAULT_DRY_RUN"] = "true"
+    allow_csv, _allow_count, allow_err = _resolve_allowlist_args(args)
+    if allow_err is not None:
+        print(f"{_tag('FAIL', use_stderr=True)} {allow_err}", file=sys.stderr)
+        return 1
+    if allow_csv is not None:
+        os.environ["VAULT_ALLOWLIST_EXACT"] = allow_csv
+    block_arg = getattr(args, "block_types", None)
+    if block_arg is not None:
+        from vaultproxy.config import normalize_block_types
+
+        try:
+            os.environ["VAULT_BLOCK_TYPES"] = normalize_block_types(block_arg)
+        except ValueError as exc:
+            print(f"{_tag('FAIL', use_stderr=True)} {exc}", file=sys.stderr)
+            return 1
     protect_env = getattr(args, "protect_env", None)
     if protect_env is not None:
         env_err = _apply_protect_env(protect_env, settings.VAULT_KNOWN_SECRETS_MIN_LEN)
@@ -584,12 +735,27 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"{_tag('FAIL', use_stderr=True)} {env_err}", file=sys.stderr)
             return 1
 
-    if args.upstream or args.strict or protect_env is not None:
+    if (
+        args.upstream
+        or args.strict
+        or dry_run_arg
+        or allow_csv is not None
+        or block_arg is not None
+        or protect_env is not None
+    ):
         try:
             reload_settings()
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 1
+
+    from vaultproxy.config import parse_exact_allowlist
+
+    _print_policy_banner(
+        dry_run=bool(settings.VAULT_DRY_RUN),
+        allowlist_count=len(parse_exact_allowlist(settings.VAULT_ALLOWLIST_EXACT)),
+        block_types=settings.VAULT_BLOCK_TYPES,
+    )
 
     if not _is_loopback_host(args.host) and settings.PASS_THROUGH_CLIENT_AUTH:
         print(

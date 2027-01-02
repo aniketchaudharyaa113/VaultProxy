@@ -4,7 +4,7 @@ import re
 import time
 from typing import Any
 
-from vaultproxy.config import settings
+from vaultproxy.config import parse_exact_allowlist, settings
 from vaultproxy.detectors import Span
 from vaultproxy.detectors.registry import run_rule_detectors
 from vaultproxy.detectors.secrets import sensitive_value_span
@@ -434,7 +434,10 @@ class MaskingEngine:
                     ):
                         s_span = sensitive_value_span(k, v)
                         if s_span is not None:
-                            sensitive_json_spans[len(collected_strings)] = s_span
+                            allowlist = parse_exact_allowlist(settings.VAULT_ALLOWLIST_EXACT)
+                            exact_val = v[s_span[0] : s_span[1]]
+                            if not allowlist or exact_val not in allowlist:
+                                sensitive_json_spans[len(collected_strings)] = s_span
 
                     _collect(v, path + [k], in_schema=child_in_schema)
             elif isinstance(obj, list):

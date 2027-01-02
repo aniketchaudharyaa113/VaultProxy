@@ -17,7 +17,13 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from vaultproxy.config import build_upstream_url, config_error, settings
+from vaultproxy.config import (
+    blocked_types_in_counts,
+    build_upstream_url,
+    config_error,
+    parse_exact_allowlist,
+    settings,
+)
 from vaultproxy.detectors.registry import run_rule_detectors
 
 if config_error is not None:
@@ -41,7 +47,7 @@ from vaultproxy.metrics import (
     generate_latest,
     record_request_metrics,
 )
-from vaultproxy.report import create_vault_report_header
+from vaultproxy.report import create_vault_report_header, format_request_summary_line
 from vaultproxy.restore import (
     _restore_nested_strings_gated,
     _scan_json_obj_strings,
@@ -87,6 +93,21 @@ async def startup_event() -> None:
         else f"rules + {settings.GEMMA_MODEL}"
     )
     logger.info(f"Protection: {protection_str}")
+    if settings.VAULT_DRY_RUN:
+        logger.warning(
+            "DRY-RUN MODE ACTIVE — NOTHING IS PROTECTED. Outbound requests are forwarded unmasked."
+        )
+    allowlist_count = len(parse_exact_allowlist(settings.VAULT_ALLOWLIST_EXACT))
+    if allowlist_count:
+        logger.warning(
+            "Allowlist active: %d exact value(s) excluded from masking (weakens protection).",
+            allowlist_count,
+        )
+    if settings.VAULT_BLOCK_TYPES:
+        logger.info(
+            "Block mode active: requests containing %s return HTTP 400.",
+            settings.VAULT_BLOCK_TYPES,
+        )
     if settings.effective_tool_policy == "all":
         logger.warning(
             "VAULT_TOOL_POLICY=all is active: masked values will be restored into any tool call. "
@@ -464,6 +485,61 @@ def get_concurrency_semaphore() -> asyncio.Semaphore:
         _concurrency_semaphore = asyncio.Semaphore(settings.MAX_CONCURRENT_REQUESTS)
         _concurrency_loop = loop
     return _concurrency_semaphore
+
+
+_DRY_RUN_WARNING = "DRY-RUN ACTIVE: NOTHING IS PROTECTED (outbound request sent unmasked)"
+
+
+def _emit_request_line(
+    counts: dict[str, int],
+    *,
+    dry_run: bool = False,
+    blocked: dict[str, int] | None = None,
+    http_status: int | None = None,
+) -> None:
+    print(
+        format_request_summary_line(
+            counts, dry_run=dry_run, blocked=blocked, http_status=http_status
+        ),
+        flush=True,
+    )
+
+
+def _policy_block_response(
+    req_id: str,
+    counts: dict[str, int],
+    blocked: dict[str, int],
+    *,
+    degraded: bool,
+    gemma_used: bool,
+    slm_chunks: int,
+    vision: dict[str, Any] | None = None,
+) -> JSONResponse:
+    types_str = ", ".join(f"{k}={v}" for k, v in sorted(blocked.items()))
+    msg = (
+        f"Request blocked by VaultProxy policy (types: {types_str}). "
+        "Remove or redact these values before retrying."
+    )
+    report_hdr = create_vault_report_header(
+        masked_counts=counts,
+        degraded=degraded,
+        gemma_used=gemma_used,
+        slm_chunks=slm_chunks,
+        vision=vision,
+        blocked_types=blocked,
+    )
+    return JSONResponse(
+        status_code=400,
+        headers={"x-request-id": req_id, "x-vault-report": report_hdr},
+        content={
+            "error": {
+                "message": msg,
+                "type": "invalid_request_error",
+                "code": "vaultproxy_policy_block",
+            },
+            "detail": msg,
+        },
+    )
 
 
 def _auth_error_response() -> JSONResponse:
@@ -884,7 +960,7 @@ async def embeddings(request: Request) -> Response:
         degraded = False
         counts: dict[str, int] = {}
         try:
-            _, body_json = await parse_and_validate_request_body(request)
+            raw_body, body_json = await parse_and_validate_request_body(request)
 
             if settings.VAULT_PROFILE.lower() == "production" and (
                 not isinstance(body_json, dict) or "input" not in body_json
@@ -922,7 +998,24 @@ async def embeddings(request: Request) -> Response:
                 slm_chunks,
             ) = await engine.mask_payload(body_json)
             counts = vault.type_counts
-            masked_bytes = json.dumps(masked_body_json).encode("utf-8")
+            blocked = blocked_types_in_counts(counts, settings.VAULT_BLOCK_TYPES)
+            dry_run = bool(settings.VAULT_DRY_RUN)
+            if blocked and not dry_run:
+                ms = round((time.perf_counter() - t0) * 1000, 2)
+                _emit_request_line(counts, blocked=blocked, http_status=400)
+                record_request_metrics(
+                    ms / 1000.0, sum(counts.values()), degraded, circuit_breaker.state
+                )
+                record_masked_counts(counts, degraded=degraded)
+                return _policy_block_response(
+                    req_id,
+                    counts,
+                    blocked,
+                    degraded=degraded,
+                    gemma_used=gemma_used,
+                    slm_chunks=slm_chunks,
+                )
+            masked_bytes = raw_body if dry_run else json.dumps(masked_body_json).encode("utf-8")
         except HTTPException:
             raise
         except PayloadDepthError as pde:
@@ -946,6 +1039,8 @@ async def embeddings(request: Request) -> Response:
             degraded=degraded,
             gemma_used=gemma_used,
             slm_chunks=slm_chunks,
+            dry_run=dry_run,
+            blocked_types=blocked if (dry_run and blocked) else None,
         )
 
         client = get_httpx_client()
@@ -956,14 +1051,19 @@ async def embeddings(request: Request) -> Response:
             content = await _read_bounded_response(
                 upstream_resp, settings.MAX_RESPONSE_BYTES
             )
-            content = _scan_non_chat_response_bytes(content, vault)
+            if not dry_run:
+                content = _scan_non_chat_response_bytes(content, vault)
             resp_headers = clean_response_headers(upstream_resp.headers)
             resp_headers["x-vault-report"] = report_header
-            resp_headers["x-vault-warning"] = (
-                f"{token_id_warning}; Embeddings of masked text are not comparable across requests"
-                if token_id_warning
-                else "Embeddings of masked text are not comparable across requests"
-            )
+            if dry_run:
+                resp_headers["x-vault-dry-run"] = "true"
+                resp_headers["x-vault-warning"] = _DRY_RUN_WARNING
+            else:
+                resp_headers["x-vault-warning"] = (
+                    f"{token_id_warning}; Embeddings of masked text are not comparable across requests"
+                    if token_id_warning
+                    else "Embeddings of masked text are not comparable across requests"
+                )
             res = Response(
                 content=content,
                 status_code=status_code,
@@ -988,6 +1088,7 @@ async def embeddings(request: Request) -> Response:
             ) from e
 
         ms = round((time.perf_counter() - t0) * 1000, 2)
+        _emit_request_line(counts, dry_run=dry_run, blocked=blocked if dry_run else None)
         logger.info(
             json.dumps(
                 {
@@ -997,6 +1098,7 @@ async def embeddings(request: Request) -> Response:
                     "counts": counts,
                     "degraded": degraded,
                     "strict": settings.STRICT_MODE,
+                    **({"dry_run": True} if dry_run else {}),
                 }
             )
         )
@@ -1037,7 +1139,7 @@ async def chat_completions(request: Request) -> Response:
         degraded = False
         counts: dict[str, int] = {}
         try:
-            _, body_json = await parse_and_validate_request_body(request)
+            raw_body, body_json = await parse_and_validate_request_body(request)
 
             if settings.VAULT_PROFILE.lower() == "production" and (
                 not isinstance(body_json, dict)
@@ -1088,14 +1190,32 @@ async def chat_completions(request: Request) -> Response:
             degraded = degraded or vision_degraded
             gemma_used = gemma_used or vision_gemma_used
             counts = vault.type_counts
+            blocked = blocked_types_in_counts(counts, settings.VAULT_BLOCK_TYPES)
+            dry_run = bool(settings.VAULT_DRY_RUN)
+            if blocked and not dry_run:
+                ms = round((time.perf_counter() - t0) * 1000, 2)
+                _emit_request_line(counts, blocked=blocked, http_status=400)
+                record_request_metrics(
+                    ms / 1000.0, sum(counts.values()), degraded, circuit_breaker.state
+                )
+                record_masked_counts(counts, degraded=degraded)
+                return _policy_block_response(
+                    req_id,
+                    counts,
+                    blocked,
+                    degraded=degraded,
+                    gemma_used=gemma_used,
+                    slm_chunks=slm_chunks,
+                    vision=vision_report.to_dict() if vision_report is not None else None,
+                )
 
-            if settings.DEMO_MODE:
+            if settings.DEMO_MODE and not dry_run:
                 from vaultproxy.health import LAST_MASKED_REQUEST
 
                 LAST_MASKED_REQUEST.clear()
                 LAST_MASKED_REQUEST.update(masked_body_json)
 
-            masked_body = json.dumps(masked_body_json).encode("utf-8")
+            masked_body = raw_body if dry_run else json.dumps(masked_body_json).encode("utf-8")
         except HTTPException:
             raise
         except PayloadDepthError as pde:
@@ -1139,6 +1259,8 @@ async def chat_completions(request: Request) -> Response:
             gemma_used=gemma_used,
             slm_chunks=slm_chunks,
             vision=vision_report.to_dict() if vision_report is not None else None,
+            dry_run=dry_run,
+            blocked_types=blocked if (dry_run and blocked) else None,
         )
 
         client = get_httpx_client()
@@ -1149,7 +1271,14 @@ async def chat_completions(request: Request) -> Response:
 
             resp_headers = clean_response_headers(upstream_resp.headers)
             resp_headers["x-vault-report"] = report_header
-            if warning_header:
+            if dry_run:
+                resp_headers["x-vault-dry-run"] = "true"
+                resp_headers["x-vault-warning"] = (
+                    f"{_DRY_RUN_WARNING}; {warning_header}"
+                    if warning_header
+                    else _DRY_RUN_WARNING
+                )
+            elif warning_header:
                 resp_headers["x-vault-warning"] = warning_header
 
             res: Response
@@ -1175,6 +1304,9 @@ async def chat_completions(request: Request) -> Response:
                     sem.release()
                     ms = round((time.perf_counter() - t0) * 1000, 2)
                     withheld = stream_stats["tools_withheld"]
+                    _emit_request_line(
+                        counts, dry_run=dry_run, blocked=blocked if dry_run else None
+                    )
                     logger.info(
                         json.dumps(
                             {
@@ -1185,6 +1317,7 @@ async def chat_completions(request: Request) -> Response:
                                 "tools_withheld": withheld,
                                 "degraded": degraded,
                                 "strict": settings.STRICT_MODE,
+                                **({"dry_run": True} if dry_run else {}),
                             }
                         )
                     )
@@ -1204,14 +1337,18 @@ async def chat_completions(request: Request) -> Response:
                         pass
 
                 async def sem_holding_stream() -> AsyncGenerator[str, None]:
-                    async for chunk in process_sse_stream(
-                        upstream_resp,
-                        client,
-                        vault,
-                        model_name,
-                        on_stats=_record_chat_stream_stats,
-                    ):
-                        yield chunk
+                    if dry_run:
+                        async for raw_chunk in upstream_resp.aiter_text():
+                            yield raw_chunk
+                    else:
+                        async for chunk in process_sse_stream(
+                            upstream_resp,
+                            client,
+                            vault,
+                            model_name,
+                            on_stats=_record_chat_stream_stats,
+                        ):
+                            yield chunk
 
                 # Transfer slot ownership to _SlotReleasingStreamingResponse;
                 # clear slot_held so the outer finally does NOT double-release.
@@ -1230,24 +1367,27 @@ async def chat_completions(request: Request) -> Response:
                     upstream_resp, settings.MAX_RESPONSE_BYTES
                 )
                 tools_withheld_ns: int | None = None
-                try:
-                    resp_json = json.loads(content.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                    logger.debug(
-                        "Passing through non-JSON upstream body (%s)",
-                        type(exc).__name__,
-                    )
-                    if settings.VAULT_SCAN_REPLIES:
-                        restored_content = scan_reply_text(
-                            content.decode("utf-8", errors="replace")
-                        ).encode("utf-8")
-                    else:
-                        restored_content = content
+                if dry_run:
+                    restored_content = content
                 else:
-                    restored_json, tools_withheld_ns = restore_json_payload_gated(
-                        resp_json, vault
-                    )
-                    restored_content = json.dumps(restored_json).encode("utf-8")
+                    try:
+                        resp_json = json.loads(content.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                        logger.debug(
+                            "Passing through non-JSON upstream body (%s)",
+                            type(exc).__name__,
+                        )
+                        if settings.VAULT_SCAN_REPLIES:
+                            restored_content = scan_reply_text(
+                                content.decode("utf-8", errors="replace")
+                            ).encode("utf-8")
+                        else:
+                            restored_content = content
+                    else:
+                        restored_json, tools_withheld_ns = restore_json_payload_gated(
+                            resp_json, vault
+                        )
+                        restored_content = json.dumps(restored_json).encode("utf-8")
 
                 resp_headers["x-vault-report"] = create_vault_report_header(
                     masked_counts=vault.type_counts,
@@ -1256,6 +1396,8 @@ async def chat_completions(request: Request) -> Response:
                     slm_chunks=slm_chunks,
                     vision=vision_report.to_dict() if vision_report is not None else None,
                     tools_withheld=tools_withheld_ns,
+                    dry_run=dry_run,
+                    blocked_types=blocked if (dry_run and blocked) else None,
                 )
                 res = Response(
                     content=restored_content,
@@ -1282,6 +1424,7 @@ async def chat_completions(request: Request) -> Response:
 
         ms = round((time.perf_counter() - t0) * 1000, 2)
         ns_withheld = tools_withheld_ns or 0
+        _emit_request_line(counts, dry_run=dry_run, blocked=blocked if dry_run else None)
         logger.info(
             json.dumps(
                 {
@@ -1292,6 +1435,7 @@ async def chat_completions(request: Request) -> Response:
                     "tools_withheld": ns_withheld,
                     "degraded": degraded,
                     "strict": settings.STRICT_MODE,
+                    **({"dry_run": True} if dry_run else {}),
                 }
             )
         )
@@ -1356,7 +1500,7 @@ async def _proxy_generic_llm_post(
         gemma_used = False
         counts: dict[str, int] = {}
         try:
-            _, body_json = await parse_and_validate_request_body(request)
+            raw_body, body_json = await parse_and_validate_request_body(request)
             if not isinstance(body_json, dict):
                 raise HTTPException(status_code=400, detail="Request body must be a JSON object.")
 
@@ -1409,7 +1553,25 @@ async def _proxy_generic_llm_post(
                     masked_body_json[instruction_field] = PLACEHOLDER_INSTRUCTION
 
             counts = vault.type_counts
-            masked_body = json.dumps(masked_body_json).encode("utf-8")
+            blocked = blocked_types_in_counts(counts, settings.VAULT_BLOCK_TYPES)
+            dry_run = bool(settings.VAULT_DRY_RUN)
+            if blocked and not dry_run:
+                ms = round((time.perf_counter() - t0) * 1000, 2)
+                _emit_request_line(counts, blocked=blocked, http_status=400)
+                record_request_metrics(
+                    ms / 1000.0, sum(counts.values()), degraded, circuit_breaker.state
+                )
+                record_masked_counts(counts, degraded=degraded)
+                return _policy_block_response(
+                    req_id,
+                    counts,
+                    blocked,
+                    degraded=degraded,
+                    gemma_used=gemma_used,
+                    slm_chunks=slm_chunks,
+                    vision=vision_report.to_dict() if vision_report is not None else None,
+                )
+            masked_body = raw_body if dry_run else json.dumps(masked_body_json).encode("utf-8")
         except HTTPException:
             raise
         except PayloadDepthError as pde:
@@ -1455,6 +1617,8 @@ async def _proxy_generic_llm_post(
             gemma_used=gemma_used,
             slm_chunks=slm_chunks,
             vision=vision_report.to_dict() if vision_report is not None else None,
+            dry_run=dry_run,
+            blocked_types=blocked if (dry_run and blocked) else None,
         )
 
         client = get_httpx_client()
@@ -1465,7 +1629,14 @@ async def _proxy_generic_llm_post(
 
             resp_headers = clean_response_headers(upstream_resp.headers)
             resp_headers["x-vault-report"] = report_header
-            if warning_header:
+            if dry_run:
+                resp_headers["x-vault-dry-run"] = "true"
+                resp_headers["x-vault-warning"] = (
+                    f"{_DRY_RUN_WARNING}; {warning_header}"
+                    if warning_header
+                    else _DRY_RUN_WARNING
+                )
+            elif warning_header:
                 resp_headers["x-vault-warning"] = warning_header
 
             if (
@@ -1488,6 +1659,9 @@ async def _proxy_generic_llm_post(
                     sem.release()
                     ms = round((time.perf_counter() - t0) * 1000, 2)
                     withheld = generic_stats["tools_withheld"]
+                    _emit_request_line(
+                        counts, dry_run=dry_run, blocked=blocked if dry_run else None
+                    )
                     logger.info(
                         json.dumps(
                             {
@@ -1498,6 +1672,7 @@ async def _proxy_generic_llm_post(
                                 "tools_withheld": withheld,
                                 "degraded": degraded,
                                 "strict": settings.STRICT_MODE,
+                                **({"dry_run": True} if dry_run else {}),
                             }
                         )
                     )
@@ -1517,6 +1692,10 @@ async def _proxy_generic_llm_post(
                         pass
 
                 async def _stream_wrapper() -> AsyncGenerator[str, None]:
+                    if dry_run:
+                        async for raw_chunk in upstream_resp.aiter_text():
+                            yield raw_chunk
+                        return
                     if stream_mode == "responses":
                         gen = process_responses_sse_stream(
                             upstream_resp, vault, on_stats=_record_generic_stream_stats
@@ -1549,20 +1728,23 @@ async def _proxy_generic_llm_post(
                 upstream_resp, settings.MAX_RESPONSE_BYTES
             )
             tools_withheld_ns: int | None = None
-            try:
-                resp_json = json.loads(content.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                if settings.VAULT_SCAN_REPLIES:
-                    restored_content = scan_reply_text(
-                        content.decode("utf-8", errors="replace")
-                    ).encode("utf-8")
-                else:
-                    restored_content = content
+            if dry_run:
+                restored_content = content
             else:
-                restored_json, tools_withheld_ns = restore_json_payload_gated(
-                    resp_json, vault
-                )
-                restored_content = json.dumps(restored_json).encode("utf-8")
+                try:
+                    resp_json = json.loads(content.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    if settings.VAULT_SCAN_REPLIES:
+                        restored_content = scan_reply_text(
+                            content.decode("utf-8", errors="replace")
+                        ).encode("utf-8")
+                    else:
+                        restored_content = content
+                else:
+                    restored_json, tools_withheld_ns = restore_json_payload_gated(
+                        resp_json, vault
+                    )
+                    restored_content = json.dumps(restored_json).encode("utf-8")
 
             resp_headers["x-vault-report"] = create_vault_report_header(
                 masked_counts=vault.type_counts,
@@ -1571,9 +1753,12 @@ async def _proxy_generic_llm_post(
                 slm_chunks=slm_chunks,
                 vision=vision_report.to_dict() if vision_report is not None else None,
                 tools_withheld=tools_withheld_ns,
+                dry_run=dry_run,
+                blocked_types=blocked if (dry_run and blocked) else None,
             )
             ms = round((time.perf_counter() - t0) * 1000, 2)
             ns_withheld = tools_withheld_ns or 0
+            _emit_request_line(counts, dry_run=dry_run, blocked=blocked if dry_run else None)
             logger.info(
                 json.dumps(
                     {
@@ -1584,6 +1769,7 @@ async def _proxy_generic_llm_post(
                         "tools_withheld": ns_withheld,
                         "degraded": degraded,
                         "strict": settings.STRICT_MODE,
+                        **({"dry_run": True} if dry_run else {}),
                     }
                 )
             )
