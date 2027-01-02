@@ -85,6 +85,19 @@ def _validate_codex_wrap(
                 "overrides the built-in 'openai' provider, so traffic would bypass VaultProxy. "
                 "(Fix: set model_provider='openai' or configure your custom provider's base_url to VaultProxy.)"
             )
+        profile_name = data.get("profile")
+        if isinstance(profile_name, str) and profile_name:
+            profiles = data.get("profiles")
+            if isinstance(profiles, dict):
+                active_profile = profiles.get(profile_name)
+                if isinstance(active_profile, dict):
+                    prof_provider = active_profile.get("model_provider")
+                    if prof_provider is not None and prof_provider != "openai":
+                        return (
+                            f"Codex active profile {profile_name!r} sets model_provider={prof_provider!r}; "
+                            "refusing to launch Codex unprotected. "
+                            "(Fix: set model_provider='openai' or remove the profile override.)"
+                        )
 
     blocked_flags = {"--oss", "--local-provider", "--remote", "--profile", "-p"}
     i = 0
@@ -93,7 +106,7 @@ def _validate_codex_wrap(
         if arg == "--":
             break
         flag_name = arg.split("=", 1)[0]
-        if flag_name in blocked_flags:
+        if flag_name in blocked_flags or (arg.startswith("-p") and len(arg) > 2 and not arg.startswith("--")):
             return (
                 f"Refusing to wrap Codex with '{flag_name}': it can bypass -c openai_base_url "
                 "and send traffic outside VaultProxy. "
@@ -109,10 +122,17 @@ def _validate_codex_wrap(
         else:
             override = ""
         if override and "=" in override:
-            key = override.split("=", 1)[0].strip()
-            if key in ("openai_base_url", "model_provider") or key.startswith("model_providers."):
+            raw_key = override.split("=", 1)[0].strip()
+            norm_key = ".".join(
+                seg.strip().strip('"').strip("'").lower() for seg in raw_key.split(".")
+            )
+            if (
+                norm_key in ("openai_base_url", "model_provider", "model_providers", "profile")
+                or norm_key.startswith("model_providers.")
+                or norm_key.startswith("profiles.")
+            ):
                 return (
-                    f"Refusing to wrap Codex with override '{key}': it conflicts with VaultProxy routing. "
+                    f"Refusing to wrap Codex with override '{raw_key}': it conflicts with VaultProxy routing. "
                     "(Fix: remove that -c/--config override so VaultProxy controls routing.)"
                 )
         i += 1

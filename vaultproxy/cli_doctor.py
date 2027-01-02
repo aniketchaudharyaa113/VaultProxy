@@ -7,9 +7,20 @@ import asyncio
 import socket
 import sys
 import time
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 from vaultproxy.cli_output import _tag
+
+
+def _redact_url_userinfo(raw_url: str) -> str:
+    parsed = urlparse(raw_url)
+    if parsed.username is None and parsed.password is None:
+        return raw_url
+    host = parsed.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = f"***@{host}" + (f":{parsed.port}" if parsed.port is not None else "")
+    return urlunparse(parsed._replace(netloc=netloc))
 
 
 def _check_port_free(host: str, port: int) -> bool:
@@ -75,9 +86,11 @@ async def run_doctor(port: int = 8000, *, json_output: bool = False) -> int:
     upstream_url = settings.UPSTREAM_BASE_URL
     if upstream_url:
         parsed = urlparse(upstream_url)
+        safe_upstream_url = _redact_url_userinfo(upstream_url)
         if parsed.scheme in ("http", "https") and parsed.netloc:
-            _record("upstream_url", "PASS", f"UPSTREAM_BASE_URL format: Valid ({upstream_url})")
+            _record("upstream_url", "PASS", f"UPSTREAM_BASE_URL format: Valid ({safe_upstream_url})")
             models_url = build_upstream_url(upstream_url, "models")
+            safe_models_url = _redact_url_userinfo(models_url)
             try:
                 headers = {}
                 if settings.UPSTREAM_API_KEY:
@@ -90,8 +103,8 @@ async def run_doctor(port: int = 8000, *, json_output: bool = False) -> int:
                         _record(
                             "upstream_reachability",
                             "WARN",
-                            f"Upstream endpoint returned status {resp.status_code} at {models_url}",
-                            cause=f"HTTP {resp.status_code} from {models_url}.",
+                            f"Upstream endpoint returned status {resp.status_code} at {safe_models_url}",
+                            cause=f"HTTP {resp.status_code} from {safe_models_url}.",
                             fix="Verify UPSTREAM_BASE_URL points to a compatible API base URL.",
                         )
             except httpx.HTTPError as e:
@@ -99,14 +112,14 @@ async def run_doctor(port: int = 8000, *, json_output: bool = False) -> int:
                     "upstream_reachability",
                     "WARN",
                     f"Upstream reachability probe failed: {type(e).__name__}",
-                    cause=f"{type(e).__name__} contacting {models_url}.",
-                    fix=f"Verify upstream is running and reachable at {models_url}.",
+                    cause=f"{type(e).__name__} contacting {safe_models_url}.",
+                    fix=f"Verify upstream is running and reachable at {safe_models_url}.",
                 )
         else:
             _record(
                 "upstream_url",
                 "FAIL",
-                f"UPSTREAM_BASE_URL format invalid: {upstream_url}",
+                f"UPSTREAM_BASE_URL format invalid: {safe_upstream_url}",
                 cause="URL must use http:// or https:// and include a host.",
                 fix="Set UPSTREAM_BASE_URL to e.g. https://api.openai.com/v1 in .env.",
             )
@@ -154,6 +167,7 @@ async def run_doctor(port: int = 8000, *, json_output: bool = False) -> int:
         _record("slm_backend", "PASS", "GEMMA_BACKEND=off (rules-only mode, offline)")
     elif backend == "ollama":
         ollama_url = settings.OLLAMA_URL.rstrip("/")
+        safe_ollama_url = _redact_url_userinfo(ollama_url)
         try:
             t_start = time.perf_counter()
             async with httpx.AsyncClient(timeout=2.0) as client:
@@ -166,7 +180,7 @@ async def run_doctor(port: int = 8000, *, json_output: bool = False) -> int:
                     _record(
                         "slm_backend",
                         "PASS",
-                        f"Ollama reachable at {ollama_url}, model '{settings.GEMMA_MODEL}' installed (latency: {t_latency:.1f}ms)",
+                        f"Ollama reachable at {safe_ollama_url}, model '{settings.GEMMA_MODEL}' installed (latency: {t_latency:.1f}ms)",
                     )
                 else:
                     _record(
@@ -195,7 +209,7 @@ async def run_doctor(port: int = 8000, *, json_output: bool = False) -> int:
                 _record(
                     "slm_backend",
                     "WARN",
-                    f"Ollama returned status {resp.status_code} at {ollama_url}",
+                    f"Ollama returned status {resp.status_code} at {safe_ollama_url}",
                     cause=f"Unexpected HTTP {resp.status_code} from local Ollama.",
                     fix="Check Ollama logs or switch GEMMA_BACKEND=off.",
                 )
@@ -203,8 +217,8 @@ async def run_doctor(port: int = 8000, *, json_output: bool = False) -> int:
             _record(
                 "slm_backend",
                 "WARN",
-                f"Ollama unreachable at {ollama_url}: {type(e).__name__}",
-                cause=f"{type(e).__name__} contacting {ollama_url}.",
+                f"Ollama unreachable at {safe_ollama_url}: {type(e).__name__}",
+                cause=f"{type(e).__name__} contacting {safe_ollama_url}.",
                 fix="Start Ollama or set GEMMA_BACKEND=off.",
             )
     elif backend == "gemini":

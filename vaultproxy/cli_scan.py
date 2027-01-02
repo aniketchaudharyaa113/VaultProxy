@@ -330,16 +330,24 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 seen_files.add(resolved)
                 files_to_scan.append(scan_target)
         else:
-            root_patterns = _load_ignore_patterns(scan_target / ".vaultproxyignore")
-            active_patterns = root_patterns if root_patterns else cwd_patterns
+            root_ignore = scan_target / ".vaultproxyignore"
+            active_patterns = _load_ignore_patterns(root_ignore) if root_ignore.is_file() else cwd_patterns
+            dir_patterns_map: dict[Path, list[str]] = {scan_target: active_patterns}
             for root, dirs, files in os.walk(scan_target):
                 root_path = Path(root)
+                parent_patterns = dir_patterns_map.get(root_path.parent, active_patterns)
+                local_ignore = root_path / ".vaultproxyignore"
+                if root_path != scan_target and local_ignore.is_file():
+                    current_patterns = parent_patterns + _load_ignore_patterns(local_ignore)
+                else:
+                    current_patterns = active_patterns if root_path == scan_target else parent_patterns
+                dir_patterns_map[root_path] = current_patterns
                 kept_dirs: list[str] = []
                 for d in dirs:
                     if d in ignore_dirs:
                         continue
                     rel_dir = (root_path / d).relative_to(scan_target).as_posix()
-                    if active_patterns and _is_ignored_path(rel_dir, True, active_patterns):
+                    if current_patterns and _is_ignored_path(rel_dir, True, current_patterns):
                         skipped_files.append({"path": str(root_path / d), "reason": "ignored"})
                         continue
                     kept_dirs.append(d)
@@ -354,7 +362,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
                     ):
                         continue
                     rel_file = p.relative_to(scan_target).as_posix()
-                    if active_patterns and _is_ignored_path(rel_file, False, active_patterns):
+                    if current_patterns and _is_ignored_path(rel_file, False, current_patterns):
                         skipped_files.append({"path": str(p), "reason": "ignored"})
                         continue
                     try:

@@ -32,6 +32,7 @@ from vaultproxy.health import router as health_router
 from vaultproxy.masking import (
     PLACEHOLDER_INSTRUCTION,
     MaskingEngine,
+    PayloadDepthError,
 )
 from vaultproxy.metrics import (
     METRICS_AVAILABLE,
@@ -41,6 +42,7 @@ from vaultproxy.metrics import (
 from vaultproxy.report import create_vault_report_header
 from vaultproxy.restore import (
     _restore_nested_strings_gated,
+    _scan_json_obj_strings,
     process_anthropic_sse_stream,
     process_responses_sse_stream,
     process_sse_stream,
@@ -281,11 +283,23 @@ _MAX_JSON_DEPTH = 150
 
 _SAFE_QUERY_PATTERNS: dict[str, re.Pattern[str]] = {
     "beta": re.compile(r"^(?:true|false)$", re.IGNORECASE),
-    "api-version": re.compile(r"^[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?(?:-[A-Za-z0-9]+)?$"),
+    "api-version": re.compile(
+        r"^[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?(?:-(?:preview|alpha|beta|rc|v[0-9]+))?$",
+        re.IGNORECASE,
+    ),
     "limit": re.compile(r"^[0-9]{1,6}$"),
     "order": re.compile(r"^(?:asc|desc)$", re.IGNORECASE),
 }
 _SAFE_CURSOR_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_SAFE_DEPLOYMENT_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+def _is_safe_azure_deployment(deployment: str) -> bool:
+    if not _SAFE_DEPLOYMENT_RE.match(deployment):
+        return False
+    if deployment in (".", "..") or ".." in deployment:
+        return False
+    return not run_rule_detectors(deployment)
 
 
 def _filter_query_string(query: str) -> str:
@@ -411,10 +425,14 @@ def _check_json_depth(obj: Any, max_depth: int = _MAX_JSON_DEPTH) -> None:
 
 
 def _is_azure_deployment_chat_path(path: str) -> bool:
+    parts = path.split("/")
     return (
-        path.startswith("/openai/deployments/")
-        and path.endswith("/chat/completions")
-        and len(path.split("/")) == 6
+        len(parts) == 6
+        and parts[1] == "openai"
+        and parts[2] == "deployments"
+        and parts[4] == "chat"
+        and parts[5] == "completions"
+        and _is_safe_azure_deployment(parts[3])
     )
 
 _concurrency_semaphore: asyncio.Semaphore | None = None
@@ -491,9 +509,10 @@ async def production_route_filter(request: Request, call_next: Any) -> Response:
                     "detail": "Cross-site browser request blocked.",
                 },
             )
-        origin = request.headers.get("origin")
-        if origin is not None and not _is_origin_allowed(
-            origin, parsed_host[0], parsed_host[1]
+        origins = request.headers.getlist("origin")
+        if len(origins) > 1 or (
+            len(origins) == 1
+            and not _is_origin_allowed(origins[0], parsed_host[0], parsed_host[1])
         ):
             return JSONResponse(
                 status_code=403,
@@ -508,6 +527,18 @@ async def production_route_filter(request: Request, call_next: Any) -> Response:
             )
 
     if settings.VAULT_PROFILE.lower() == "production":
+        raw_path = request.scope.get("raw_path")
+        if isinstance(raw_path, (bytes, bytearray)) and b"%" in raw_path:
+            return JSONResponse(
+                status_code=404,
+                headers={"x-content-type-options": "nosniff"},
+                content={
+                    "error": {
+                        "message": "Route not permitted in production profile.",
+                        "type": "not_found_error",
+                    }
+                },
+            )
         method = request.method.upper()
         allowed = (method, path) in PRODUCTION_ALLOWED_ROUTES or (
             method == "POST" and _is_azure_deployment_chat_path(path)
@@ -535,11 +566,12 @@ def _build_upstream_headers(
     auth_style: str = "bearer",
 ) -> dict[str, str]:
     vault_auth_hdr = settings.VAULT_AUTH_HEADER.lower()
+    vault_tok = settings.VAULT_AUTH_TOKEN
     allowed = (CLIENT_HEADER_ALLOWLIST | set(extra_header_allowlist)) - {vault_auth_hdr}
     headers = {
         k.lower(): v
         for k, v in request_headers.items()
-        if k.lower() in allowed
+        if k.lower() in allowed and not (vault_tok and vault_tok in v)
     }
     if settings.UPSTREAM_API_KEY:
         if auth_style == "anthropic":
@@ -552,7 +584,6 @@ def _build_upstream_headers(
         pass_keys = ["authorization", "x-api-key"]
         if auth_style == "azure":
             pass_keys.append("api-key")
-        vault_tok = settings.VAULT_AUTH_TOKEN
         for k, v in request_headers.items():
             kl = k.lower()
             if kl == vault_auth_hdr or kl not in pass_keys:
@@ -561,6 +592,18 @@ def _build_upstream_headers(
                 continue
             headers[kl] = v
     return headers
+
+
+def _scan_non_chat_response_bytes(content: bytes, vault: RequestVault) -> bytes:
+    """Redact fresh secrets from non-streaming /models and /embeddings replies when opt-in is enabled."""
+    if not settings.VAULT_SCAN_REPLIES or not content:
+        return content
+    try:
+        parsed = json.loads(content.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return scan_reply_text(content.decode("utf-8", errors="replace")).encode("utf-8")
+    scanned = _scan_json_obj_strings(parsed, vault, restore=False)
+    return json.dumps(scanned).encode("utf-8")
 
 
 def clean_headers(request_headers: Any) -> dict[str, str]:
@@ -719,6 +762,7 @@ async def get_models(request: Request) -> Response:
         upstream_resp = await client.send(req, stream=True)
         status_code = upstream_resp.status_code
         content = await _read_bounded_response(upstream_resp, settings.MAX_RESPONSE_BYTES)
+        content = _scan_non_chat_response_bytes(content, RequestVault())
         res = Response(
             content=content,
             status_code=status_code,
@@ -827,6 +871,8 @@ async def embeddings(request: Request) -> Response:
             masked_bytes = json.dumps(masked_body_json).encode("utf-8")
         except HTTPException:
             raise
+        except PayloadDepthError as pde:
+            raise HTTPException(status_code=400, detail=str(pde)) from pde
         except Exception as e:
             logger.error("Error in embeddings masking: %s", type(e).__name__)
             raise HTTPException(
@@ -855,6 +901,7 @@ async def embeddings(request: Request) -> Response:
             content = await _read_bounded_response(
                 upstream_resp, settings.MAX_RESPONSE_BYTES
             )
+            content = _scan_non_chat_response_bytes(content, vault)
             resp_headers = clean_response_headers(upstream_resp.headers)
             resp_headers["x-vault-report"] = report_header
             resp_headers["x-vault-warning"] = (
@@ -996,6 +1043,8 @@ async def chat_completions(request: Request) -> Response:
             masked_body = json.dumps(masked_body_json).encode("utf-8")
         except HTTPException:
             raise
+        except PayloadDepthError as pde:
+            raise HTTPException(status_code=400, detail=str(pde)) from pde
         except GemmaLayerError as gle:
             logger.error(f"Fail-closed: Gemma layer error in STRICT_MODE: {gle}")
             raise HTTPException(
@@ -1294,6 +1343,8 @@ async def _proxy_generic_llm_post(
             masked_body = json.dumps(masked_body_json).encode("utf-8")
         except HTTPException:
             raise
+        except PayloadDepthError as pde:
+            raise HTTPException(status_code=400, detail=str(pde)) from pde
         except GemmaLayerError as gle:
             raise HTTPException(
                 status_code=503,
@@ -1530,6 +1581,8 @@ async def anthropic_count_tokens(request: Request) -> Response:
 
 @app.post("/openai/deployments/{deployment}/chat/completions")
 async def azure_openai_chat_completions(deployment: str, request: Request) -> Response:
+    if not _is_safe_azure_deployment(deployment):
+        raise HTTPException(status_code=400, detail="Invalid deployment identifier.")
     base = settings.UPSTREAM_BASE_URL.rstrip("/")
     url = _append_query_string(
         f"{base}/openai/deployments/{deployment}/chat/completions",
