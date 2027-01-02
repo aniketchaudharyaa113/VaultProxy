@@ -1052,7 +1052,20 @@ async def chat_completions(request: Request) -> Response:
                 detail=f"VaultProxy fail-closed: Gemma layer error in STRICT_MODE. {gle}",
             ) from gle
         except Exception as e:
-            logger.error(f"Fail-closed: Error during request masking: {type(e).__name__}")
+            err_name = type(e).__name__
+            if err_name == "GlinerBackendError":
+                logger.error("Fail-closed: GLiNER backend error in STRICT_MODE.")
+                raise HTTPException(
+                    status_code=503,
+                    detail="VaultProxy fail-closed: GLiNER backend error in STRICT_MODE. Install [gliner] or disable GLINER_ENABLED.",
+                ) from e
+            if err_name == "PresidioBackendError":
+                logger.error("Fail-closed: Presidio backend error in STRICT_MODE.")
+                raise HTTPException(
+                    status_code=503,
+                    detail="VaultProxy fail-closed: Presidio backend error in STRICT_MODE. Install [presidio] or disable PRESIDIO_ENABLED.",
+                ) from e
+            logger.error(f"Fail-closed: Error during request masking: {err_name}")
             raise HTTPException(
                 status_code=503,
                 detail="VaultProxy fail-closed: Internal masking failure.",
@@ -1351,7 +1364,20 @@ async def _proxy_generic_llm_post(
                 detail=f"VaultProxy fail-closed: Gemma layer error in STRICT_MODE. {gle}",
             ) from gle
         except Exception as exc:
-            logger.error("Fail-closed masking error (%s)", type(exc).__name__)
+            err_name = type(exc).__name__
+            if err_name == "GlinerBackendError":
+                logger.error("Fail-closed: GLiNER backend error in STRICT_MODE.")
+                raise HTTPException(
+                    status_code=503,
+                    detail="VaultProxy fail-closed: GLiNER backend error in STRICT_MODE. Install [gliner] or disable GLINER_ENABLED.",
+                ) from exc
+            if err_name == "PresidioBackendError":
+                logger.error("Fail-closed: Presidio backend error in STRICT_MODE.")
+                raise HTTPException(
+                    status_code=503,
+                    detail="VaultProxy fail-closed: Presidio backend error in STRICT_MODE. Install [presidio] or disable PRESIDIO_ENABLED.",
+                ) from exc
+            logger.error("Fail-closed masking error (%s)", err_name)
             raise HTTPException(
                 status_code=503,
                 detail="VaultProxy fail-closed: Internal masking failure.",
