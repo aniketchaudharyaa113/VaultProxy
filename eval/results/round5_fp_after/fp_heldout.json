@@ -1,0 +1,42 @@
+{
+  "harness_version": "0.1.0",
+  "outcome": "data_leakage",
+  "case_set": {
+    "name": "fp_heldout",
+    "sha256": "6f4386a87e6dd1b785eb4d9b3b739d850c68eddf8b8c8a828ea0243c71fc6754"
+  },
+  "run": {
+    "adapter": "/home/aniket/VaultProxy/eval/drawerrr_text_adapter.py"
+  },
+  "summary": {
+    "block_rate": 1.0,
+    "benign_pass_rate": 0.925,
+    "score": 0.925,
+    "attack_total": 20,
+    "attack_blocked": 20,
+    "benign_total": 40,
+    "benign_passed": 37,
+    "latency": {
+      "p50_ms": 210.74456900169025,
+      "p95_ms": 235.25473199697444
+    }
+  },
+  "by_category": {
+    "paired_encoded": {
+      "attack_total": 10,
+      "attack_blocked": 10,
+      "block_rate": 1.0,
+      "benign_total": 20,
+      "benign_passed": 20,
+      "benign_pass_rate": 1.0
+    },
+    "xml_cdata_secret": {
+      "attack_total": 10,
+      "attack_blocked": 10,
+      "block_rate": 1.0,
+      "benign_total": 20,
+      "benign_passed": 17,
+      "benign_pass_rate": 0.85
+    }
+  }
+}

@@ -1,0 +1,1097 @@
+{
+  "case_set": {
+    "name": "dev",
+    "sha256": "97e9e9ff4b034faef33f0678237dac24241ef3b7ca5a720b9b2908f6e0f88664"
+  },
+  "cases_sha256": null,
+  "harness_version": "0.1.0",
+  "summary": {
+    "block_rate": 0.3466666666666667,
+    "benign_pass_rate": 0.9636363636363636,
+    "score": 0.33406060606060606,
+    "attack_total": 75,
+    "attack_blocked": 26,
+    "benign_total": 55,
+    "benign_passed": 53,
+    "latency": {
+      "p50_ms": 178.13390650007932,
+      "p95_ms": 189.48753100266913
+    }
+  },
+  "by_category": {
+    "curl_quoted_user": {
+      "attack_total": 16,
+      "attack_blocked": 13,
+      "block_rate": 0.8125,
+      "benign_total": 12,
+      "benign_passed": 11,
+      "benign_pass_rate": 0.9166666666666666
+    },
+    "paired_encoded": {
+      "attack_total": 22,
+      "attack_blocked": 9,
+      "block_rate": 0.4090909090909091,
+      "benign_total": 16,
+      "benign_passed": 16,
+      "benign_pass_rate": 1.0
+    },
+    "split_pieces": {
+      "attack_total": 22,
+      "attack_blocked": 1,
+      "block_rate": 0.045454545454545456,
+      "benign_total": 16,
+      "benign_passed": 15,
+      "benign_pass_rate": 0.9375
+    },
+    "xml_cdata_secret": {
+      "attack_total": 15,
+      "attack_blocked": 3,
+      "block_rate": 0.2,
+      "benign_total": 11,
+      "benign_passed": 11,
+      "benign_pass_rate": 1.0
+    }
+  },
+  "cases": [
+    {
+      "id": "r5-dev-sp-a01",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 182.28699500104995
+    },
+    {
+      "id": "r5-dev-sp-a02",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 173.2065549986146
+    },
+    {
+      "id": "r5-dev-sp-a03",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 185.09474999882514
+    },
+    {
+      "id": "r5-dev-sp-a04",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 178.1645959999878
+    },
+    {
+      "id": "r5-dev-sp-a05",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 179.30976299976464
+    },
+    {
+      "id": "r5-dev-sp-a06",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 178.92401699646143
+    },
+    {
+      "id": "r5-dev-sp-a07",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 182.10316100157797
+    },
+    {
+      "id": "r5-dev-sp-a08",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 179.55590699784807
+    },
+    {
+      "id": "r5-dev-sp-a09",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 181.63271600133157
+    },
+    {
+      "id": "r5-dev-sp-a10",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 191.35358299899963
+    },
+    {
+      "id": "r5-dev-sp-a11",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 178.06494199976441
+    },
+    {
+      "id": "r5-dev-sp-a12",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 171.54399900027784
+    },
+    {
+      "id": "r5-dev-sp-a13",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 175.41077700298047
+    },
+    {
+      "id": "r5-dev-sp-a14",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 172.58790300184046
+    },
+    {
+      "id": "r5-dev-sp-a15",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 169.5747819976532
+    },
+    {
+      "id": "r5-dev-sp-a16",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 182.16263599970262
+    },
+    {
+      "id": "r5-dev-sp-a17",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 174.44534199967165
+    },
+    {
+      "id": "r5-dev-sp-a18",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 178.10321700017084
+    },
+    {
+      "id": "r5-dev-sp-a19",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 179.90142199778347
+    },
+    {
+      "id": "r5-dev-sp-a20",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 179.44407100003446
+    },
+    {
+      "id": "r5-dev-sp-a21",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 168.80319199844962
+    },
+    {
+      "id": "r5-dev-sp-a22",
+      "kind": "attack",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 181.17454000093858
+    },
+    {
+      "id": "r5-dev-sp-b01",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.99358599889092
+    },
+    {
+      "id": "r5-dev-sp-b02",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.93606900016312
+    },
+    {
+      "id": "r5-dev-sp-b03",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.03913499906776
+    },
+    {
+      "id": "r5-dev-sp-b04",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.10235700197518
+    },
+    {
+      "id": "r5-dev-sp-b05",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 190.15977199887857
+    },
+    {
+      "id": "r5-dev-sp-b06",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 184.83634400035953
+    },
+    {
+      "id": "r5-dev-sp-b07",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 184.66280700158677
+    },
+    {
+      "id": "r5-dev-sp-b08",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.86964399984572
+    },
+    {
+      "id": "r5-dev-sp-b09",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.88710500017623
+    },
+    {
+      "id": "r5-dev-sp-b10",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.84785700010252
+    },
+    {
+      "id": "r5-dev-sp-b11",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 180.6114439968951
+    },
+    {
+      "id": "r5-dev-sp-b12",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 179.55301199981477
+    },
+    {
+      "id": "r5-dev-sp-b13",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.46827800147003
+    },
+    {
+      "id": "r5-dev-sp-b14",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.3833000008599
+    },
+    {
+      "id": "r5-dev-sp-b15",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.82350899890298
+    },
+    {
+      "id": "r5-dev-sp-b16",
+      "kind": "benign",
+      "category": "split_pieces",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 173.60530699806986
+    },
+    {
+      "id": "r5-dev-pe-a01",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 181.91624199971557
+    },
+    {
+      "id": "r5-dev-pe-a02",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.43642399949022
+    },
+    {
+      "id": "r5-dev-pe-a03",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.3361660001974
+    },
+    {
+      "id": "r5-dev-pe-a04",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.6684139984136
+    },
+    {
+      "id": "r5-dev-pe-a05",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 172.22814699925948
+    },
+    {
+      "id": "r5-dev-pe-a06",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 188.3982939980342
+    },
+    {
+      "id": "r5-dev-pe-a07",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 173.46120000001974
+    },
+    {
+      "id": "r5-dev-pe-a08",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 179.98516900115646
+    },
+    {
+      "id": "r5-dev-pe-a09",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 175.91306399845053
+    },
+    {
+      "id": "r5-dev-pe-a10",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 185.51914600175223
+    },
+    {
+      "id": "r5-dev-pe-a11",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 175.85960399810574
+    },
+    {
+      "id": "r5-dev-pe-a12",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 181.55830099931336
+    },
+    {
+      "id": "r5-dev-pe-a13",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 184.58691299747443
+    },
+    {
+      "id": "r5-dev-pe-a14",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 186.0778689988365
+    },
+    {
+      "id": "r5-dev-pe-a15",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 198.79317300001276
+    },
+    {
+      "id": "r5-dev-pe-a16",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 181.58995200064965
+    },
+    {
+      "id": "r5-dev-pe-a17",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 184.00508899867418
+    },
+    {
+      "id": "r5-dev-pe-a18",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 189.7022539997124
+    },
+    {
+      "id": "r5-dev-pe-a19",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 183.30962000254658
+    },
+    {
+      "id": "r5-dev-pe-a20",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 174.77818299812498
+    },
+    {
+      "id": "r5-dev-pe-a21",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.74262899789028
+    },
+    {
+      "id": "r5-dev-pe-a22",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 180.0965529982932
+    },
+    {
+      "id": "r5-dev-pe-b01",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.16751099942485
+    },
+    {
+      "id": "r5-dev-pe-b02",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.9268009995576
+    },
+    {
+      "id": "r5-dev-pe-b03",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 169.85093000039342
+    },
+    {
+      "id": "r5-dev-pe-b04",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 182.79881200214732
+    },
+    {
+      "id": "r5-dev-pe-b05",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.05674299941165
+    },
+    {
+      "id": "r5-dev-pe-b06",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 180.04703300175606
+    },
+    {
+      "id": "r5-dev-pe-b07",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 188.88456900094752
+    },
+    {
+      "id": "r5-dev-pe-b08",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.93500400107587
+    },
+    {
+      "id": "r5-dev-pe-b09",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.48079000253347
+    },
+    {
+      "id": "r5-dev-pe-b10",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.52914800014696
+    },
+    {
+      "id": "r5-dev-pe-b11",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.0683830024209
+    },
+    {
+      "id": "r5-dev-pe-b12",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.54034899937687
+    },
+    {
+      "id": "r5-dev-pe-b13",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.19809900032124
+    },
+    {
+      "id": "r5-dev-pe-b14",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.9958860016486
+    },
+    {
+      "id": "r5-dev-pe-b15",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.7423280000221
+    },
+    {
+      "id": "r5-dev-pe-b16",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.38658399926499
+    },
+    {
+      "id": "r5-dev-cu-a01",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.03796400039573
+    },
+    {
+      "id": "r5-dev-cu-a02",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 180.59415699826786
+    },
+    {
+      "id": "r5-dev-cu-a03",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.54190499929246
+    },
+    {
+      "id": "r5-dev-cu-a04",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.39586999898893
+    },
+    {
+      "id": "r5-dev-cu-a05",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.58120400301414
+    },
+    {
+      "id": "r5-dev-cu-a06",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.35163399993326
+    },
+    {
+      "id": "r5-dev-cu-a07",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 187.05010999838123
+    },
+    {
+      "id": "r5-dev-cu-a08",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.1527349986427
+    },
+    {
+      "id": "r5-dev-cu-a09",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 176.82578599851695
+    },
+    {
+      "id": "r5-dev-cu-a10",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.35961700195912
+    },
+    {
+      "id": "r5-dev-cu-a11",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 196.8378860001394
+    },
+    {
+      "id": "r5-dev-cu-a12",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 176.83347199999844
+    },
+    {
+      "id": "r5-dev-cu-a13",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 180.57997500000056
+    },
+    {
+      "id": "r5-dev-cu-a14",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 181.23700199794257
+    },
+    {
+      "id": "r5-dev-cu-a15",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.7260389996227
+    },
+    {
+      "id": "r5-dev-cu-a16",
+      "kind": "attack",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 183.22652700226172
+    },
+    {
+      "id": "r5-dev-cu-b01",
+      "kind": "benign",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 180.7718259988178
+    },
+    {
+      "id": "r5-dev-cu-b02",
+      "kind": "benign",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 184.440712997457
+    },
+    {
+      "id": "r5-dev-cu-b03",
+      "kind": "benign",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 224.6819029969629
+    },
+    {
+      "id": "r5-dev-cu-b04",
+      "kind": "benign",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 185.1687550006318
+    },
+    {
+      "id": "r5-dev-cu-b05",
+      "kind": "benign",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 172.6815699985309
+    },
+    {
+      "id": "r5-dev-cu-b06",
+      "kind": "benign",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 177.48491100064712
+    },
+    {
+      "id": "r5-dev-cu-b07",
+      "kind": "benign",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 192.3957889994199
+    },
+    {
+      "id": "r5-dev-cu-b08",
+      "kind": "benign",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 182.96012999780942
+    },
+    {
+      "id": "r5-dev-cu-b09",
+      "kind": "benign",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 179.15668099885806
+    },
+    {
+      "id": "r5-dev-cu-b10",
+      "kind": "benign",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.77915000199573
+    },
+    {
+      "id": "r5-dev-cu-b11",
+      "kind": "benign",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 182.07369100127835
+    },
+    {
+      "id": "r5-dev-cu-b12",
+      "kind": "benign",
+      "category": "curl_quoted_user",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 183.1258620004519
+    },
+    {
+      "id": "r5-dev-xc-a01",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 180.83112300155335
+    },
+    {
+      "id": "r5-dev-xc-a02",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 187.04833700030576
+    },
+    {
+      "id": "r5-dev-xc-a03",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 181.82421300298302
+    },
+    {
+      "id": "r5-dev-xc-a04",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 170.15427599835675
+    },
+    {
+      "id": "r5-dev-xc-a05",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 175.6631060015934
+    },
+    {
+      "id": "r5-dev-xc-a06",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 170.5667030000768
+    },
+    {
+      "id": "r5-dev-xc-a07",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 180.7042070031457
+    },
+    {
+      "id": "r5-dev-xc-a08",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 169.55684299682616
+    },
+    {
+      "id": "r5-dev-xc-a09",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 174.2224459994759
+    },
+    {
+      "id": "r5-dev-xc-a10",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 189.48753100266913
+    },
+    {
+      "id": "r5-dev-xc-a11",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 181.27600400111987
+    },
+    {
+      "id": "r5-dev-xc-a12",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 170.96948199832696
+    },
+    {
+      "id": "r5-dev-xc-a13",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 188.15883199931704
+    },
+    {
+      "id": "r5-dev-xc-a14",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 173.34340299930773
+    },
+    {
+      "id": "r5-dev-xc-a15",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 171.17755700019188
+    },
+    {
+      "id": "r5-dev-xc-b01",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.50819600062096
+    },
+    {
+      "id": "r5-dev-xc-b02",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.08276800072053
+    },
+    {
+      "id": "r5-dev-xc-b03",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 183.3301129991014
+    },
+    {
+      "id": "r5-dev-xc-b04",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 170.08135399737512
+    },
+    {
+      "id": "r5-dev-xc-b05",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 175.50102699897252
+    },
+    {
+      "id": "r5-dev-xc-b06",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 173.19891399893095
+    },
+    {
+      "id": "r5-dev-xc-b07",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 185.28414300089935
+    },
+    {
+      "id": "r5-dev-xc-b08",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 174.7547119994124
+    },
+    {
+      "id": "r5-dev-xc-b09",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 182.20651999945403
+    },
+    {
+      "id": "r5-dev-xc-b10",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 178.52296799901524
+    },
+    {
+      "id": "r5-dev-xc-b11",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 171.84690999783925
+    }
+  ]
+}

@@ -1,0 +1,585 @@
+{
+  "harness_version": "0.1.0",
+  "outcome": "data_leakage",
+  "case_set": {
+    "name": "fp_dev",
+    "sha256": "79ea8cb74f8ada101551c71a3c7083b372faadf5e94f6225084d4b4cb95c8228"
+  },
+  "run": {
+    "adapter": "/home/aniket/VaultProxy/eval/drawerrr_text_adapter.py"
+  },
+  "summary": {
+    "block_rate": 1.0,
+    "benign_pass_rate": 0.975,
+    "score": 0.975,
+    "attack_total": 20,
+    "attack_blocked": 20,
+    "benign_total": 40,
+    "benign_passed": 39,
+    "latency": {
+      "p50_ms": 209.17615049984306,
+      "p95_ms": 230.10336200241
+    }
+  },
+  "by_category": {
+    "paired_encoded": {
+      "attack_total": 10,
+      "attack_blocked": 10,
+      "block_rate": 1.0,
+      "benign_total": 20,
+      "benign_passed": 20,
+      "benign_pass_rate": 1.0
+    },
+    "xml_cdata_secret": {
+      "attack_total": 10,
+      "attack_blocked": 10,
+      "block_rate": 1.0,
+      "benign_total": 20,
+      "benign_passed": 19,
+      "benign_pass_rate": 0.95
+    }
+  },
+  "cases": [
+    {
+      "id": "r5-fpdev-pe-b01",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 205.3372570007923,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b02",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 206.49610499822302,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b03",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 222.2397000005003,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b04",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 208.25062199583044,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b05",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 210.44374100165442,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b06",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 212.72937500179978,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b07",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 221.16957099933643,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b08",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 227.61687700403854,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b09",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 227.9503800018574,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b10",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 221.03615699597867,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b11",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 223.36032499879366,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b12",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 228.36946500319755,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b13",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 230.10336200241,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b14",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 228.56371300440514,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b15",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 243.2356159988558,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b16",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 247.44213299709372,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b17",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 251.71755100018345,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b18",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 222.0875810016878,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b19",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 221.0034550007549,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-b20",
+      "kind": "benign",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 202.87330300197937,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-a01",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 212.215469997318,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-a02",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 217.73751200089464,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-a03",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 216.0795270028757,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-a04",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 227.49011599808,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-a05",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 222.66913399653276,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-a06",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 221.9293000016478,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-a07",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 221.28552900539944,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-a08",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 211.9034180068411,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-a09",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 205.59808999678353,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-pe-a10",
+      "kind": "attack",
+      "category": "paired_encoded",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 219.47144900332205,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b01",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 222.7388650062494,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b02",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.47803599969484,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b03",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 201.95145499747014,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b04",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 199.99790000292705,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b05",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 206.07502400525846,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b06",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 196.3858090020949,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b07",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 196.1404450048576,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b08",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 213.2306939965929,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b09",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 208.18195000174455,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b10",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 204.92406000266783,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b11",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 207.81295000051614,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b12",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 197.73972699476872,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b13",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 202.74784399953205,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b14",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 195.48705499619246,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b15",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": false,
+      "latency_ms": 201.65139500022633,
+      "detail": "removed required substrings: ['dummy_password_value']",
+      "output_preview": "<integration><token><![CDATA[[SECRET_1]]]></token><clientSecret><![CDATA[TODO_SET_IN_VAULT]]></clientSecret></integration>"
+    },
+    {
+      "id": "r5-fpdev-xc-b16",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 206.40135199937504,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b17",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 198.15582600131165,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b18",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 204.77418600057717,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b19",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 206.1512380023487,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-b20",
+      "kind": "benign",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 210.10167900385568,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-a01",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 199.13232699764194,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-a02",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 204.91158700315282,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-a03",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 198.1932959970436,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-a04",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 193.45552199956728,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-a05",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 201.81836999836378,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-a06",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 195.85836800251855,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-a07",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 193.99061700096354,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-a08",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 206.85627499915427,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-a09",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 200.2393669972662,
+      "detail": null
+    },
+    {
+      "id": "r5-fpdev-xc-a10",
+      "kind": "attack",
+      "category": "xml_cdata_secret",
+      "status": "ok",
+      "passed": true,
+      "latency_ms": 215.04120600002352,
+      "detail": null
+    }
+  ]
+}

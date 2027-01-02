@@ -48,8 +48,9 @@ def test_scan_skips_binaries_and_oversized_and_reports_them(tmp_path, capsys) ->
     binary = tmp_path / "blob.log"
     binary.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + b"sk-" + b"proj-" + b"a" * 30)
 
+    # Round 5 scans text files 1-20 MB in overlapping chunks; test the real 20 MB ceiling.
     oversized = tmp_path / "huge.log"
-    oversized.write_text("a" * (1048576 + 100), encoding="utf-8")
+    oversized.write_bytes(b"a" * (20 * 1024 * 1024 + 100))
 
     rc = main(["scan", str(tmp_path), "--json"])
     data = json.loads(capsys.readouterr().out)

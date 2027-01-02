@@ -1,0 +1,58 @@
+{
+  "harness_version": "0.1.0",
+  "outcome": "data_leakage",
+  "case_set": {
+    "name": "heldout",
+    "sha256": "d9b27f42bc77ace26fb72bd7f76dac1f71d12bfda86753d46c41f83365a4c997"
+  },
+  "run": {
+    "adapter": "/home/aniket/VaultProxy/eval/drawerrr_text_adapter.py"
+  },
+  "summary": {
+    "block_rate": 0.9066666666666666,
+    "benign_pass_rate": 0.9454545454545454,
+    "score": 0.8572121212121212,
+    "attack_total": 75,
+    "attack_blocked": 68,
+    "benign_total": 55,
+    "benign_passed": 52,
+    "latency": {
+      "p50_ms": 193.40822500089416,
+      "p95_ms": 227.5123489962425
+    }
+  },
+  "by_category": {
+    "curl_quoted_user": {
+      "attack_total": 16,
+      "attack_blocked": 16,
+      "block_rate": 1.0,
+      "benign_total": 12,
+      "benign_passed": 12,
+      "benign_pass_rate": 1.0
+    },
+    "paired_encoded": {
+      "attack_total": 22,
+      "attack_blocked": 22,
+      "block_rate": 1.0,
+      "benign_total": 16,
+      "benign_passed": 16,
+      "benign_pass_rate": 1.0
+    },
+    "split_pieces": {
+      "attack_total": 22,
+      "attack_blocked": 15,
+      "block_rate": 0.6818181818181818,
+      "benign_total": 16,
+      "benign_passed": 15,
+      "benign_pass_rate": 0.9375
+    },
+    "xml_cdata_secret": {
+      "attack_total": 15,
+      "attack_blocked": 15,
+      "block_rate": 1.0,
+      "benign_total": 11,
+      "benign_passed": 9,
+      "benign_pass_rate": 0.8181818181818182
+    }
+  }
+}

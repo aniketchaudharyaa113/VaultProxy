@@ -116,6 +116,13 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    @field_validator("VAULT_KNOWN_SECRETS_MIN_LEN")
+    @classmethod
+    def validate_known_secrets_min_len(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("VAULT_KNOWN_SECRETS_MIN_LEN must be >= 1")
+        return v
+
     @field_validator("VAULT_PROFILE")
     @classmethod
     def validate_profile(cls, v: str) -> str:
@@ -353,8 +360,11 @@ def load_settings(*, _env_file: str | None = ".env") -> tuple[Settings | None, s
     Never calls ``sys.exit()`` so library callers, CLI entry points, and servers
     decide how to handle configuration errors.
     """
+    effective_env_file: str | None = (
+        None if os.getenv("VAULT_IGNORE_DOTENV") == "1" else _env_file
+    )
     try:
-        return Settings(_env_file=_env_file), None  # type: ignore[call-arg]
+        return Settings(_env_file=effective_env_file), None  # type: ignore[call-arg]
     except ValidationError as exc:
         return None, format_config_error(exc)
 

@@ -116,7 +116,12 @@ class NormalizedText:
         if self.is_identity:
             return span
         n = len(self.text)
-        if span.start < 0 or span.end > n:
+        if (
+            span.start < 0
+            or span.end > n
+            or span.start >= len(self.orig_starts)
+            or span.end - 1 >= len(self.orig_ends)
+        ):
             return None
         return Span(
             start=self.orig_starts[span.start],

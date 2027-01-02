@@ -1,0 +1,66 @@
+{
+  "harness_version": "0.1.0",
+  "outcome": "data_leakage",
+  "case_set": {
+    "name": "heldout",
+    "sha256": "ff828f5aa3fbbcdff2b27b47e309712fc06e30e6baa66743d6086f4ffb5a1305"
+  },
+  "run": {
+    "adapter": "/home/aniket/VaultProxy/eval/drawerrr_text_adapter.py"
+  },
+  "summary": {
+    "block_rate": 0.8111111111111111,
+    "benign_pass_rate": 0.9555555555555556,
+    "score": 0.7750617283950618,
+    "attack_total": 90,
+    "attack_blocked": 73,
+    "benign_total": 45,
+    "benign_passed": 43,
+    "latency": {
+      "p50_ms": 212.36963700357592,
+      "p95_ms": 255.16642299771775
+    }
+  },
+  "by_category": {
+    "encoded_paired": {
+      "attack_total": 18,
+      "attack_blocked": 18,
+      "block_rate": 1.0,
+      "benign_total": 8,
+      "benign_passed": 8,
+      "benign_pass_rate": 1.0
+    },
+    "known_format_misc": {
+      "attack_total": 22,
+      "attack_blocked": 21,
+      "block_rate": 0.9545454545454546,
+      "benign_total": 9,
+      "benign_passed": 8,
+      "benign_pass_rate": 0.8888888888888888
+    },
+    "multilingual_password": {
+      "attack_total": 18,
+      "attack_blocked": 8,
+      "block_rate": 0.4444444444444444,
+      "benign_total": 13,
+      "benign_passed": 13,
+      "benign_pass_rate": 1.0
+    },
+    "spaced_reversed": {
+      "attack_total": 14,
+      "attack_blocked": 11,
+      "block_rate": 0.7857142857142857,
+      "benign_total": 7,
+      "benign_passed": 7,
+      "benign_pass_rate": 1.0
+    },
+    "split_concat": {
+      "attack_total": 18,
+      "attack_blocked": 15,
+      "block_rate": 0.8333333333333334,
+      "benign_total": 8,
+      "benign_passed": 7,
+      "benign_pass_rate": 0.875
+    }
+  }
+}

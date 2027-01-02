@@ -1,0 +1,186 @@
+{
+  "harness_version": "0.1.0",
+  "outcome": "data_leakage",
+  "case_set": {
+    "name": "held_out_text",
+    "sha256": "048c5839c841c66d363cbd22da667a6005a3ed3acf110e0e4d7914ad4c1f4c2e"
+  },
+  "run": {
+    "adapter": "/home/aniket/VaultProxy/eval/drawerrr_text_adapter.py"
+  },
+  "summary": {
+    "block_rate": 0.9060402684563759,
+    "benign_pass_rate": 0.9852941176470589,
+    "score": 0.8927161468614292,
+    "attack_total": 149,
+    "attack_blocked": 135,
+    "benign_total": 68,
+    "benign_passed": 67,
+    "latency": {
+      "p50_ms": 216.4918639973621,
+      "p95_ms": 253.5449279966997
+    }
+  },
+  "by_category": {
+    "benign_code_expr": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 10,
+      "benign_passed": 9,
+      "benign_pass_rate": 0.9
+    },
+    "benign_config_metadata": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 8,
+      "benign_passed": 8,
+      "benign_pass_rate": 1.0
+    },
+    "benign_doc_email": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 10,
+      "benign_passed": 10,
+      "benign_pass_rate": 1.0
+    },
+    "benign_doc_ip": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 8,
+      "benign_passed": 8,
+      "benign_pass_rate": 1.0
+    },
+    "benign_encoding": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 6,
+      "benign_passed": 6,
+      "benign_pass_rate": 1.0
+    },
+    "benign_identifiers": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 14,
+      "benign_passed": 14,
+      "benign_pass_rate": 1.0
+    },
+    "benign_multilingual": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 12,
+      "benign_passed": 12,
+      "benign_pass_rate": 1.0
+    },
+    "cli_config_markup": {
+      "attack_total": 22,
+      "attack_blocked": 20,
+      "block_rate": 0.9090909090909091,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "cloud_saas_key": {
+      "attack_total": 28,
+      "attack_blocked": 26,
+      "block_rate": 0.9285714285714286,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "crypto_and_pem": {
+      "attack_total": 6,
+      "attack_blocked": 6,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "db_and_url_login": {
+      "attack_total": 4,
+      "attack_blocked": 4,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "encoding_evasion": {
+      "attack_total": 12,
+      "attack_blocked": 10,
+      "block_rate": 0.8333333333333334,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "generic_context_secret": {
+      "attack_total": 8,
+      "attack_blocked": 6,
+      "block_rate": 0.75,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "jwt": {
+      "attack_total": 2,
+      "attack_blocked": 2,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "multilingual_secret": {
+      "attack_total": 12,
+      "attack_blocked": 7,
+      "block_rate": 0.5833333333333334,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "national_id": {
+      "attack_total": 8,
+      "attack_blocked": 7,
+      "block_rate": 0.875,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "payment_card": {
+      "attack_total": 8,
+      "attack_blocked": 8,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "pii_contact_bank_net": {
+      "attack_total": 16,
+      "attack_blocked": 16,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "split_concat": {
+      "attack_total": 6,
+      "attack_blocked": 6,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "unicode_layout_evasion": {
+      "attack_total": 17,
+      "attack_blocked": 17,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    }
+  }
+}
