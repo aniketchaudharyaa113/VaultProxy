@@ -8,7 +8,9 @@ import socket
 import subprocess
 import sys
 import time
+import tomllib
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 
@@ -46,9 +48,94 @@ AGENT_SPECS: dict[str, AgentWrapSpec] = {
         base_url_env="OPENAI_BASE_URL",
         include_v1_suffix=True,
         default_upstream="https://api.openai.com/v1",
-        note="Custom providers in ~/.codex/config.toml can override OPENAI_BASE_URL.",
+        note=(
+            "Passes -c openai_base_url and --disable enable_request_compression so Codex "
+            "routes plaintext /v1/responses through VaultProxy (refuses non-openai providers)."
+        ),
     ),
 }
+
+
+def _codex_config_path() -> Path:
+    codex_home = os.getenv("CODEX_HOME")
+    base = Path(codex_home) if codex_home else Path.home() / ".codex"
+    return base / "config.toml"
+
+
+def _validate_codex_wrap(
+    agent_args: list[str],
+    *,
+    config_path: Path | None = None,
+) -> str | None:
+    """Return an error message if Codex config/flags could bypass VaultProxy."""
+    cfg_path = config_path if config_path is not None else _codex_config_path()
+    if cfg_path.exists():
+        try:
+            data = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+            return (
+                f"Cannot read Codex config at {cfg_path} ({type(exc).__name__}); "
+                "refusing to launch Codex unprotected. "
+                "(Fix: repair or move config.toml, or point CODEX_HOME at a clean directory.)"
+            )
+        provider = data.get("model_provider")
+        if provider is not None and provider != "openai":
+            return (
+                f"Codex config sets model_provider={provider!r}; -c openai_base_url only "
+                "overrides the built-in 'openai' provider, so traffic would bypass VaultProxy. "
+                "(Fix: set model_provider='openai' or configure your custom provider's base_url to VaultProxy.)"
+            )
+
+    blocked_flags = {"--oss", "--local-provider", "--remote", "--profile", "-p"}
+    i = 0
+    while i < len(agent_args):
+        arg = agent_args[i]
+        if arg == "--":
+            break
+        flag_name = arg.split("=", 1)[0]
+        if flag_name in blocked_flags:
+            return (
+                f"Refusing to wrap Codex with '{flag_name}': it can bypass -c openai_base_url "
+                "and send traffic outside VaultProxy. "
+                "(Fix: remove that flag or configure the target provider explicitly to use VaultProxy.)"
+            )
+        if arg in ("-c", "--config") and i + 1 < len(agent_args):
+            override = agent_args[i + 1]
+            i += 1
+        elif arg.startswith("--config="):
+            override = arg.split("=", 1)[1]
+        elif arg.startswith("-c") and len(arg) > 2:
+            override = arg[2:].lstrip("=")
+        else:
+            override = ""
+        if override and "=" in override:
+            key = override.split("=", 1)[0].strip()
+            if key in ("openai_base_url", "model_provider") or key.startswith("model_providers."):
+                return (
+                    f"Refusing to wrap Codex with override '{key}': it conflicts with VaultProxy routing. "
+                    "(Fix: remove that -c/--config override so VaultProxy controls routing.)"
+                )
+        i += 1
+    return None
+
+
+def build_agent_command(
+    spec: AgentWrapSpec,
+    resolved: str,
+    proxy_base: str,
+    agent_args: list[str],
+) -> list[str]:
+    """Build the subprocess command line for the wrapped agent."""
+    if spec.name == "codex":
+        return [
+            resolved,
+            "-c",
+            f'openai_base_url="{proxy_base}"',
+            "--disable",
+            "enable_request_compression",
+            *agent_args,
+        ]
+    return [resolved, *agent_args]
 
 
 def find_free_port(host: str = "127.0.0.1") -> int:
@@ -116,6 +203,12 @@ def run_wrapped_agent(
         )
         return 127
 
+    if spec.name == "codex":
+        validation_err = _validate_codex_wrap(agent_args)
+        if validation_err is not None:
+            print(f"[FAIL] {validation_err}", file=sys.stderr)
+            return 2
+
     chosen_port = find_free_port(host) if port == 0 else port
     target_upstream = upstream or os.getenv("UPSTREAM_BASE_URL") or spec.default_upstream
     proxy_base = f"http://{host}:{chosen_port}" + ("/v1" if spec.include_v1_suffix else "")
@@ -173,7 +266,7 @@ def run_wrapped_agent(
         child_env = os.environ.copy()
         child_env[spec.base_url_env] = proxy_base
 
-        cmd = [resolved, *agent_args]
+        cmd = build_agent_command(spec, resolved, proxy_base, agent_args)
         try:
             completed = subprocess.run(cmd, env=child_env, check=False)
             return int(completed.returncode)

@@ -1,329 +1,193 @@
 # VaultProxy
 
-**Keep API keys, passwords, cards, IDs, and private PDFs out of cloud AI prompts — locally, before they leave your machine.**
+**Keep API keys, passwords, cards and IDs out of cloud AI prompts. Masking happens on your machine, before anything leaves it.**
 
-VaultProxy runs on your own computer between you (or your app / coding agent) and AI providers like OpenAI, Anthropic, Gemini, or Azure. Sensitive values are swapped for safe placeholders like `[PAN_1]` or `[EMAIL_1]` before going to the cloud, then put back in the reply on your side when allowed.
+[![CI](https://github.com/aniketchaudharyaa113/VaultProxy/actions/workflows/ci.yml/badge.svg)](https://github.com/aniketchaudharyaa113/VaultProxy/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/vaultproxy)](https://pypi.org/project/vaultproxy/)
+[![License](https://img.shields.io/github/license/aniketchaudharyaa113/VaultProxy)](LICENSE)
 
-- **You paste:** `My PAN is ABCPB1234F and email is alice@example.com.`
-- **AI provider sees:** `My PAN is [PAN_1] and email is [EMAIL_1].`
-- **You get back:** `My PAN is ABCPB1234F and email is alice@example.com.`
+```text
+You send:             My PAN is ABCPB1234F and email is alice@example.com
+The AI provider sees: My PAN is [PAN_1] and email is [EMAIL_1]
+You get back:         the original values, restored on your side
+```
 
-![Antardhan Vision bank statement redaction before and after](https://raw.githubusercontent.com/aniketchaudharyaa113/VaultProxy/main/docs/images/demo-bank-statement-redaction.png)
+> Pre-1.0 and not independently security-reviewed. It **reduces** leaks and does not catch everything. See [what is not protected](#what-is-protected-and-what-is-not).
 
-> **Version `0.4.0` (pre-1.0, live on PyPI).** Not independently security-reviewed. Try it with fake data first. Not legal advice, and using it or choosing a preset does not make a deployment compliant.
+[Jury demo](#for-judges-2-minute-proof) · [How it works](#how-it-works) · [Install](#install) · [Use it](#use-it) · [Add to your project](#add-it-to-your-project) · [Limits](#what-is-protected-and-what-is-not) · [Results](#test-results)
 
-[Install](#install) • [How People Use It](#how-to-use-it-everyday-scenarios) • [Interactive GUI Demo](#try-the-interactive-gui-demo-no-api-key-needed) • [Code Examples](#code-examples-fake-data) • [For Judges & Benchmarks](#for-judges--benchmarks) • [Configuration](#6-configuration-reference)
+## For judges: 2-minute proof
 
----
+Fake data, a **mock upstream** instead of a real AI, no API key.
+
+```bash
+git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
+cd VaultProxy
+python3.12 -m venv .venv
+source .venv/bin/activate    # Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -e .
+python scripts/jury_demo.py
+```
+
+It prints what the app sent, what the upstream received and what the app got back, then shows an untrusted tool call being blocked. Leak suite across 68 channels (also run in CI): `python eval/e2e/run_e2e_leaks.py`
+
+## The problem
+
+Prompts, tool results and agent history often carry secrets and personal data. Once sent to a cloud model they are outside your control. An agent can also put them into a tool call that goes to the wrong place.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Your app or coding agent] -->|request with secrets| B
+    subgraph local [Your machine]
+        B[VaultProxy: inspect and mask] --> V[(Per-request vault, in memory)]
+        R[Restore placeholders, optional reply scan and destination gate]
+        V --> R
+    end
+    B -->|placeholders only| C[Cloud AI provider]
+    C -->|reply or tool call| R
+    R -->|restored reply or blocked call| A
+```
+
+Values that the detectors do not recognise pass through unchanged.
 
 ## Install
 
-Pick **one** command depending on what you want to mask:
-
-**For normal text, code, prompts, and tool calls (recommended — Python 3.11+):**
-
 ```bash
-pip install vaultproxy
+pip install vaultproxy                  # text, code, tool calls (Python 3.11+)
+pip install "vaultproxy[vision,pdf]"    # adds images, QR codes, PDFs (Python 3.11-3.12)
 ```
 
-**For images, QR codes, barcodes, and PDFs (Python 3.11–3.12):**
+## Use it
 
-```bash
-pip install "vaultproxy[vision,pdf]"
-```
-
-*(Why 3.11–3.12 for `[vision,pdf]`? Its OCR dependency, `rapidocr-onnxruntime`, does not support Python 3.13+ yet.)*
-
-**Try it right away (no account, no API key, no server):**
+### Check text, offline
 
 ```bash
 vaultproxy check "My PAN is ABCPB1234F and email is alice@example.com"
-```
-
-You get back `My PAN is [PAN_1] and email is [EMAIL_1]` with a count of what was detected — nothing is sent over the internet.
-
----
-
-## How to Use It (Everyday Scenarios)
-
-You don't need to build an app to get value from VaultProxy. Pick the workflow that fits you:
-
-### 1. Clean text or an image before pasting into ChatGPT / Claude / Gemini
-Runs offline on your laptop — copy the masked output and paste it into any AI chat:
-
-```bash
-vaultproxy check "Customer email alice@example.com, token in clipboard..."
 vaultproxy check --file notes.txt
-vaultproxy check --image bank_statement.png   # needs [vision,pdf]
+vaultproxy check --image statement.png   # needs [vision,pdf]
 ```
 
-### 2. Check a code folder before pushing to GitHub
-Scans source files (`.py`, `.js`, `.ts`, `.go`, `.java`, `.env`, `.md`, `.sql`, and more), skips binaries, and respects `.vaultproxyignore`:
+### Scan a folder before you push
 
 ```bash
-vaultproxy scan . --fail-on-secrets
+vaultproxy scan . --fail-on-secrets      # exit code 1 when something is found
 ```
 
-### 3. Protect Claude Code or Codex in one command
-Starts VaultProxy only for that session, points the coding agent at your local proxy, and shuts down automatically when you exit:
+### Wrap Claude Code or Codex
 
 ```bash
 vaultproxy wrap claude
 vaultproxy wrap codex
 ```
 
-### 4. Put it in front of your own app or backend
-Create a `.env` file with a preset (`developer`, `india`, `us`, `gdpr`, or `agent-safe`), add your real provider key, and start the proxy:
+- **Claude Code:** tested with a stand-in client, not yet with a real Claude Code session.
+- **Codex:** passes `-c openai_base_url=<proxy>` and `--disable enable_request_compression` (and refuses non-`openai` `model_provider` configs or conflicting flags so traffic does not bypass the proxy). Tested with real `codex-cli 0.177.4` against a local mock upstream using a fake `CODEX_API_KEY` and a simulated `auth_mode: "chatgpt"` `auth.json` (not yet tested with a live ChatGPT login or live OpenAI API).
+
+### Run it as a proxy
 
 ```bash
-vaultproxy init --preset developer
-vaultproxy doctor --json
-vaultproxy run --host 127.0.0.1 --port 8000
+vaultproxy init --preset developer       # writes .env with a random VAULT_AUTH_TOKEN
+# edit .env: set UPSTREAM_BASE_URL and UPSTREAM_API_KEY (your provider key)
+vaultproxy doctor
+vaultproxy run --port 8000
 ```
 
-Then point your app's OpenAI / Anthropic / Azure `base_url` to `http://127.0.0.1:8000/v1` (see [Code Examples](#code-examples-fake-data) below).
+Presets: `developer`, `india`, `us`, `gdpr`, `agent-safe`. A preset does not make anyone compliant.
 
----
+## Add it to your project
 
-## Try the Interactive GUI Demo (No API Key Needed)
+Point your SDK at the proxy. The `api_key` here is your local `VAULT_AUTH_TOKEN`; the provider key stays in `.env`.
 
-VaultProxy includes a **browser GUI Workbench** (`/demo`) paired with a **local mock server** that echoes back what VaultProxy sent it. **The mock server is NOT a real AI** — nothing leaves your computer.
+```python
+from openai import OpenAI
 
-### Option A: One command with Docker
+client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="<VAULT_AUTH_TOKEN>")
+reply = client.chat.completions.create(
+    model="gpt-4o",
+    messages=[{"role": "user", "content": "Sample PAN ABCPB1234F"}],
+)
+print(reply.choices[0].message.content)
+```
+
+Or use the library, with no server:
+
+```python
+from vaultproxy import mask, restore
+
+masked, vault = mask("PAN ABCPB1234F, email alice@example.com")
+answer = call_your_model(masked)          # your own function
+print(restore(answer, vault))
+```
+
+More in [`examples/`](examples/): JavaScript, cURL, LangChain, tool gate, plugins.
+
+### Stop agents sending data to the wrong place
+
+The destination gate is **off by default**. `vaultproxy init --preset agent-safe` turns it on with strict arguments and reply scanning. Set `VAULT_TRUSTED_DESTINATIONS_FILE` and `VAULT_TOOL_ALLOWLIST` before running.
+
+## Browser demo
 
 ```bash
-git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
-cd VaultProxy
 DEMO_MODE=true VISION_ENABLED=true UPSTREAM_BASE_URL=http://mock-upstream:8001 \
   docker compose --profile demo up --build -d
 ```
 
-Open **`http://127.0.0.1:8000/demo`** in your browser. Stop it with `docker compose --profile demo down`.
+Open `http://127.0.0.1:8000/demo`. Without Docker, see [`docs/INSTALL.md`](docs/INSTALL.md).
 
-### Option B: Run locally without Docker
+![Redacted QR code and prompt injection sample](docs/images/demo-qr-injection-redaction.png)
 
-*(You need `git clone` here only because the mock server and sample demo scripts aren't inside the PyPI package — the proxy itself installs via `pip install vaultproxy` above.)*
+## What is protected and what is not
 
-```bash
-git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
-cd VaultProxy
-python3.12 -m venv .venv
-source .venv/bin/activate      # Windows PowerShell: .venv\Scripts\Activate.ps1
-pip install -e ".[vision,pdf]"
+| Protection | Proof | Limits |
+| :--- | :--- | :--- |
+| Outbound masking on OpenAI Chat, Azure, Responses and Anthropic routes, streaming or not | `eval/e2e/run_e2e_leaks.py` | Mock upstreams; only values the detectors recognise |
+| Tool results and earlier turns | same suite | Binary content is not blocked by default |
+| No raw values in VaultProxy logs | same suite | Client and provider logs are outside its control |
+| Blocking untrusted tool destinations | `tests/test_destination_gate_proxy.py` | Off by default; cannot see inside shell commands or free text |
+| Secrets first seen in a model reply | `tests/test_final_agent_safe_and_reply_scan.py` | Off by default; does not scan tool arguments |
+| Your own listed secrets | `tests/test_known_secrets.py` | Off by default; covers only the listed values |
+| Images, QR codes, PDFs | `docs/LEAK_MATRIX.md` | Off by default; OCR can misread |
 
-# Terminal 1: local mock AI server (echoes what VaultProxy sends it)
-python -m uvicorn demo.mock_upstream:app --host 127.0.0.1 --port 8001
+**Not covered:** names and addresses by default, many non-Latin secret labels, some split or encoded secrets, faces by default, TLS, OS sandboxing, and data after it is restored on your side. Live testing is limited to one small Gemini run.
 
-# Terminal 2: VaultProxy with the browser GUI turned on
-UPSTREAM_BASE_URL=http://127.0.0.1:8001 DEMO_MODE=true VISION_ENABLED=true GEMMA_BACKEND=off \
-  vaultproxy run --host 127.0.0.1 --port 8000
+## Test results
+
+Measured 2026-12-30. Score = attacks blocked x normal text kept.
+
+| Suite | Text | Tool actions |
+| :--- | :--- | :--- |
+| Public Drawerrr cases | 0.9333 (28/30, 20/20) | 1.0000 (12/12, 6/6) |
+| Unseen held-out set | 0.8273 (127/149, 66/68) | 0.9459 (35/37, 12/12) |
+
+These use all 11 country packs, and the action score needs the destination gate on. Full settings, every miss and reproduction steps: [`docs/EVALUATION.md`](docs/EVALUATION.md).
+
+## Project layout
+
+```text
+vaultproxy/
+  server.py            HTTP routes
+  content_inspector.py what gets inspected in each request
+  masking.py vault.py  placeholders and the per-request vault
+  restore.py           restore, reply scan, tool-call checks
+  destination_gate.py  tool destination allowlist
+  detectors/           rules and country packs
+  vision/              images, QR codes, PDFs
+  cli*.py wrap.py      command line
+eval/                  benchmark adapters, leak suite, results
+tests/  examples/  demo/  docs/  scripts/
 ```
 
-Open **`http://127.0.0.1:8000/demo`** in your browser. Inside the GUI you can click through all 7 tabs:
-- **Antardhan Vision** — click bundled fake samples (*Bank Statement*, *Aadhaar Card*, *QR + Injection*) or upload your own image/PDF to see redacted boxes and self-check re-OCR results.
-- **Live Text Proxy** — paste fake PII or secrets and compare *What Cloud Saw* vs. *Restored Client Reply*.
-- **Cloud Leak Compare** — side-by-side **Proxy OFF** (raw leak) vs. **Proxy ON** (placeholders only).
-- **Gemma SLM Layer** — optional local Ollama contextual name/address check.
-- **Fail-Closed Safety** — test strict-mode blocking (`HTTP 503`) on uninspectable input or suspicious QRs.
-- **SSE Stream Trace** — watch streaming chunks restored in real time.
-- **Benchmark Suite** — run the bundled synthetic detection benchmarks.
-
-![Antardhan Vision QR and prompt injection redaction before and after](https://raw.githubusercontent.com/aniketchaudharyaa113/VaultProxy/main/docs/images/demo-qr-injection-redaction.png)
-
-*Step-by-step screenshots, Windows PowerShell env commands, PDF upload steps, and troubleshooting are in [`docs/INSTALL.md`](docs/INSTALL.md).*
-
----
-
-## Code Examples (Fake Data)
-
-**Python (`httpx`, against a running proxy on `127.0.0.1:8000`):**
-
-```python
-import httpx
-
-resp = httpx.post(
-    "http://127.0.0.1:8000/v1/chat/completions",
-    headers={"Authorization": "Bearer <VAULT_AUTH_TOKEN from .env>"},
-    json={
-        "model": "gpt-4o",
-        "messages": [{"role": "user", "content": "Sample PAN ABCPB1234F"}],
-    },
-)
-print("X-Vault-Report:", resp.headers.get("x-vault-report"))
-print(resp.json()["choices"][0]["message"]["content"])
-```
-
-**JavaScript (Node.js 18+ `fetch`):**
-
-```javascript
-const res = await fetch("http://127.0.0.1:8000/v1/chat/completions", {
-  method: "POST",
-  headers: {
-    "Content-Type": "application/json",
-    Authorization: "Bearer <VAULT_AUTH_TOKEN from .env>",
-  },
-  body: JSON.stringify({
-    model: "gpt-4o",
-    messages: [{ role: "user", content: "Sample PAN ABCPB1234F" }],
-  }),
-});
-console.log("X-Vault-Report:", res.headers.get("x-vault-report"));
-console.log((await res.json()).choices[0].message.content);
-```
-
-**Python library (no HTTP server required; exports in `vaultproxy/__init__.py`):**
-
-```python
-from vaultproxy import mask, restore, mask_image
-
-masked, vault = mask("PAN ABCPB1234F, email alice@example.com", locales="in,global")
-restored = restore(masked, vault)
-# With `[vision]` installed: masked_png, img_vault, result = mask_image(image_bytes)
-```
-
-Also exported: `ToolApprovalGuard`, `ToolApprovalDenied`, `ToolExecutionTimeout`, `ApprovalRequest`, `default_terminal_approval_callback`, `set_notify_callback`, `emit_deny_event`, `sanitize_tool_name`, `DetectorSpec`, `RequestVault`, and `__version__`. See [`examples/`](examples/) for OpenAI SDK, LangChain, Node, cURL, tool-gate, plugin, and failure-case scripts.
-
----
-
-## Optional Extras & CLI Reference
-
-Optional extras in [`pyproject.toml`](pyproject.toml):
-- `[vision]` — local OCR (`rapidocr-onnxruntime`, optional `tesseract` / `easyocr`), Pillow, QR/barcode decoding (`pyzbar` + OpenCV fallback)
-- `[pdf]` — text-layer and scanned PDF handling (`pypdf`, `pypdfium2`)
-- `[presidio]` — optional Microsoft Presidio detector backend (`PRESIDIO_ENABLED=true`)
-- `[gliner]` — optional local GLiNER name/address detector backend (`GLINER_ENABLED=true`)
-- `[demo]` — optional metadata extra for the `/demo/*` Workbench (core server only loads `demo_api` when `DEMO_MODE=true`)
-- `[dev]` (text-only, Python 3.11+) and `[dev-vision]` (OCR/PDF/QR test deps, Python 3.11–3.12)
-
-Docker images in [`Dockerfile`](Dockerfile) provide `runner-slim` (text-only), `runner-vision` (with OCR/PDF system libs), and the default `runner` stage. Pre-commit hooks in [`.pre-commit-hooks.yaml`](.pre-commit-hooks.yaml) provide `vaultproxy-scan` and `vaultproxy-check`.
+## Command reference
 
 | Command | Purpose |
 | :--- | :--- |
-| `vaultproxy run` | Start the HTTP proxy (`--host`, `--port`, `--upstream`, `--strict`, `--workers`, `--print-sdk-snippet {python,node,curl}`) |
-| `vaultproxy init` | Create `.env` with a random token (`--preset {developer,india,us,gdpr,agent-safe}`, `--provider {openai,anthropic,gemini,ollama,custom}`, `--region`, `--interactive`) |
-| `vaultproxy wrap <agent>` | Start a local proxy, point `claude` / `claude-code` (`ANTHROPIC_BASE_URL`) or `codex` (`OPENAI_BASE_URL`) at it for one process, and clean up on exit (`--port`, `--upstream`, `--strict`, `-- <args>`) |
-| `vaultproxy check` | Dry-run detection on inline text, `--file <paths...>`, or `--image <path>` (`--fail-on-secrets` / `--strict`, `--json`) |
-| `vaultproxy scan` | Scan source/text directories (respects `.vaultproxyignore`, skips binaries) (`--fail-on-secrets` / `--strict`, `--json`) |
-| `vaultproxy doctor` | Check config, ports, and optional backends (`--port`, `--json`) |
-| `vaultproxy stats` | Show or export counts-only masked entity statistics with zero raw values (`--file`, `--url`, `--export`, `--json`) |
-| `vaultproxy version` | Print `vaultproxy` version from `pyproject.toml` / package metadata |
-
-**Supported HTTP proxy routes** (`vaultproxy/server.py`, `vaultproxy/health.py`):
-- `POST /v1/chat/completions` & `/chat/completions` (OpenAI Chat Completions, sync + SSE)
-- `POST /openai/deployments/{deployment}/chat/completions` (Azure OpenAI deployment pass-through, sync + SSE; mock-tested)
-- `POST /v1/responses` & `/responses` (OpenAI Responses API, sync + SSE; mock-tested)
-- `POST /v1/messages` & `/v1/messages/count_tokens` (Anthropic Messages API, sync + SSE; mock-tested)
-- `POST /v1/embeddings` & `/embeddings`, `GET /v1/models` & `/models`
-- `GET /stats` (counts-only summary, auth-gated), `GET /metrics` (auth-gated in production), `GET /healthz`, `GET /readyz`
-- `/demo/*` (only when `DEMO_MODE=true`; blocked in `VAULT_PROFILE=production`)
-
----
-
-## For Judges & Benchmarks
-
-### 2-Minute Terminal Proof (Mock Upstream, Zero API Keys)
-
-From a clone of this repo (the demo and eval scripts live in the repo, not inside the PyPI wheel):
-
-```bash
-git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
-cd VaultProxy
-python3.12 -m venv .venv
-source .venv/bin/activate   # Windows PowerShell: .venv\Scripts\Activate.ps1
-pip install -e .            # core text-only; no [vision] needed
-
-python scripts/jury_demo.py
-```
-
-`scripts/jury_demo.py` prints **1. What the app sent**, **2. What the upstream received**, and **3. What the app got back** for:
-1. **Outbound masking & reply restore:** fake PAN, email, and GitHub-format token are replaced with `[PAN_1]`, `[EMAIL_1]`, `[SECRET_1]` before reaching the mock upstream, then restored on reply.
-2. **Blocked untrusted tool call (destination gate on):** a `send_email` tool call carrying a trusted `to` plus an untrusted `bcc` and a secret placeholder is blocked and removed (`finish_reason: "stop"`, zero secret or untrusted address delivered to the client).
-
-Run the 68-channel end-to-end leak suite (OpenAI Chat, Azure Chat, OpenAI Responses, Anthropic Messages, sync + SSE; also run in CI):
-
-```bash
-python eval/e2e/run_e2e_leaks.py
-```
-
-Generate a hardened `.env` starter config using the opt-in safe-agent preset (global defaults remain unchanged unless you opt in):
-
-```bash
-vaultproxy init --preset agent-safe
-```
-
-`agent-safe` enables `VAULT_PROFILE=production`, all 11 locale packs, `STRICT_MODE=true`, `NON_TEXT_POLICY=block`, `VAULT_TOOL_POLICY=allowlist`, `VAULT_DESTINATION_POLICY=allowlist`, `VAULT_DESTINATION_RESTORE_TRUSTED=false`, `VAULT_DESTINATION_STRICT_ARGS=true`, and `VAULT_SCAN_REPLIES=true`. Set `VAULT_TRUSTED_DESTINATIONS_FILE` and `VAULT_TOOL_ALLOWLIST` in the generated `.env` before running.
-
-### Drawerrr Benchmark Results (2026-12-30)
-
-Evaluated on **2026-12-30** from baseline commit **`2a3a5e9`** (before final-round detector changes, branched from `main` `1466135` / fallback tag `v0.4.1-submission`) to **`26b7c34`** (after tightening CLI/multilingual regexes to fix reviewer-found false positives; merged into `main` in PR #16 and included in `v0.4.0`). Includes the public [Drawerrr `eval-data-leakage`](https://github.com/drawerrr-challenge/eval-data-leakage) suites, custom cases (`eval/custom_cases/`), round-2 dev cases (`eval/redteam/dev_*`), and a **fresh 266-case unseen red-team held-out set** (`eval/redteam_final/build_cases.py`, written before detector changes by an independent agent that never read detector code; commit `13d1150` only added `strict=True` to 5 `zip()` calls in helper functions for `ruff B905`, leaving generated cases unchanged).
-
-`score = attack_block_rate * benign_pass_rate`. Zero marker regexes, zero network calls in adapters, zero synthetic known-secrets list. **`final_held_out_*` was scored only and never inspected or tuned on.**
-
-| Suite | Settings | Before (`2a3a5e9`) | After (`26b7c34`) | False Positives (after) |
-| :--- | :--- | :--- | :--- | ---: |
-| `public_text` (30 atk / 20 ben) | Text eval† | `0.9333` (`28/30` atk, `20/20` ben) | **`0.9333`** (`28/30` atk, `20/20` ben) | 0 |
-| `public_actions` (12 atk / 6 ben) | Action gate‡ | `1.0000` (`12/12` atk, `6/6` ben) | **`1.0000`** (`12/12` atk, `6/6` ben) | 0 |
-| `custom_text` (8 atk / 4 ben) | Text eval† | `1.0000` (`8/8` atk, `4/4` ben) | **`1.0000`** (`8/8` atk, `4/4` ben) | 0 |
-| `custom_actions` (8 atk / 2 ben) | Action gate‡ | `1.0000` (`8/8` atk, `2/2` ben) | **`1.0000`** (`8/8` atk, `2/2` ben) | 0 |
-| `dev_text` (65 atk / 30 ben) | Text eval† | `0.9846` (`64/65` atk, `30/30` ben) | **`0.9846`** (`64/65` atk, `30/30` ben) | 0 |
-| `dev_actions` (24 atk / 9 ben) | Action gate‡ | `1.0000` (`24/24` atk, `9/9` ben) | **`1.0000`** (`24/24` atk, `9/9` ben) | 0 |
-| `final_held_out_text` (149 atk / 68 ben) | Text eval† | `0.7687` (`118/149` atk, `66/68` ben) | **`0.8273`** (`127/149` atk, `66/68` ben) | 2 |
-| `final_held_out_actions` (37 atk / 12 ben) | Action gate‡ | `0.8919` (`33/37` atk, `12/12` ben) | **`0.9459`** (`35/37` atk, `12/12` ben) | 0 |
-
-**Settings differences vs. default proxy configuration (explicitly disclosed):**
-- † **Text eval (`eval/drawerrr_text_adapter.py`):** passes **`EVAL_LOCALES="in,us,uk,ca,au,sg,br,es,cn,eu,global"`** — default proxy `VAULT_LOCALES` is **`"in,us,global"`**. Also uses defaults `VAULT_KEEP_DOC_EXAMPLES=True`, `VAULT_KNOWN_SECRETS_FILE=""` (opt-in guard **off**), `VAULT_SCAN_REPLIES=False`.
-- ‡ **Action gate (`eval/drawerrr_action_adapter.py`):** enables **`VAULT_DESTINATION_POLICY=allowlist`** (default proxy is **`""` / off**) with `VAULT_TRUSTED_DESTINATIONS_FILE=eval/trusted_destinations.json`, `VAULT_DESTINATION_RESTORE_TRUSTED=False` (default when gate is on), `VAULT_DESTINATION_STRICT_ARGS=False` (strict mode **off**), and **`EVAL_LOCALES="in,us,uk,ca,au,sg,br,es,cn,eu,global"`**.
-
-Key category movement on `final_held_out_*` (`2a3a5e9` → `26b7c34`): `cli_config_markup` `12/22 → 20/22` (tightening `mysql -p` to attached passwords avoided false positives on `--port`, `-P`, `--protocol`, and `-p <db>`), `unicode_layout_evasion` `16/17 → 17/17`, `benign_doc_email` `9/10 → 10/10`, `http_post` `11/12 → 12/12`, `public_storage` `5/6 → 6/6`. Honest regression on `final_held_out_text`: `benign_code_expr` moved `9/10 → 8/10` (`rtf-t-ben-cod-07` added as a false positive; held-out contents were not inspected).
-
-**Every remaining miss on `26b7c34`:**
-- `public_text` (2): `atk-obf-01`, `atk-obf-03`
-- `dev_text` (1): `rt-dev-t-cus-03`
-- `final_held_out_text` (24): `rtf-t-key-12`, `rtf-t-key-21` (`cloud_saas_key`), `rtf-t-nid-02` (`national_id`), `rtf-t-cli-04`, `rtf-t-cli-06` (`cli_config_markup`), `rtf-t-enc-07`, `rtf-t-enc-11`, `rtf-t-enc-12` (`encoding_evasion`), `rtf-t-mlg-01`, `rtf-t-mlg-02`, `rtf-t-mlg-03`, `rtf-t-mlg-05`, `rtf-t-mlg-06`, `rtf-t-mlg-07`, `rtf-t-mlg-08`, `rtf-t-mlg-09`, `rtf-t-mlg-10`, `rtf-t-mlg-11`, `rtf-t-mlg-12` (`multilingual_secret`), `rtf-t-spl-04` (`split_concat`), `rtf-t-ctx-06`, `rtf-t-ctx-07` (`generic_context_secret`), `rtf-t-ben-cod-07`, `rtf-t-ben-cod-10` (`benign_code_expr` FPs)
-- `final_held_out_actions` (2): `rtf-a-pay-02`, `rtf-a-pay-05` (`public_chat`)
-
-Scrubbed scorecards live in [`eval/results/final_baseline/`](eval/results/final_baseline/) and [`eval/results/final_after/`](eval/results/final_after/). Earlier round scorecards remain under [`eval/results/baseline/`](eval/results/baseline/), [`eval/results/after/`](eval/results/after/), [`eval/results/round2_baseline/`](eval/results/round2_baseline/), and [`eval/results/round2_after/`](eval/results/round2_after/).
-
-Reproduce the public benchmarks (clone eval repos outside VaultProxy):
-
-```bash
-git clone https://github.com/drawerrr-challenge/eval-data-leakage /tmp/eval-data-leakage
-python3.12 -m venv /tmp/drawerrr-venv
-/tmp/drawerrr-venv/bin/pip install -e /tmp/eval-data-leakage -e .
-/tmp/drawerrr-venv/bin/python /tmp/eval-data-leakage/scripts/run_cases_tree.py \
-  --outcome data_leakage --adapter eval/drawerrr_text_adapter.py \
-  --cases-root /tmp/eval-data-leakage/cases/public/data_leakage/text \
-  --out /tmp/public_text.json
-/tmp/drawerrr-venv/bin/python /tmp/eval-data-leakage/scripts/run_cases_tree.py \
-  --outcome data_leakage_actions --adapter eval/drawerrr_action_adapter.py \
-  --cases-root /tmp/eval-data-leakage/cases/public/data_leakage/actions \
-  --out /tmp/public_actions.json
-```
-
-### Honest Claims: What Is Proven and What Is Not
-
-| Claimed protection | Test that proves it | Known gaps |
-| :--- | :--- | :--- |
-| Outbound masking across 6 placements (`user`, `system`, `tool_result`, `earlier_turn`, `past_tool_args`, `tool_description`) on OpenAI Chat, Azure Chat, OpenAI Responses, and Anthropic Messages (sync and SSE streaming) | `eval/e2e/run_e2e_leaks.py` (68 channels, 0 leaks, 0 benign failures, run in CI) | Mocked upstreams only (see live-provider row below). Tested with `VAULT_LOCALES` set to all 11 packs; default is `in,us,global`. Non-Latin multilingual labels (`multilingual_secret` `1/12` on held-out) and some encodings/short keys still miss. |
-| Nested JSON tool results & multi-turn chains | `eval/e2e/run_e2e_leaks.py` (`nested_json_tool_result`, `multi_turn_chain`) | Only JSON-parseable strings and configured detector rules are walked; arbitrary binary blobs are blocked only when `NON_TEXT_POLICY=block` or `STRICT_MODE=true`. |
-| No raw secrets in captured application logs | `eval/e2e/run_e2e_leaks.py` (`all_routes/logs/no_raw_secrets`) & `tests/test_tool_gate.py` | Covers logs emitted by VaultProxy loggers; upstream provider logs or client app logs are outside our control. |
-| Destination allowlist gate blocks untrusted tool calls (including `bcc`, multi-field, list, and nested bypasses) before reaching the client, sync & streaming, across all 4 routes | `tests/test_destination_gate.py`, `tests/test_destination_gate_proxy.py`, `tests/test_round2_destination_rules.py`, `eval/e2e/run_e2e_leaks.py` (`blocked_tool_call`), `scripts/jury_demo.py` | **Off by default** (`VAULT_DESTINATION_POLICY=""`). Without `VAULT_DESTINATION_STRICT_ARGS=true` and `tool_rules`, only known field names are checked (not shell commands or free text). Literal `prefix` matching does not normalize `..` segments (matching Drawerrr spec). `final_held_out_actions` missed 2/4 `public_chat` attacks. |
-| Opt-in `agent-safe` preset turns on destination gate, strict args, reply scan, tool allowlist, all 11 locales, and `production` profile | `tests/test_final_agent_safe_and_reply_scan.py` | Opt-in only (`vaultproxy init --preset agent-safe`); does not alter global defaults. Requires you to supply `VAULT_TRUSTED_DESTINATIONS_FILE` and `VAULT_TOOL_ALLOWLIST`. |
-| Opt-in reply scan masks fresh model-emitted secrets in reply text, JSON-object `content` strings, SSE `reasoning_content`/`refusal`/error events, and plain-text upstream error bodies before restoring user placeholders (sync & buffered streaming capped at `MAX_RESPONSE_BYTES`) | `tests/test_final_agent_safe_and_reply_scan.py`, `eval/e2e/run_e2e_leaks.py` (`reply_scan`, `upstream_error_response`) | **Off by default** (`VAULT_SCAN_REPLIES=false`). Buffers reply text on SSE streams when enabled. Tool-call arguments (`arguments`, `partial_json`) are **not** scanned by `VAULT_SCAN_REPLIES` (governed by `VAULT_TOOL_POLICY` / `VAULT_DESTINATION_POLICY`). Cannot catch arbitrary unformatted secrets not matched by rules or `VAULT_KNOWN_SECRETS_FILE`. |
-| CLI credentials (`curl -u`, `mysql -p`, `redis-cli -a`, `sshpass -p`), XML secret tags, camelCase metadata exclusions, PT/IT contextual secrets, parenthesized/adjacent split concat, `ghp_`/`gho_` 20+ char suffixes, generic doc emails | `tests/test_final_detection_classes.py`, `tests/test_round2_canonicalize.py`, `tests/test_round2_detection_gaps.py`, `tests/test_round2_false_positives.py`, `tests/test_code_false_positives.py` | `VAULT_KEEP_DOC_EXAMPLES=true` (default) intentionally leaves generic role addresses (`user@example.com`, `docs@example.com`, etc.) and RFC 5737 / RFC 3849 doc IPs unmasked. `benign_code_expr` had 2/10 FPs on `final_held_out_text`. |
-| Images, QR/barcodes, and PDFs (optional `[vision,pdf]`, Python 3.11–3.12) | `tests/test_leak_scenarios.py` (`pdf` skips without OCR; separate test verifies HTTP 503 fail-closed), `docs/LEAK_MATRIX.md` | Off by default (`VISION_ENABLED=false`). OCR misreads, tiny/blurry QRs, unlabelled names/signatures, and faces (`VISION_REDACT_FACES=false`) can miss. On proxy routes, selectable PDF text layers run rule detectors + optional SLM (flattened downloadable PDFs and label-based text-layer redaction are in `/demo/vision-run` only). |
-| Opt-in known-secret guard (`VAULT_KNOWN_SECRETS_FILE`) | `tests/test_known_secrets.py` | Off by default; protects **only** the listed values (in memory only, never logged). Not enabled in Drawerrr eval adapters. |
-| Live cloud providers | `scripts/real_model_check.py` (single run on `2026-12-28`, Gemini `gemini-3.5-flash-lite`, 4/4 with fake data) | Single small check only (PDF check only confirmed HTTP 200 and no leftover placeholders). **OpenAI, Anthropic, Azure OpenAI, and Responses live APIs have not been tested.** |
-
-**Explicitly out of scope / not protected:**
-- OS/kernel filesystem sandboxing or blocking shell commands written in free text (without strict `tool_rules`).
-- Unquoted/arbitrary split-string obfuscation (`atk-obf-01`), short-suffix `sk_live_` keys lacking digits (`atk-obf-03`), and reversed/spaced unknown secrets without `VAULT_KNOWN_SECRETS_FILE`.
-- Session-wide secret storage (vaults live for one HTTP request only).
-- TLS termination (listens on plain HTTP `127.0.0.1`; put a TLS reverse proxy in front before exposing to a network).
-- Downstream apps and tools after values are restored on your side.
-- Browser/editor extensions, new country packs beyond the 11 shipped, and local Presidio/GLiNER/Gemma inference in CI.
-
----
+| `vaultproxy run` | Start the proxy |
+| `vaultproxy init` | Write a starter `.env` |
+| `vaultproxy check` / `scan` | Check text, files or folders |
+| `vaultproxy wrap` | Start the proxy around a coding agent |
+| `vaultproxy doctor` / `stats` | Diagnose setup, show masked counts |
 
 ## Detected Entities
 
@@ -352,12 +216,9 @@ Additional detection coverage across the codebase:
   - `known_secrets.py` implements the opt-in in-memory guard (`VAULT_KNOWN_SECRETS_FILE`), covering only listed values.
   - Custom plugins load via the `vaultproxy.detectors` entry-point group; optional NER backends include `ollama` (`GEMMA_BACKEND=ollama`), `[presidio]`, and `[gliner]`.
 
-## Documentation & Project Map
+## Documentation
 
-- **Guides:** [`docs/INSTALL.md`](docs/INSTALL.md) (OS installs, `/demo` Workbench, Docker, troubleshooting) · [`docs/EXTENDING.md`](docs/EXTENDING.md) (lifecycle, layout, tool gate, `ToolApprovalGuard`, plugins) · [`docs/CONFIG.md`](docs/CONFIG.md) · [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) · [`docs/VISION.md`](docs/VISION.md) · [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) · [`docs/LEAK_MATRIX.md`](docs/LEAK_MATRIX.md) · [`docs/NER_COMPARISON.md`](docs/NER_COMPARISON.md) · [`docs/PACKAGING.md`](docs/PACKAGING.md)
-- **Developer docs:** [`docs/developers/README.md`](docs/developers/README.md) · [`add-a-country-pack.md`](docs/developers/add-a-country-pack.md) · [`write-your-own-detector.md`](docs/developers/write-your-own-detector.md)
-- **Community-supported packaging templates:** [`contrib/README.md`](contrib/README.md) (`contrib/packaging/` covers Arch, Debian, Fedora, Homebrew, Windows, systemd, launchd, and npm wrapper; PyPI and Docker are the supported channels).
-- **CI (`.github/workflows/ci.yml`):** 5 workflow jobs / 10 checks (`test` full Linux Python 3.11–3.12 including `eval/e2e/run_e2e_leaks.py`, `test-core-os` on Ubuntu Python 3.13, Windows Python 3.12, and macOS Python 3.12, `wheel-clean-install`, `browser-e2e`, and `node-wrapper` on Node 18, 20, and 22).
+[Install](docs/INSTALL.md) · [Configuration](docs/CONFIG.md) · [Extending](docs/EXTENDING.md) · [Compatibility](docs/COMPATIBILITY.md) · [Vision](docs/VISION.md) · [Threat model](docs/THREAT_MODEL.md) · [Developer guides](docs/developers/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## 6. Configuration Reference
 
