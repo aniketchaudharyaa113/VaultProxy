@@ -6,7 +6,9 @@
 """
 import asyncio
 import base64
+import importlib.util
 import json
+import shutil
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from vaultproxy import mask, restore
@@ -39,6 +41,8 @@ const call=async(path,body)=>{const r=await fetch(path,{method:'POST',headers:{'
  const j=await r.json();if(!r.ok)throw new Error(j.error);return j};
 const clear=()=>{$('out').value='';$('imgs').replaceChildren()};
 const read=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=no;r.readAsDataURL(f)});
+$('t').oninput=()=>{if($('t').value)$('f').value=''};
+$('f').onchange=()=>{if($('f').files.length)$('t').value=''};
 $('hide').onclick=async()=>{clear();$('msg').textContent='Working...';try{
  const f=$('f').files[0];
  const j=await call('/hide',f?{name:f.name,data:await read(f)}:{text:$('t').value});
@@ -59,6 +63,13 @@ def hide(req):
     else:
         raw, name = base64.b64decode(req["data"]), req["name"].lower()
         if name.endswith(".pdf"):
+            has_py_pdf = all(
+                importlib.util.find_spec(pkg) is not None
+                for pkg in ("PIL", "rapidocr_onnxruntime", "pypdf", "pypdfium2")
+            )
+            has_poppler = bool(shutil.which("pdftotext") and shutil.which("pdftoppm"))
+            if not (has_py_pdf or (has_poppler and importlib.util.find_spec("PIL") and importlib.util.find_spec("rapidocr_onnxruntime"))):
+                raise ImportError("missing pdf/vision extras")
             from vaultproxy.vision.pdf import process_pdf_bytes_async
 
             parts, degraded, _ = asyncio.run(process_pdf_bytes_async(raw, vault, strict_mode=True))
@@ -70,6 +81,8 @@ def hide(req):
                 else:
                     images.append(part["image_url"]["url"])
         elif name.endswith((".png", ".jpg", ".jpeg", ".webp")):
+            if not (importlib.util.find_spec("PIL") and importlib.util.find_spec("rapidocr_onnxruntime")):
+                raise ImportError("missing vision extras")
             from vaultproxy.api import mask_image
 
             png, _, result = mask_image(raw, vault=vault, strict_mode=True)

@@ -83,3 +83,16 @@ Phase 0 slowest tests (top 5):
 4. Optional packages not installed/benchmarked here: `presidio-analyzer`, `gliner`, `tesseract` binary, `openai` SDK, and `rapidocr` 3.10.1 (Py3.13+ candidate; API migration untested).
 5. Native-speaker review before adding non-English UI translation catalogs.
 6. One untuned Discord held-out FN (40-char HMAC tail exceeded `{27,38}`) intentionally left unadjusted per no-tuning-on-heldout rule.
+
+## Next Version — Phase 1: Confirmed Bugs (Branch `phase1/confirmed-bugs` from `221c15f`)
+Tag `final-submission` (`221c15f`) untouched. Nothing merged, tagged, released, or published.
+
+| Item | Status | Notes |
+| :--- | :--- | :--- |
+| 1.1 Query string filtering | DONE | Allowlist (`beta`, `api-version`, `limit`, `order`, detector-checked `after`/`before`); unknown params (e.g. `api_key`, `foo`, `trace`) dropped |
+| 1.2 `Host`, `Origin`, `Sec-Fetch-Site`, `Content-Type` | DONE | Loopback default + `VAULT_ALLOWED_HOSTS` (comma-separated, `*` opts out); `/health` & `/healthz` exempt from `Host`; JSON POST routes require `application/json` (415) |
+| 1.3 Non-loopback bind without auth | DONE | `vaultproxy run` refuses non-loopback bind when `VAULT_AUTH_TOKEN` is empty and `UPSTREAM_API_KEY` is set, unless `--allow-unauthenticated-bind` / `VAULT_ALLOW_UNAUTH_BIND=true` |
+| 1.4 `null`, non-object & deep JSON | DONE | Iterative depth cap (`150`) + `isinstance(..., dict)` check return HTTP `400` instead of `503` across all LLM POST routes (keeps 100-level nesting contract passing) |
+| 1.5a Paste Safe file vs text override | DONE | Typing clears `#f`, selecting a file clears `#t` |
+| 1.5b Paste Safe missing vision/PDF error | DONE | `find_spec` (+ poppler fallback check) raises `ImportError` → `pip install "vaultproxy[vision,pdf]"` hint instead of `VisionOcrError` |
+| 1.5c `/docs`, `/redoc`, `/openapi.json` | DONE | Disabled (`docs_url=None, redoc_url=None, openapi_url=None`) in both dev and prod (`404`) |

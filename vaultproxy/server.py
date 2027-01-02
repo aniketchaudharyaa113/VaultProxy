@@ -1,12 +1,14 @@
 import asyncio
 import json
 import logging
+import re
 import sys
 import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qsl, urlencode, urlparse
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -14,6 +16,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from vaultproxy.config import build_upstream_url, config_error, settings
+from vaultproxy.detectors.registry import run_rule_detectors
 
 if config_error is not None:
     sys.stderr.write(f"{config_error}\n")
@@ -105,7 +108,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await _httpx_client.aclose()
 
 
-app = FastAPI(title="VaultProxy", lifespan=lifespan)
+app = FastAPI(
+    title="VaultProxy",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 app.include_router(health_router)
 _demo_mounted = False
 
@@ -266,8 +275,139 @@ PRODUCTION_ALLOWED_ROUTES = {
 }
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_HOST_CHECK_EXEMPT_PATHS = frozenset({"/health", "/healthz"})
+_MAX_JSON_DEPTH = 150
+
+_SAFE_QUERY_PATTERNS: dict[str, re.Pattern[str]] = {
+    "beta": re.compile(r"^(?:true|false)$", re.IGNORECASE),
+    "api-version": re.compile(r"^[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?(?:-[A-Za-z0-9]+)?$"),
+    "limit": re.compile(r"^[0-9]{1,6}$"),
+    "order": re.compile(r"^(?:asc|desc)$", re.IGNORECASE),
+}
+_SAFE_CURSOR_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+def _filter_query_string(query: str) -> str:
+    """Forward only allowlisted query parameters with safe value shapes.
+
+    Drops unrecognized keys (such as ``api_key``) and any cursor value that
+    triggers rule detectors so secrets in URLs never reach upstream providers.
+    """
+    if not query:
+        return ""
+    kept: list[tuple[str, str]] = []
+    dropped = 0
+    for key, val in parse_qsl(query, keep_blank_values=False):
+        key_l = key.lower()
+        pat = _SAFE_QUERY_PATTERNS.get(key_l)
+        if pat is not None and pat.match(val):
+            kept.append((key, val))
+        elif (
+            key_l in ("after", "before")
+            and _SAFE_CURSOR_RE.match(val)
+            and not run_rule_detectors(val)
+        ):
+            kept.append((key, val))
+        else:
+            dropped += 1
+    if dropped:
+        logger.debug("Dropped %d unrecognized or disallowed query parameter(s).", dropped)
+    return urlencode(kept)
+
+
 def _append_query_string(url: str, query: str) -> str:
-    return f"{url}?{query}" if query else url
+    filtered = _filter_query_string(query)
+    return f"{url}?{filtered}" if filtered else url
+
+
+def _parse_host_header(raw_host: str) -> tuple[str, int | None] | None:
+    """Parse an HTTP Host header into ``(hostname_lower, port_or_none)``."""
+    value = raw_host.strip()
+    if not value or any(ch.isspace() or ch in "@/,\\" for ch in value):
+        return None
+    if value.startswith("["):
+        end = value.find("]")
+        if end == -1:
+            return None
+        host = value[1:end].lower()
+        rest = value[end + 1 :]
+        if not host:
+            return None
+        if not rest:
+            return host, None
+        if not rest.startswith(":") or not rest[1:].isascii() or not rest[1:].isdigit():
+            return None
+        port = int(rest[1:])
+        return (host, port) if 1 <= port <= 65535 else None
+    if value.count(":") > 1:
+        return None
+    if ":" in value:
+        host, port_str = value.split(":", 1)
+        if not host or not port_str.isascii() or not port_str.isdigit():
+            return None
+        port = int(port_str)
+        return (host.lower(), port) if 1 <= port <= 65535 else None
+    return value.lower(), None
+
+
+def _is_allowed_host(host: str, port: int | None) -> bool:
+    if host in _LOOPBACK_HOSTS:
+        return True
+    raw_cfg = settings.VAULT_ALLOWED_HOSTS.strip()
+    if not raw_cfg:
+        return False
+    for entry in raw_cfg.split(","):
+        token = entry.strip()
+        if not token:
+            continue
+        if token == "*":
+            return True
+        parsed = _parse_host_header(token)
+        if parsed is None:
+            continue
+        allowed_host, allowed_port = parsed
+        if host == allowed_host and (allowed_port is None or port == allowed_port):
+            return True
+    return False
+
+
+def _is_origin_allowed(origin: str, req_host: str, req_port: int | None) -> bool:
+    """Verify Origin matches the request Host/port (blocks CSRF & cross-port local web apps)."""
+    if not origin or origin.strip().lower() == "null":
+        return False
+    parsed = urlparse(origin.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    origin_host = parsed.hostname.lower()
+    if not _is_allowed_host(origin_host, parsed.port):
+        return False
+    if origin_host != req_host:
+        return False
+    default_port = 443 if parsed.scheme == "https" else 80
+    origin_port = parsed.port if parsed.port is not None else default_port
+    effective_req_port = req_port if req_port is not None else default_port
+    return origin_port == effective_req_port
+
+
+def _check_json_depth(obj: Any, max_depth: int = _MAX_JSON_DEPTH) -> None:
+    """Iteratively reject JSON values nested deeper than ``max_depth``."""
+    stack: list[tuple[Any, int]] = [(obj, 1)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > max_depth:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Request JSON nesting depth exceeds maximum allowed limit ({max_depth}).",
+            )
+        if isinstance(current, dict):
+            for val in current.values():
+                if isinstance(val, (dict, list)):
+                    stack.append((val, depth + 1))
+        elif isinstance(current, list):
+            for item in current:
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth + 1))
 
 
 def _is_azure_deployment_chat_path(path: str) -> bool:
@@ -322,9 +462,53 @@ def _auth_error_response() -> JSONResponse:
 
 @app.middleware("http")
 async def production_route_filter(request: Request, call_next: Any) -> Response:
+    path = request.url.path
+    if path not in _HOST_CHECK_EXEMPT_PATHS:
+        raw_host = request.headers.get("host", "")
+        parsed_host = _parse_host_header(raw_host)
+        if parsed_host is None or not _is_allowed_host(parsed_host[0], parsed_host[1]):
+            return JSONResponse(
+                status_code=403,
+                headers={"x-content-type-options": "nosniff"},
+                content={
+                    "error": {
+                        "message": "Forbidden Host header. Add trusted hostnames via VAULT_ALLOWED_HOSTS if running behind a proxy or in Docker.",
+                        "type": "invalid_request_error",
+                    },
+                    "detail": "Forbidden Host header.",
+                },
+            )
+        sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+        if sec_fetch_site == "cross-site":
+            return JSONResponse(
+                status_code=403,
+                headers={"x-content-type-options": "nosniff"},
+                content={
+                    "error": {
+                        "message": "Cross-site browser request blocked.",
+                        "type": "invalid_request_error",
+                    },
+                    "detail": "Cross-site browser request blocked.",
+                },
+            )
+        origin = request.headers.get("origin")
+        if origin is not None and not _is_origin_allowed(
+            origin, parsed_host[0], parsed_host[1]
+        ):
+            return JSONResponse(
+                status_code=403,
+                headers={"x-content-type-options": "nosniff"},
+                content={
+                    "error": {
+                        "message": "Forbidden Origin header.",
+                        "type": "invalid_request_error",
+                    },
+                    "detail": "Forbidden Origin header.",
+                },
+            )
+
     if settings.VAULT_PROFILE.lower() == "production":
         method = request.method.upper()
-        path = request.url.path
         allowed = (method, path) in PRODUCTION_ALLOWED_ROUTES or (
             method == "POST" and _is_azure_deployment_chat_path(path)
         )
@@ -434,6 +618,14 @@ async def _read_bounded_response(upstream_resp: httpx.Response, max_bytes: int) 
 
 
 async def parse_and_validate_request_body(request: Request) -> tuple[bytes, dict[str, Any]]:
+    raw_ct = request.headers.get("content-type", "")
+    media_type = raw_ct.split(";", 1)[0].strip().lower()
+    if media_type != "application/json":
+        raise HTTPException(
+            status_code=415,
+            detail="Content-Type must be application/json.",
+        )
+
     content_length = request.headers.get("content-length")
     if content_length is not None:
         try:
@@ -470,6 +662,18 @@ async def parse_and_validate_request_body(request: Request) -> tuple[bytes, dict
         raise HTTPException(
             status_code=400, detail="Request body is not valid JSON."
         ) from None
+    except RecursionError:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Request JSON nesting depth exceeds maximum allowed limit ({_MAX_JSON_DEPTH}).",
+        ) from None
+
+    if not isinstance(body_json, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="Request body must be a JSON object.",
+        )
+    _check_json_depth(body_json)
 
     return body_bytes, body_json
 

@@ -38,7 +38,7 @@ def test_disabled_demo_request_does_not_import_demo_api() -> None:
                 "import sys; "
                 "from fastapi.testclient import TestClient; "
                 "from vaultproxy.server import app; "
-                "c = TestClient(app); "
+                "c = TestClient(app, base_url='http://127.0.0.1:8000'); "
                 "r = c.get('/demo/status'); "
                 "assert r.status_code == 404, r.status_code; "
                 "loaded = [m for m in ('vaultproxy.demo_api', 'vaultproxy.demo_vision', 'vaultproxy.vision') if m in sys.modules]; "

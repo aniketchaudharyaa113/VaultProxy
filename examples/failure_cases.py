@@ -544,7 +544,7 @@ def _run_case_safe_request_unchanged(client: TestClient) -> CaseResult:
 
 
 def main() -> int:
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1:8000")
     results = [
         _run_case_broken_json(client),
         _run_case_missing_field(),

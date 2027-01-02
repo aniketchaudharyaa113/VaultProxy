@@ -8,6 +8,13 @@ All notable changes to VaultProxy will be documented in this file.
 - **Local "Paste Safe" example (`examples/paste_safe.py`, `examples/README.md`, `tests/test_paste_safe.py`)**: Localhost-only (`127.0.0.1:8765`) browser page to mask pasted text, UTF-8 text files, images, and PDFs (with `[vision,pdf]`) before pasting into any AI chat, restore text replies, and clear the in-memory vault with "Forget everything". Enforces `Host` and `X-Paste-Safe` header checks, logs nothing, and fails closed without returning original input on errors.
 
 ### Fixed
+- **Phase 1 security & robustness fixes (`vaultproxy/server.py`, `vaultproxy/config.py`, `vaultproxy/cli.py`, `examples/paste_safe.py`)**:
+  - **Query-string allowlist**: Forward only validated known query parameters (`beta`, `api-version`, `limit`, `order`, and detector-checked `after`/`before`). Drop unknown parameters (such as `?api_key=<secret>`) so URL secrets never reach upstream providers.
+  - **`Host`, `Origin`, `Sec-Fetch-Site`, and JSON `Content-Type` enforcement**: Reject foreign `Host`, foreign/cross-port/`null` `Origin`, and `Sec-Fetch-Site: cross-site` with HTTP `403` (exempting `/health` and `/healthz` for container probes). Added `VAULT_ALLOWED_HOSTS` for explicit Docker/team hostnames (loopback always allowed; `*` disables the check). Require `Content-Type: application/json` on JSON POST routes (HTTP `415` otherwise).
+  - **Non-loopback bind guard**: `vaultproxy run` now refuses non-loopback binds (e.g. `0.0.0.0`, `::`) without `VAULT_AUTH_TOKEN` when `UPSTREAM_API_KEY` is set, unless overridden with `--allow-unauthenticated-bind` or `VAULT_ALLOW_UNAUTH_BIND=true`. Warns when binding non-loopback without auth and no server-side key.
+  - **`null`, non-object, and deep JSON handling**: Return HTTP `400` instead of `503` for `null`/non-object JSON bodies and JSON nested deeper than `150` levels across all LLM POST routes (preserves existing 100-level nesting test).
+  - **API schema routes disabled**: Disabled `/docs`, `/redoc`, and `/openapi.json` unconditionally on the proxy server (`404` in both development and production).
+  - **Paste Safe UX & error clarity**: Selecting a file clears typed text and typing text clears any selected file so neither silently overrides the other; missing `[vision,pdf]` packages now report the `pip install "vaultproxy[vision,pdf]"` hint instead of `VisionOcrError`.
 - **`examples/paste_safe.py`**: Return HTTP 404 on unknown POST paths instead of clearing the vault, reject negative or non-integer `Content-Length` values before reading the body (without echoing header values), and catch `/restore` errors in the UI while clearing any stale output.
 
 ## [0.4.1] - 2027-01-02

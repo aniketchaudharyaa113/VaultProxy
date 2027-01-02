@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import os
 import sys
 from urllib.parse import urlparse
@@ -75,6 +76,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("python", "node", "curl"),
         default=None,
         help="Print a minimal client snippet for python, node, or curl and exit",
+    )
+    run_parser.add_argument(
+        "--allow-unauthenticated-bind",
+        action="store_true",
+        help="Allow binding to a non-loopback host without VAULT_AUTH_TOKEN even when UPSTREAM_API_KEY is set",
     )
 
     # 2. init
@@ -266,6 +272,16 @@ console.log(await res.json());
 }
 
 
+def _is_loopback_host(host: str) -> bool:
+    clean = host.strip().strip("[]").lower()
+    if clean == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(clean).is_loopback
+    except ValueError:
+        return False
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     snippet_lang = getattr(args, "print_sdk_snippet", None)
     if snippet_lang:
@@ -275,7 +291,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     import uvicorn
 
-    from vaultproxy.config import reload_settings
+    from vaultproxy.config import reload_settings, settings
 
     if args.upstream:
         parsed = urlparse(args.upstream)
@@ -302,6 +318,26 @@ def cmd_run(args: argparse.Namespace) -> int:
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 1
+
+    if not _is_loopback_host(args.host) and not settings.VAULT_AUTH_TOKEN:
+        override = bool(
+            getattr(args, "allow_unauthenticated_bind", False)
+            or settings.VAULT_ALLOW_UNAUTH_BIND
+        )
+        if settings.UPSTREAM_API_KEY and not override:
+            print(
+                f"{_tag('FAIL', use_stderr=True)} Refusing to bind {args.host} without VAULT_AUTH_TOKEN "
+                "while UPSTREAM_API_KEY is configured (any network client could use your provider key). "
+                "(Fix: bind 127.0.0.1, set VAULT_AUTH_TOKEN, or pass --allow-unauthenticated-bind / "
+                "set VAULT_ALLOW_UNAUTH_BIND=true to override.)",
+                file=sys.stderr,
+            )
+            return 1
+        print(
+            f"{_tag('WARN', use_stderr=True)} Binding {args.host} without VAULT_AUTH_TOKEN; "
+            "clients on reachable networks can access VaultProxy without authentication.",
+            file=sys.stderr,
+        )
 
     try:
         uvicorn.run(

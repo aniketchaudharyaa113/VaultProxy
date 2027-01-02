@@ -251,6 +251,8 @@ Additional detection coverage across the codebase:
 | `VAULT_AUTH_TOKEN` | `""` | Client bearer auth token (required in production, >= 24 chars) |
 | `VAULT_AUTH_HEADER` | `x-vault-auth-token` | Dedicated VaultProxy auth header used when `PASS_THROUGH_CLIENT_AUTH=True` (never forwarded upstream) |
 | `PASS_THROUGH_CLIENT_AUTH` | `False` | Opt-in forwarding of client `Authorization` / `x-api-key` when `UPSTREAM_API_KEY` is empty |
+| `VAULT_ALLOWED_HOSTS` | `""` | Comma-separated extra allowed `Host`/`Origin` values for Docker/team deployments (loopback always allowed; `*` disables check) |
+| `VAULT_ALLOW_UNAUTH_BIND` | `False` | Explicit override allowing non-loopback bind without `VAULT_AUTH_TOKEN` when `UPSTREAM_API_KEY` is set |
 | `GEMMA_BACKEND` | `off` | Local SLM detection backend (`off` or `ollama`; `gemini` removed) |
 | `STRICT_MODE` | `False` | Fail-closed mode (HTTP 503 on inspection/SLM failures) |
 | `DEMO_MODE` | `False` | Enables `/demo/*` Workbench endpoints (refused in production) |
