@@ -329,6 +329,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Load secret values from FILE into the proxy's in-memory known-secrets guard",
     )
     wrap_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report what would be masked without changing outbound requests (NOTHING IS PROTECTED)",
+    )
+    wrap_parser.add_argument(
+        "--allowlist",
+        action="append",
+        default=None,
+        metavar="VALUE",
+        help="Exact literal value never to mask (repeatable; weakens protection; count only shown)",
+    )
+    wrap_parser.add_argument(
+        "--allowlist-file",
+        default=None,
+        metavar="FILE",
+        help="File containing exact literal values never to mask (one per line; # comments ignored)",
+    )
+    wrap_parser.add_argument(
+        "--block-types",
+        default=None,
+        metavar="TYPES",
+        help="Refuse requests containing these types (HTTP 400): 'high-risk', 'all', or comma-separated (e.g. SECRET,CARD,PAN)",
+    )
+    wrap_parser.add_argument(
         "agent_args",
         nargs=argparse.REMAINDER,
         help="Arguments passed through to the agent CLI (use -- before flags)",
@@ -813,7 +837,14 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    wrap_after_double_dash: list[str] = []
+    if raw_argv and raw_argv[0] == "wrap" and "--" in raw_argv:
+        # Split before argparse.REMAINDER can swallow a leading '--' token.
+        dd_idx = raw_argv.index("--")
+        wrap_after_double_dash = raw_argv[dd_idx + 1 :]
+        raw_argv = raw_argv[:dd_idx]
+    args = parser.parse_args(raw_argv)
 
     if not args.command:
         parser.print_help()
@@ -848,11 +879,35 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "doctor":
         return cmd_doctor(args)
     elif args.command == "wrap":
+        from vaultproxy.config import normalize_block_types
         from vaultproxy.wrap import run_wrapped_agent
 
         raw_passthrough = list(args.agent_args or [])
-        protect_env = args.protect_env
+        port_val = int(args.port)
+        seen_port = port_val != 0
+        upstream_val: str | None = args.upstream
+        seen_upstream = upstream_val is not None
+        strict_val = bool(args.strict)
+        dry_run_val = bool(args.dry_run)
+        protect_env: str | None = args.protect_env
         seen_protect_env = protect_env is not None
+        block_types_raw: str | None = args.block_types
+        seen_block_types = block_types_raw is not None
+        allowlist_vals: list[str] = list(args.allowlist or [])
+        allowlist_file: str | None = args.allowlist_file
+        seen_allowlist_file = allowlist_file is not None
+
+        def _take_val(flag: str, inline: str | None, idx: int) -> tuple[str | None, int]:
+            if inline is not None:
+                return inline, 1
+            if idx + 1 >= len(raw_passthrough):
+                print(
+                    f"{_tag('FAIL', use_stderr=True)} {flag} requires a value.",
+                    file=sys.stderr,
+                )
+                return None, 0
+            return raw_passthrough[idx + 1], 2
+
         passthrough: list[str] = []
         i = 0
         while i < len(raw_passthrough):
@@ -860,43 +915,124 @@ def main(argv: list[str] | None = None) -> int:
             if tok == "--":
                 passthrough.extend(raw_passthrough[i + 1 :])
                 break
-            if tok == "--protect-env":
-                if seen_protect_env:
-                    print(
-                        f"{_tag('FAIL', use_stderr=True)} Duplicate --protect-env flag; specify one secrets file.",
-                        file=sys.stderr,
-                    )
-                    return 2
-                if i + 1 >= len(raw_passthrough):
-                    print(
-                        f"{_tag('FAIL', use_stderr=True)} --protect-env requires a file path.",
-                        file=sys.stderr,
-                    )
-                    return 2
-                protect_env = raw_passthrough[i + 1]
-                seen_protect_env = True
-                i += 2
+
+            matched = False
+            for flag in (
+                "--protect-env",
+                "--upstream",
+                "--block-types",
+                "--allowlist",
+                "--allowlist-file",
+                "--port",
+            ):
+                if tok == flag or tok.startswith(flag + "="):
+                    matched = True
+                    inline_v = tok.split("=", 1)[1] if "=" in tok else None
+                    val, step = _take_val(flag, inline_v, i)
+                    if val is None:
+                        return 2
+                    if flag == "--protect-env":
+                        if seen_protect_env:
+                            print(
+                                f"{_tag('FAIL', use_stderr=True)} Duplicate --protect-env flag; specify one secrets file.",
+                                file=sys.stderr,
+                            )
+                            return 2
+                        protect_env = val
+                        seen_protect_env = True
+                    elif flag == "--upstream":
+                        if seen_upstream:
+                            print(
+                                f"{_tag('FAIL', use_stderr=True)} Duplicate --upstream flag; specify one URL.",
+                                file=sys.stderr,
+                            )
+                            return 2
+                        upstream_val = val
+                        seen_upstream = True
+                    elif flag == "--block-types":
+                        if seen_block_types:
+                            print(
+                                f"{_tag('FAIL', use_stderr=True)} Duplicate --block-types flag; specify one policy.",
+                                file=sys.stderr,
+                            )
+                            return 2
+                        block_types_raw = val
+                        seen_block_types = True
+                    elif flag == "--allowlist":
+                        allowlist_vals.append(val)
+                    elif flag == "--allowlist-file":
+                        if seen_allowlist_file:
+                            print(
+                                f"{_tag('FAIL', use_stderr=True)} Duplicate --allowlist-file flag; specify one file.",
+                                file=sys.stderr,
+                            )
+                            return 2
+                        allowlist_file = val
+                        seen_allowlist_file = True
+                    elif flag == "--port":
+                        if seen_port:
+                            print(
+                                f"{_tag('FAIL', use_stderr=True)} Duplicate --port flag.",
+                                file=sys.stderr,
+                            )
+                            return 2
+                        try:
+                            port_val = int(val)
+                        except ValueError:
+                            print(
+                                f"{_tag('FAIL', use_stderr=True)} Invalid --port value '{val}'.",
+                                file=sys.stderr,
+                            )
+                            return 2
+                        if not (0 <= port_val <= 65535):
+                            print(
+                                f"{_tag('FAIL', use_stderr=True)} --port must be between 0 and 65535.",
+                                file=sys.stderr,
+                            )
+                            return 2
+                        seen_port = True
+                    i += step
+                    break
+            if matched:
                 continue
-            if tok.startswith("--protect-env="):
-                if seen_protect_env:
-                    print(
-                        f"{_tag('FAIL', use_stderr=True)} Duplicate --protect-env flag; specify one secrets file.",
-                        file=sys.stderr,
-                    )
-                    return 2
-                protect_env = tok.split("=", 1)[1]
-                seen_protect_env = True
+            if tok == "--strict":
+                strict_val = True
+                i += 1
+                continue
+            if tok == "--dry-run":
+                dry_run_val = True
                 i += 1
                 continue
             passthrough.append(tok)
             i += 1
+        if wrap_after_double_dash:
+            passthrough.extend(wrap_after_double_dash)
+
+        allow_ns = argparse.Namespace(
+            allowlist=allowlist_vals or None,
+            allowlist_file=allowlist_file,
+        )
+        allow_csv, _allow_count, allow_err = _resolve_allowlist_args(allow_ns)
+        if allow_err is not None:
+            print(f"{_tag('FAIL', use_stderr=True)} {allow_err}", file=sys.stderr)
+            return 2
+
+        try:
+            norm_block = normalize_block_types(block_types_raw or "")
+        except ValueError as exc:
+            print(f"{_tag('FAIL', use_stderr=True)} {exc}", file=sys.stderr)
+            return 2
+
         return run_wrapped_agent(
             args.agent,
             passthrough,
-            port=args.port,
-            upstream=args.upstream,
-            strict=args.strict,
+            port=port_val,
+            upstream=upstream_val,
+            strict=strict_val,
             protect_env=protect_env,
+            dry_run=dry_run_val,
+            allowlist_exact=allow_csv or "",
+            block_types=norm_block,
         )
     elif args.command == "stats":
         return cmd_stats(args)

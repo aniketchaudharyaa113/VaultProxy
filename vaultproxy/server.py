@@ -286,7 +286,9 @@ PRODUCTION_ALLOWED_ROUTES = {
     ("POST", "/v1/chat/completions"),
     ("POST", "/chat/completions"),
     ("POST", "/v1/responses"),
+    ("GET", "/v1/responses"),
     ("POST", "/responses"),
+    ("GET", "/responses"),
     ("POST", "/v1/messages"),
     ("POST", "/v1/messages/count_tokens"),
     ("POST", "/v1/embeddings"),
@@ -309,6 +311,9 @@ _SAFE_QUERY_PATTERNS: dict[str, re.Pattern[str]] = {
     "api-version": re.compile(
         r"^[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?(?:-(?:preview|alpha|beta|rc|v[0-9]+))?$",
         re.IGNORECASE,
+    ),
+    "client_version": re.compile(
+        r"^[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}(?:-[A-Za-z0-9.]{1,24})?$"
     ),
     "limit": re.compile(r"^[0-9]{1,6}$"),
     "order": re.compile(r"^(?:asc|desc)$", re.IGNORECASE),
@@ -338,7 +343,7 @@ def _filter_query_string(query: str) -> str:
     for key, val in parse_qsl(query, keep_blank_values=False):
         key_l = key.lower()
         pat = _SAFE_QUERY_PATTERNS.get(key_l)
-        if pat is not None and pat.match(val):
+        if pat is not None and pat.match(val) and not run_rule_detectors(val):
             kept.append((key, val))
         elif (
             key_l in ("after", "before")
@@ -671,6 +676,20 @@ def _scope_hosts(request: Request) -> tuple[str | None, str | None]:
     return server_host, client_host
 
 
+def _is_chatgpt_codex_host(url: str | None) -> bool:
+    if not url:
+        return False
+    parsed = urlparse(url.strip())
+    if not parsed.hostname:
+        return False
+    host = parsed.hostname.strip().strip("[]").lower()
+    if parsed.scheme == "https" and host == "chatgpt.com":
+        return parsed.path == "/backend-api/codex" or parsed.path.startswith("/backend-api/codex/")
+    if os.getenv("VAULT_ALLOW_LOOPBACK_UPSTREAM") == "1" and _is_loopback_bind(host):
+        return True
+    return False
+
+
 def _build_upstream_headers(
     request_headers: Any,
     *,
@@ -678,10 +697,21 @@ def _build_upstream_headers(
     auth_style: str = "bearer",
     server_host: str | None = None,
     client_host: str | None = None,
+    target_upstream_url: str | None = None,
 ) -> dict[str, str]:
     vault_auth_hdr = settings.VAULT_AUTH_HEADER.lower()
     vault_tok = settings.VAULT_AUTH_TOKEN
-    allowed = (CLIENT_HEADER_ALLOWLIST | set(extra_header_allowlist)) - {vault_auth_hdr}
+    effective_target = target_upstream_url or settings.UPSTREAM_BASE_URL
+    chatgpt_target_ok = _is_chatgpt_codex_host(effective_target)
+    chatgpt_only = os.getenv("VAULT_CHATGPT_HOST_ONLY") == "1"
+    chatgpt_hdr_present = any(k.lower() == "chatgpt-account-id" for k, _ in request_headers.items())
+    # Restrict ChatGPT-only headers strictly to chatgpt.com/backend-api/codex (or loopback opt-in)
+    filtered_extra = tuple(
+        h
+        for h in extra_header_allowlist
+        if h.lower() not in ("chatgpt-account-id", "originator") or chatgpt_target_ok
+    )
+    allowed = (CLIENT_HEADER_ALLOWLIST | set(filtered_extra)) - {vault_auth_hdr}
     headers = {
         k.lower(): v
         for k, v in request_headers.items()
@@ -699,6 +729,13 @@ def _build_upstream_headers(
             logger.warning(
                 "Refusing to forward client API key headers because server is not bound to loopback."
             )
+            return headers
+        if (chatgpt_only or chatgpt_hdr_present) and not chatgpt_target_ok:
+            logger.warning(
+                "Refusing to forward ChatGPT auth headers to a non-ChatGPT upstream host."
+            )
+            headers.pop("chatgpt-account-id", None)
+            headers.pop("originator", None)
             return headers
         pass_keys = ["authorization", "x-api-key"]
         if auth_style == "azure":
@@ -728,14 +765,18 @@ def _scan_non_chat_response_bytes(content: bytes, vault: RequestVault) -> bytes:
 def clean_headers(
     request_headers: Any,
     *,
+    extra_header_allowlist: tuple[str, ...] = (),
     server_host: str | None = None,
     client_host: str | None = None,
+    target_upstream_url: str | None = None,
 ) -> dict[str, str]:
     return _build_upstream_headers(
         request_headers,
+        extra_header_allowlist=extra_header_allowlist,
         auth_style="bearer",
         server_host=server_host,
         client_host=client_host,
+        target_upstream_url=target_upstream_url,
     )
 
 
@@ -880,10 +921,16 @@ async def get_models(request: Request) -> Response:
         return _auth_error_response()
 
     s_host, c_host = _scope_hosts(request)
-    headers = clean_headers(request.headers, server_host=s_host, client_host=c_host)
     url = _append_query_string(
         build_upstream_url(settings.UPSTREAM_BASE_URL, "models"),
         request.url.query,
+    )
+    headers = clean_headers(
+        request.headers,
+        extra_header_allowlist=("chatgpt-account-id", "originator"),
+        server_host=s_host,
+        client_host=c_host,
+        target_upstream_url=url,
     )
     client = get_httpx_client()
 
@@ -1028,12 +1075,17 @@ async def embeddings(request: Request) -> Response:
             ) from e
 
         s_host, c_host = _scope_hosts(request)
-        headers = clean_headers(request.headers, server_host=s_host, client_host=c_host)
-        headers["content-type"] = "application/json"
         url = _append_query_string(
             build_upstream_url(settings.UPSTREAM_BASE_URL, "embeddings"),
             request.url.query,
         )
+        headers = clean_headers(
+            request.headers,
+            server_host=s_host,
+            client_host=c_host,
+            target_upstream_url=url,
+        )
+        headers["content-type"] = "application/json"
         report_header = create_vault_report_header(
             masked_counts=vault.type_counts,
             degraded=degraded,
@@ -1247,12 +1299,17 @@ async def chat_completions(request: Request) -> Response:
             ) from e
 
         s_host, c_host = _scope_hosts(request)
-        headers = clean_headers(request.headers, server_host=s_host, client_host=c_host)
-        headers["content-type"] = "application/json"
         url = _append_query_string(
             build_upstream_url(settings.UPSTREAM_BASE_URL, "chat/completions"),
             request.url.query,
         )
+        headers = clean_headers(
+            request.headers,
+            server_host=s_host,
+            client_host=c_host,
+            target_upstream_url=url,
+        )
+        headers["content-type"] = "application/json"
         report_header = create_vault_report_header(
             masked_counts=vault.type_counts,
             degraded=degraded,
@@ -1608,6 +1665,7 @@ async def _proxy_generic_llm_post(
             auth_style=auth_style,
             server_host=s_host,
             client_host=c_host,
+            target_upstream_url=upstream_url,
         )
         headers["content-type"] = "application/json"
 
@@ -1799,6 +1857,23 @@ async def _proxy_generic_llm_post(
             sem.release()
 
 
+@app.get("/v1/responses")
+@app.get("/responses")
+async def responses_websocket_rejected() -> JSONResponse:
+    """Reject Responses WebSocket upgrades cleanly so clients fall back to HTTP POST SSE."""
+    return JSONResponse(
+        status_code=426,
+        headers={"x-content-type-options": "nosniff"},
+        content={
+            "error": {
+                "message": "Responses WebSocket transport is not supported by VaultProxy; use HTTP POST /v1/responses (SSE).",
+                "type": "invalid_request_error",
+                "code": "websocket_not_supported",
+            }
+        },
+    )
+
+
 @app.post("/v1/responses")
 @app.post("/responses")
 async def openai_responses(request: Request) -> Response:
@@ -1811,6 +1886,7 @@ async def openai_responses(request: Request) -> Response:
         upstream_url=url,
         stream_mode="responses",
         inject_system_in_messages=False,
+        extra_header_allowlist=("chatgpt-account-id", "originator"),
         auth_style="bearer",
         instruction_field="instructions",
     )

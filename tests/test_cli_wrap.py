@@ -226,6 +226,8 @@ def test_real_codex_cli_routes_through_vaultproxy_with_fake_data(tmp_path, monke
             monkeypatch.setenv("CODEX_API_KEY", "sk-" + "fake0000" + "1111222233334444")
         else:
             monkeypatch.delenv("CODEX_API_KEY", raising=False)
+            # Simulated local mock test explicitly opts in to loopback forwarding for ChatGPT mode.
+            monkeypatch.setenv("VAULT_ALLOW_LOOPBACK_UPSTREAM", "1")
             hdr = base64.urlsafe_b64encode(b'{"alg":"none"}').rstrip(b"=").decode()
             pld = base64.urlsafe_b64encode(
                 json.dumps({"exp": 4102444800, "https://api.openai.com/auth": {"chatgpt_account_id": "acct-fake-0001"}}).encode()
