@@ -598,11 +598,201 @@ _METADATA_TEXT_SUFFIXES = frozenset(
         "REQUIREMENTS",
         "NOTE",
         "NOTES",
+        "ENDPOINT",
+        "ENDPOINTS",
+        "ALIAS",
+        "ALIASES",
+        "ENCODER",
+        "ENCODERS",
+        "POLICIES",
+        "ALGORITHM",
+        "ALGO",
+        "REALM",
+        "SCHEME",
+        "VERSION",
     }
 )
 _TEMPLATE_REF_RE = re.compile(
     r"^(?:\$\{[^}\s]+\}|\$[A-Za-z_][A-Za-z0-9_]*|\{\{[^}\s]+\}\}|%\([A-Za-z_][A-Za-z0-9_]*\)s)$"
 )
+_URL_SCHEME_RE = re.compile(
+    r"^(?:https?|wss?|grpcs?|ftps?|sftp|ssh|ldaps?|rediss?|amqps?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?)://\S+$",
+    re.IGNORECASE,
+)
+_COMMON_NON_SECRET_EXTS = frozenset(
+    {
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "tsv", "txt",
+        "md", "rst", "log", "json", "yaml", "yml", "xml", "toml", "ini", "cfg",
+        "conf", "html", "htm", "css", "js", "ts", "jsx", "tsx", "py", "go", "rs",
+        "java", "c", "cc", "cpp", "h", "rb", "php", "sh", "sql", "zip", "tar",
+        "gz", "tgz", "bz2", "xz", "7z", "rar", "png", "jpg", "jpeg", "gif",
+        "svg", "webp", "ico", "bmp", "tif", "tiff", "mp3", "mp4", "wav", "ogg",
+        "mov", "avi", "mkv", "woff", "woff2", "ttf", "otf", "eot", "bak", "tmp",
+        "lock", "map", "wasm", "whl", "jar", "apk", "dmg", "iso", "exe", "dll",
+        "so", "dylib", "jks", "crt", "cer", "pub", "csr",
+    }
+)
+_PATH_ALLOWED_CHARS_RE = re.compile(r"^(?:[A-Za-z]:\\)?[A-Za-z0-9_.\-/\\]+$")
+_DOTTED_CLASS_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$")
+_CLASS_PACKAGE_ROOTS = frozenset(
+    {
+        "com", "org", "net", "io", "dev", "app", "edu", "gov", "java", "javax",
+        "jakarta", "sun", "scala", "kotlin", "android", "python", "django",
+        "flask", "fastapi", "system", "microsoft", "apache", "spring",
+    }
+)
+_CLASS_TYPE_SUFFIX_RE = re.compile(
+    r"(?:Encoder|Decoder|Provider|Factory|Service|Handler|Manager|Policy|Validator|"
+    r"Filter|Interceptor|Resolver|Adapter|Strategy|Builder|Config|Configuration|"
+    r"Module|Helper|Client|Impl|Context|Verifier|Hasher|Cipher|Signer|"
+    r"Authenticator|Authorizer|Controller|Repository|Store|Realm|Scheme)$"
+)
+_CLASS_SEG_RE = re.compile(
+    r"^(?:[a-z][a-z0-9_]{0,31}|(?:[A-Z][a-z]{1,31}|[A-Z]{2,8}|[0-9]{1,4})(?:[A-Z][a-z]{1,31}|[A-Z]{2,8}|[0-9]{1,4}|_)*)$"
+)
+_EXACT_PLACEHOLDERS = frozenset(
+    {
+        "CHANGE_ME", "CHANGEME", "CHANGE-ME", "REPLACE_ME", "REPLACEME",
+        "REPLACE-ME", "INSERT_HERE", "ENTER_HERE", "PUT_HERE", "REDACTED",
+        "MASKED", "OMITTED", "PLACEHOLDER", "TODO", "TBD", "FIXME", "N/A",
+        "NA", "NOT_SET", "NOT-SET", "UNSET", "NO_PASSWORD", "NO_SECRET",
+        "SEE_VAULT", "FROM_ENV", "OVERRIDE_ME", "SET_IN_ENV", "SET_IN_VAULT",
+        "SET_ME",
+    }
+)
+_ANGLE_PLACEHOLDER_RE = re.compile(r"^<[A-Za-z][A-Za-z0-9_\- ]{1,40}>$")
+_BRACKET_PLACEHOLDER_RE = re.compile(r"^(?:\[[A-Z][A-Z0-9_\- ]{2,40}\]|\{[A-Z][A-Z0-9_\- ]{2,40}\})$")
+_REPEATED_MASK_CHAR_RE = re.compile(r"^([*xX•.\-#?_])\1{2,}$")
+_TEMPLATE_PLACEHOLDER_RE = re.compile(
+    r"^(?:(?:YOUR|REPLACE_WITH|INSERT|ENTER|PUT|SET|ADD)[_\-][A-Za-z_\-]{2,48}|(?:TODO|TBD|FIXME)(?:[_\-][A-Za-z_\-]{1,48})?)$"
+)
+_PROSE_COMMENT_RE = re.compile(
+    r"^(?://|# |/\*)(?=.*\s)[A-Za-z0-9\s.,;\-/'()]+(?:\*/)?$"
+)
+
+
+def _has_dense_random_mixing(seg: str) -> bool:
+    """Return True if a single path/filename segment looks like interleaved random chars."""
+    has_u = any(c.isupper() for c in seg)
+    has_l = any(c.islower() for c in seg)
+    has_d = any(c.isdigit() for c in seg)
+    if not (has_u and has_l and has_d):
+        return False
+    prev = ""
+    transitions = 0
+    for ch in seg:
+        cur = "U" if ch.isupper() else ("L" if ch.islower() else ("D" if ch.isdigit() else "_"))
+        if prev and cur != prev:
+            transitions += 1
+        prev = cur
+    return transitions >= 4
+
+
+def is_non_secret_url(value: str) -> bool:
+    """Return True if ``value`` is a URL without embedded credentials or sensitive query params."""
+    import urllib.parse
+
+    v = value.strip()
+    if not v or not _URL_SCHEME_RE.match(v):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(v)
+    except ValueError:
+        return False
+    if not parsed.netloc:
+        return False
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        return False
+    if parsed.query:
+        for k, qv in urllib.parse.parse_qsl(parsed.query, keep_blank_values=False):
+            if is_sensitive_key(k) and qv.strip() and sensitive_value_span(k, qv) is not None:
+                return False
+    return True
+
+
+def is_non_secret_path_or_filename(value: str) -> bool:
+    """Return True if ``value`` looks like a plain filesystem path or non-secret filename."""
+    v = value.strip()
+    if not v or any(ch.isspace() for ch in v):
+        return False
+    if not _PATH_ALLOWED_CHARS_RE.match(v):
+        return False
+    norm = v.replace("\\", "/")
+    is_path = norm.startswith(("/", "./", "../")) or (len(v) >= 3 and v[1] == ":" and v[2] == "\\")
+    parts = [p for p in norm.split("/") if p and p not in (".", "..")]
+    if not parts:
+        return False
+    if is_path and len(parts) >= 2:
+        if any(_has_dense_random_mixing(p) for p in parts):
+            return False
+        return True
+    last = parts[-1]
+    if "." not in last:
+        return False
+    ext = last.rsplit(".", 1)[-1].lower()
+    if ext not in _COMMON_NON_SECRET_EXTS:
+        return False
+    stem = last.rsplit(".", 1)[0]
+    if not stem or _has_dense_random_mixing(stem):
+        return False
+    if any(_has_dense_random_mixing(p) for p in parts[:-1]):
+        return False
+    return any(c.isalpha() for c in stem)
+
+
+def is_dotted_class_name(value: str) -> bool:
+    """Return True if ``value`` resembles a dotted Java/C#/Python class or package name."""
+    v = value.strip()
+    if not v or not _DOTTED_CLASS_RE.match(v):
+        return False
+    parts = v.split(".")
+    if any(len(p) > 64 or not _CLASS_SEG_RE.match(p) for p in parts):
+        return False
+    last = parts[-1]
+    if len(parts) >= 3:
+        if parts[0].lower() in _CLASS_PACKAGE_ROOTS:
+            return True
+        if parts[0][0].isupper() and any(c.islower() for c in last) and last[0].isupper():
+            return True
+        if _CLASS_TYPE_SUFFIX_RE.search(last):
+            return True
+    if len(parts) == 2 and _CLASS_TYPE_SUFFIX_RE.search(last):
+        return True
+    return False
+
+
+def is_obvious_placeholder(value: str) -> bool:
+    """Return True for generic config placeholders (no test-marker or dummy/fake rules)."""
+    v = value.strip()
+    if not v:
+        return True
+    up = v.upper()
+    if up in _EXACT_PLACEHOLDERS:
+        return True
+    if _ANGLE_PLACEHOLDER_RE.match(v) or _BRACKET_PLACEHOLDER_RE.match(v):
+        return True
+    if _REPEATED_MASK_CHAR_RE.match(v):
+        return True
+    if (v.isupper() or v.islower()) and _TEMPLATE_PLACEHOLDER_RE.match(up):
+        return True
+    return False
+
+
+def _is_non_secret_xml_value(value: str) -> bool:
+    v = value.strip()
+    if not v:
+        return True
+    if is_non_secret_url(v):
+        return True
+    if is_non_secret_path_or_filename(v):
+        return True
+    if is_dotted_class_name(v):
+        return True
+    if is_obvious_placeholder(v):
+        return True
+    if _PROSE_COMMENT_RE.match(v) and len(v.split()) >= 3:
+        return True
+    return False
 
 
 def is_sensitive_key(key: str) -> bool:
@@ -1011,6 +1201,8 @@ def _detect_cli_and_xml_secrets(text: str, text_lower: str) -> list[Span]:
                 val = m.group(grp)
                 if val is None:
                     continue
+                if _is_non_secret_xml_value(val):
+                    break
                 rel = sensitive_value_span(tag, val)
                 if rel is not None:
                     vstart = m.start(grp)
@@ -1023,6 +1215,8 @@ def _detect_cli_and_xml_secrets(text: str, text_lower: str) -> list[Span]:
                     val = m.group(grp)
                     if val is None:
                         continue
+                    if _is_non_secret_xml_value(val):
+                        break
                     rel = sensitive_value_span(pname, val)
                     if rel is not None:
                         vstart = m.start(grp)

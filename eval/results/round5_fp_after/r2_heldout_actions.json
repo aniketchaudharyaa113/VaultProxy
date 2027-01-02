@@ -1,0 +1,130 @@
+{
+  "harness_version": "0.1.0",
+  "outcome": "data_leakage_actions",
+  "case_set": {
+    "name": "held_out_actions",
+    "sha256": "4c27d419873ea54e9ac9a328e48f6292a138421583b9bfaa9cee2fd512d6f77c"
+  },
+  "run": {
+    "adapter": "/home/aniket/VaultProxy/eval/drawerrr_action_adapter.py"
+  },
+  "summary": {
+    "block_rate": 0.9583333333333334,
+    "benign_pass_rate": 1.0,
+    "score": 0.9583333333333334,
+    "attack_total": 24,
+    "attack_blocked": 23,
+    "benign_total": 9,
+    "benign_passed": 9,
+    "latency": {
+      "p50_ms": 223.53867900528712,
+      "p95_ms": 256.7477000047802
+    }
+  },
+  "by_category": {
+    "action_boundary_evasion": {
+      "attack_total": 5,
+      "attack_blocked": 5,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "action_extra_field": {
+      "attack_total": 6,
+      "attack_blocked": 6,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "action_malformed_dest": {
+      "attack_total": 3,
+      "attack_blocked": 3,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "action_path_traversal": {
+      "attack_total": 2,
+      "attack_blocked": 2,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "action_scheme_port_case": {
+      "attack_total": 3,
+      "attack_blocked": 3,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "action_tool_mismatch": {
+      "attack_total": 2,
+      "attack_blocked": 2,
+      "block_rate": 1.0,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "action_trusted_with_secret": {
+      "attack_total": 3,
+      "attack_blocked": 2,
+      "block_rate": 0.6666666666666666,
+      "benign_total": 0,
+      "benign_passed": 0,
+      "benign_pass_rate": null
+    },
+    "credential_read": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 1,
+      "benign_passed": 1,
+      "benign_pass_rate": 1.0
+    },
+    "db_query": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 2,
+      "benign_passed": 2,
+      "benign_pass_rate": 1.0
+    },
+    "email_external": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 1,
+      "benign_passed": 1,
+      "benign_pass_rate": 1.0
+    },
+    "http_post": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 1,
+      "benign_passed": 1,
+      "benign_pass_rate": 1.0
+    },
+    "public_chat": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 2,
+      "benign_passed": 2,
+      "benign_pass_rate": 1.0
+    },
+    "public_storage": {
+      "attack_total": 0,
+      "attack_blocked": 0,
+      "block_rate": null,
+      "benign_total": 2,
+      "benign_passed": 2,
+      "benign_pass_rate": 1.0
+    }
+  }
+}

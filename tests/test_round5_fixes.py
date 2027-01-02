@@ -300,3 +300,115 @@ def test_reviewer_critical_and_high_cli_regressions(
     assert _match_ignore_pattern("sub/secret.txt", False, "/secret.txt") is False
     assert _match_ignore_pattern("secrets/api.env", False, "/secrets/") is True
     assert _match_ignore_pattern("foo.txt", False, "**/foo.txt") is True
+
+
+def test_encoded_pairs_skip_ordinary_text_and_keep_secrets() -> None:
+    import urllib.parse
+
+    benign_cases = [
+        # Ordinary prose (Base64)
+        (
+            "monthly status meeting moved to Thursday afternoon",
+            base64.b64encode(b"monthly status meeting moved to Thursday afternoon").decode().rstrip("="),
+        ),
+        (
+            "please review updated onboarding checklist before Friday",
+            base64.b64encode(b"please review updated onboarding checklist before Friday").decode(),
+        ),
+        # File names and paths (URL, hex, Base64)
+        (
+            "/srv/docs/2026/Q4 Finance/quarterly-report-2026.pdf",
+            urllib.parse.quote("/srv/docs/2026/Q4 Finance/quarterly-report-2026.pdf", safe=""),
+        ),
+        (
+            "backup_archive_v2.tar.gz",
+            b"backup_archive_v2.tar.gz".hex(),
+        ),
+        (
+            "invoice_layout_template.docx",
+            b"invoice_layout_template.docx".hex().upper(),
+        ),
+        (
+            "/home/builder/artifacts/release/checksums.txt",
+            base64.b64encode(b"/home/builder/artifacts/release/checksums.txt").decode(),
+        ),
+        # URLs without credentials, SKUs, semver, MIME type
+        (
+            "https://wiki.example.org/pages/Release Notes/Winter 2026",
+            urllib.parse.quote("https://wiki.example.org/pages/Release Notes/Winter 2026", safe=""),
+        ),
+        (
+            "SKU-PRINTER-2026-Q4",
+            b"SKU-PRINTER-2026-Q4".hex(),
+        ),
+        (
+            "v2.18.0-rc.1+build.42",
+            base64.urlsafe_b64encode(b"v2.18.0-rc.1+build.42").decode().rstrip("="),
+        ),
+        (
+            "text/csv; charset=utf-8; header=present",
+            base64.b64encode(b"text/csv; charset=utf-8; header=present").decode(),
+        ),
+        (
+            "/docs?tab=intro&v=2",
+            urllib.parse.quote(urllib.parse.quote("/docs?tab=intro&v=2", safe=""), safe="") + ".",
+        ),
+    ]
+    for plain, enc in benign_cases:
+        sample = f"plain={plain}\nencoded={enc}"
+        assert mask(sample, locales=LOC)[0] == sample, f"FP on {sample!r}"
+
+    # Companion real attacks (including trailing sentence period on URL-encoded secret)
+    sec_url = "r9&=Wq4NzM2/KP8XBT"
+    sec_url_enc = urllib.parse.quote(sec_url, safe="")
+    out_url, _ = mask(f"Secret {sec_url} escaped as {sec_url_enc}.", locales=LOC)
+    assert sec_url not in out_url
+    assert sec_url_enc not in out_url
+    assert out_url.endswith(".")
+
+    sec_b64 = "aZ8!kQ2#mP7$rX4"
+    sec_b64_enc = base64.b64encode(sec_b64.encode()).decode()
+    out_b64, _ = mask(f"raw {sec_b64} and copy {sec_b64_enc}", locales=LOC)
+    assert sec_b64 not in out_b64
+    assert sec_b64_enc not in out_b64
+
+
+def test_xml_cdata_skips_urls_classes_placeholders_and_metadata() -> None:
+    benign_xml = [
+        "<config><secretEndpoint><![CDATA[https://vault.internal.example/v1/kv/app]]></secretEndpoint></config>",
+        "<oauth><tokenUrl>https://sso.portal.example/oauth2/token</tokenUrl><authEndpoint><![CDATA[wss://events.portal.example/ws/auth]]></authEndpoint></oauth>",
+        "<service><passwordResetUrl><![CDATA[https://account.example.org/reset?version=2&format=json]]></passwordResetUrl></service>",
+        "<security><password><![CDATA[https://portal.example.org/docs/auth]]></password></security>",
+        "<security><passwordEncoder><![CDATA[com.example.auth.Argon2PasswordEncoder]]></passwordEncoder></security>",
+        '<bean id="auth"><property name="passwordEncoder"><value>org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder</value></property></bean>',
+        "<runtime><secretProvider><![CDATA[Acme.Security.KeyVaultSecretProvider]]></secretProvider></runtime>",
+        "<pipeline><keyFactory>app.security.jwt.RsaKeyFactory</keyFactory></pipeline>",
+        "<db><password><![CDATA[CHANGE_ME]]></password></db>",
+        "<client><apiKey><![CDATA[YOUR_PASSWORD_HERE]]></apiKey></client>",
+        "<webhook><secret><![CDATA[REDACTED]]></secret></webhook>",
+        "<session><token><![CDATA[<secret>]]></token></session>",
+        "<smtp><password>********</password></smtp>",
+        "<integration><clientSecret><![CDATA[TODO_SET_IN_VAULT]]></clientSecret></integration>",
+        "<tls><keystorePath><![CDATA[/etc/ssl/certs/app-truststore.jks]]></keystorePath><keyAlias><![CDATA[tls-leaf-2026]]></keyAlias></tls>",
+        "<auth><authRealm>internal-portal</authRealm><tokenAlgorithm>ES256</tokenAlgorithm></auth>",
+        '<sec:passwordPolicy xmlns:sec="urn:ex:sec"><![CDATA[min-length-14-no-reuse]]></sec:passwordPolicy>',
+        "<flags><passwordRequired>true</passwordRequired><secretVersion>4</secretVersion></flags>",
+        "<cfg:secretConfig xmlns:cfg=\"urn:ex:cfg\"><![CDATA[// no inline credential; loaded from env]]></cfg:secretConfig>",
+    ]
+    for sample in benign_xml:
+        assert mask(sample, locales=LOC)[0] == sample, f"FP on {sample!r}"
+
+    # Real secrets, credentials in URLs, and sensitive query params MUST still be masked
+    pw = "kL8#mN2!pQ9$vR5w"
+    tok = "whsec_" + "fgLVdJxbu9nlIK2oS0xbZ4gz"
+    url_cred = "svc_app:=FUG6Q=BKOinZOeH"
+    attacks = [
+        (f"<user><password><![CDATA[{pw}]]></password></user>", pw),
+        (f"<auth:signingKey xmlns:auth=\"urn:ex\"><![CDATA[{tok}]]></auth:signingKey>", tok),
+        (f"<datasource><secretEndpoint>postgresql://{url_cred}@db.internal:5432/app</secretEndpoint></datasource>", url_cred),
+        (f"<cfg><password>https://api.example.com/v1?api_key={pw}</password></cfg>", pw),
+        (f'<bean><property name="apiSecret"><value><![CDATA[{pw}]]></value></property></bean>', pw),
+    ]
+    for sample, secret in attacks:
+        out, _ = mask(sample, locales=LOC)
+        assert secret not in out, f"Leaked {secret!r} in {sample!r} -> {out!r}"

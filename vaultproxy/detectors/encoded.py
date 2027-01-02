@@ -443,13 +443,82 @@ def _is_non_sensitive_structured_value(val: str) -> bool:
         if keys and not any(is_sensitive_key(k) for k in keys):
             return True
 
+    if val.startswith("/") and "?" in val:
+        path_part, query_part = val.split("?", 1)
+        if (
+            re.match(r"^/[A-Za-z0-9_.\-/]*$", path_part)
+            and _QUERY_STR_RE.match(query_part)
+        ):
+            keys = [seg.split("=", 1)[0] for seg in query_part.split("&") if "=" in seg]
+            if keys and not any(is_sensitive_key(k) for k in keys):
+                return True
+
+    return False
+
+
+_SEMVER_RE = re.compile(
+    r"^v?\d+\.\d+(?:\.\d+)*(?:-[0-9A-Za-z.]+)?(?:\+[0-9A-Za-z.]+)?$"
+)
+_ISO_DATE_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$"
+)
+_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+_UPPER_CODE_ID_RE = re.compile(r"^[A-Z0-9]+(?:-[A-Z0-9]+){2,}$")
+
+
+def _char_class_transitions(val: str) -> int:
+    prev = ""
+    transitions = 0
+    for ch in val:
+        if ch.islower():
+            cur = "L"
+        elif ch.isupper():
+            cur = "U"
+        elif ch.isdigit():
+            cur = "D"
+        else:
+            cur = "S"
+        if prev and cur != prev:
+            transitions += 1
+        prev = cur
+    return transitions
+
+
+def _is_non_secret_identifier(val: str) -> bool:
+    if _SEMVER_RE.match(val) or _ISO_DATE_RE.match(val) or _UUID_RE.match(val):
+        return True
+    if _UPPER_CODE_ID_RE.match(val):
+        # Skip structured SKUs/codes whose segments are pure words, digits, or single-letter+digit (e.g. Q4, V2).
+        segs = val.split("-")
+        if all(s.isalpha() or s.isdigit() or (len(s) <= 2 and s[0].isalpha() and s[1:].isdigit()) for s in segs):
+            return True
     return False
 
 
 def _is_high_entropy_pair_value(val: str) -> bool:
+    from vaultproxy.detectors.secrets import (
+        is_dotted_class_name,
+        is_non_secret_path_or_filename,
+        is_non_secret_url,
+        is_obvious_placeholder,
+    )
+
     if len(val) < 8 or len(set(val)) < 6:
         return False
+    # Ordinary multi-word prose, titles, MIME types, and spaced paths are not unlabelled secret tokens.
+    if any(ch.isspace() for ch in val):
+        return False
     if _is_non_sensitive_structured_value(val):
+        return False
+    if (
+        is_non_secret_url(val)
+        or is_non_secret_path_or_filename(val)
+        or is_dotted_class_name(val)
+        or is_obvious_placeholder(val)
+        or _is_non_secret_identifier(val)
+    ):
         return False
     has_lower = any(ch.islower() for ch in val)
     has_upper = any(ch.isupper() for ch in val)
@@ -457,9 +526,9 @@ def _is_high_entropy_pair_value(val: str) -> bool:
     has_sym = any(not ch.isalnum() and not ch.isspace() for ch in val)
     classes = sum((has_lower, has_upper, has_digit, has_sym))
     ent = _shannon_entropy(val)
-    if classes >= 3 and ent >= 3.0:
+    if classes >= 4 and ent >= 3.0:
         return True
-    if classes == 2 and len(val) >= 16 and "=" not in val and "&" not in val and ent >= 3.5:
+    if classes == 3 and ent >= 3.2 and _char_class_transitions(val) >= 4:
         return True
     return False
 
@@ -468,19 +537,22 @@ def detect_structural_encoded_pairs(text: str) -> list[Span]:
     """Detect any Base64/Base64URL/hex/URL-encoded token paired with its decoded copy.
 
     Order-independent and label-free: masks both the encoded token and every
-    non-overlapping plaintext copy when the decoded value is >= 8 chars, has
-    >= 2 character classes (excluding whitespace), >= 6 distinct characters,
-    and Shannon entropy >= 3.0 bits/char.
+    non-overlapping plaintext copy only when the decoded value is a single
+    whitespace-free, secret-like token (>= 8 chars, >= 6 distinct chars,
+    3+ character classes with interleaved transitions or 4 classes, and
+    Shannon entropy >= 3.0/3.2 bits/char), excluding URLs without credentials,
+    plain file names/paths, dotted class names, placeholders, semver/dates/SKUs,
+    and non-sensitive JSON/config/query strings.
     """
     if not text or len(text) < 20:
         return []
     spans: list[Span] = []
     deadline = time.monotonic() + (MAX_DECODE_TIME_MS / 1000.0)
 
-    def _emit_if_paired(enc_start: int, enc_end: int, decoded_raw: str) -> None:
+    def _emit_if_paired(enc_start: int, enc_end: int, decoded_raw: str) -> bool:
         dec = decoded_raw.strip()
         if not _is_high_entropy_pair_value(dec):
-            return
+            return False
         dlen = len(dec)
         found_plain = False
         pos = 0
@@ -495,6 +567,7 @@ def detect_structural_encoded_pairs(text: str) -> list[Span]:
             pos = p_end
         if found_plain:
             spans.append(Span(enc_start, enc_end, "SECRET", "rule", 0.96))
+        return found_plain
 
     # 1. Base64 / Base64URL tokens (padded or unpadded, >= 12 chars)
     for m in _PAIR_B64_RE.finditer(text):
@@ -535,7 +608,7 @@ def detect_structural_encoded_pairs(text: str) -> list[Span]:
             if dec_hex is not None:
                 _emit_if_paired(m.start(), m.end(), dec_hex)
 
-    # 3. URL-encoded runs (1-level and 2-level)
+    # 3. URL-encoded runs (1-level and 2-level; retry without trailing sentence punctuation)
     if "%" in text and time.monotonic() < deadline:
         for m in _URL_ENC_RUN_RE.finditer(text):
             if time.monotonic() >= deadline:
@@ -543,11 +616,19 @@ def detect_structural_encoded_pairs(text: str) -> list[Span]:
             tok = m.group(0)
             if not _URL_ENC_PCT_RE.search(tok):
                 continue
-            dec1 = urllib.parse.unquote(tok)
-            if dec1 != tok and _is_mostly_printable(dec1):
-                _emit_if_paired(m.start(), m.end(), dec1)
-            dec2 = urllib.parse.unquote(dec1)
-            if dec2 != dec1 and _is_mostly_printable(dec2):
-                _emit_if_paired(m.start(), m.end(), dec2)
+            candidates = [(m.end(), tok)]
+            trimmed = tok.rstrip(".,;:!?)")
+            if trimmed != tok and _URL_ENC_PCT_RE.search(trimmed):
+                candidates.append((m.start() + len(trimmed), trimmed))
+            for cand_end, cand_tok in candidates:
+                matched = False
+                dec1 = urllib.parse.unquote(cand_tok)
+                if dec1 != cand_tok and _is_mostly_printable(dec1):
+                    matched = _emit_if_paired(m.start(), cand_end, dec1) or matched
+                dec2 = urllib.parse.unquote(dec1)
+                if dec2 != dec1 and _is_mostly_printable(dec2):
+                    matched = _emit_if_paired(m.start(), cand_end, dec2) or matched
+                if matched:
+                    break
 
     return spans
