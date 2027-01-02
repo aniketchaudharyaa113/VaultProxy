@@ -5,6 +5,13 @@ All notable changes to VaultProxy will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Phase 3 red-team benchmark & detection improvements (`eval/phase3_redteam/`, `vaultproxy/detectors/secrets.py`, `vaultproxy/detectors/encoded.py`, `vaultproxy/server.py`)**:
+  - Independent synthetic red-team suite (`eval/phase3_redteam/build_cases.py`) generating disjoint `dev.jsonl` and `heldout.jsonl` (90 attacks + 45 benign each across 13 languages/scripts); `heldout.jsonl` was scored as aggregates only and never inspected or tuned on.
+  - **Split/concatenated secrets**: Added multiline `+` concatenations, dict/env subscript keys (`headers['X-API-Key']`, `os.environ["AWS_ACCESS_KEY_ID"]`), Go `:=`, and unquoted `+`-joined fragments after split/part labels or with secret-like characters (while leaving ordinary `prefix + suffix` and call/attribute expressions alone).
+  - **Forward encoded mirrors & `Authorization: Basic`**: `detect_encoded_mirrors` now also decodes encoded `SECRET` spans (Base64/Base64URL/hex/URL, up to 2 levels) and masks matching plaintext copies in the same text (plus the password component of `Basic` `user:pass` credentials). Added `BASIC_AUTH_REGEX` (skipping `<placeholder>` syntax in `_detect_env_line_secrets`).
+  - **Natural-language & non-Latin passwords**: Added English `, it is <pw>`, `using <pw> as the password`, quoted passphrases, Hinglish `password <pw> hai`, lazy non-greedy modifier gaps for ES/FR/DE/PT/IT/RU/AR, and tightened PR #17's JP/KR/ZH/RU/AR label rules to require ASCII token-shaped unquoted values (preventing ordinary instructions from being masked).
+  - **Reversed secrets**: Added reversed high-confidence known-format token prefix checks (validated against each provider's forward regex) and explicitly reversal-labelled secrets.
+  - **Explicit strict-mode NER `503` detail**: Server now names GLiNER (`[gliner]` / `GLINER_ENABLED`) or Presidio (`[presidio]` / `PRESIDIO_ENABLED`) when either fails closed under `STRICT_MODE=true`.
 - **Local "Paste Safe" example (`examples/paste_safe.py`, `examples/README.md`, `tests/test_paste_safe.py`)**: Localhost-only (`127.0.0.1:8765`) browser page to mask pasted text, UTF-8 text files, images, and PDFs (with `[vision,pdf]`) before pasting into any AI chat, restore text replies, and clear the in-memory vault with "Forget everything". Enforces `Host` and `X-Paste-Safe` header checks, logs nothing, and fails closed without returning original input on errors.
 
 ### Fixed

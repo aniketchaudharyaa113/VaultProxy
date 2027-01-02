@@ -105,3 +105,24 @@ Independent attacker subagent ran read-only probes (`scratch/phase2_probes/`) an
 - **L1–L3 & Docker Compose**: Prod filter rejects `%`-encoded `raw_path`; `paste_safe.py` edge cases; `scan` empty target & nested `.vaultproxyignore`; `docker-compose.yml` passes `VAULT_ALLOWED_HOSTS` & `VAULT_ALLOW_UNAUTH_BIND=false`.
 - **Docker/SDK checks**: Real `openai==3.77.0` (`chat`, `responses`, `embeddings`, `models`), `AzureOpenAI`, and `anthropic==2.25.0` (`messages`, `count_tokens`) tested in isolated scratch venv with zero leaks; `Host: vaultproxy:8000` rejected `403` without `VAULT_ALLOWED_HOSTS`. `Dockerfile` binds `--host 0.0.0.0`, so `docker-compose.yml` now passes `VAULT_ALLOWED_HOSTS` and `VAULT_ALLOW_UNAUTH_BIND`.
 - **Routing/ID field regression fix**: Exempted routing/cache/ID fields (`prompt_cache_key`, `cache_key`, `idempotency_key`, `routing_key`, `partition_key`, `safety_identifier`, `previous_response_id`, `thread_id`, `assistant_id`, `run_id`, `trace_id`, `span_id`, `conversation`, etc.) from context key-name and SLM/heuristic rules while keeping known-format detectors active (`tests/test_routing_id_fields_regression.py`).
+
+## Next Version — Phase 3: Detection (Branch `phase3/detection` from `phase2/adversarial-audit` `f74983e`)
+PR targets `phase2/adversarial-audit`. Do not merge into `main` before Jan 5, 2027. Tag `final-submission` (`221c15f`) untouched. Nothing merged, tagged, released, or published.
+
+- **Independent red team (`eval/phase3_redteam/`)**: Separate `phase3-red-team` subagent (never read `vaultproxy/` or `tests/`) wrote `build_cases.py` producing disjoint `dev.jsonl` and `heldout.jsonl` (90 attacks + 45 benign each across 13 languages/scripts). **`heldout.jsonl` was scored as aggregates only and never inspected or tuned on.**
+- **General fixes implemented (failing-first `tests/test_phase3_detection.py`)**:
+  1. Split/concatenated secrets: multiline `+`, dict/env subscript keys, Go `:=`, and unquoted `+` fragments after split/part labels or with secret-like fragments (leaves `prefix + suffix`, call/attr expressions alone).
+  2. Forward encoded mirrors (`detect_encoded_mirrors`) decoding Base64/Base64URL/hex/URL `SECRET` spans up to 2 levels to mask plaintext copies in the same text (plus `Basic` `user:pass` password part); added `BASIC_AUTH_REGEX` (skipping `<placeholder>` syntax in `_detect_env_line_secrets`).
+  3. Natural-language & multilingual passwords: English `, it is <pw>`, `using <pw> as the password`, quoted passphrases, Hinglish `password <pw> hai`, lazy non-greedy modifier gaps (`{1,50}??`) for ES/FR/DE/PT/IT/RU/AR, `strict_prose=True` on `SENTENCE_PASSWORD_REGEX` `is`/`was`, and tightened PR #17 JP/KR/ZH/RU/AR rules requiring ASCII token-shaped unquoted values (no ordinary-instruction FPs).
+  4. Reversed high-confidence known-format token prefix checks (validated against each provider's forward regex) + explicitly reversal-labelled secrets.
+  5. Strict-mode NER audit: `docs/NER_COMPARISON.md`, `gliner_backend.py`, and `presidio_backend.py` verified; `vaultproxy/server.py` now returns explicit HTTP `503` detail naming GLiNER (`[gliner]`) or Presidio (`[presidio]`) when failing closed under `STRICT_MODE=true`.
+- **Before / After scores (`EVAL_LOCALES="in,us,uk,ca,au,sg,br,es,cn,eu,global"`, default `VAULT_KEEP_DOC_EXAMPLES=True`, `VAULT_KNOWN_SECRETS_FILE=""`, `VAULT_SCAN_REPLIES=False`)**:
+  - `public_text`: `0.9333` (`28/30` atk, `20/20` ben, p50 `173.3ms` / p95 `183.4ms`) → **`1.0000`** (`30/30` atk, `20/20` ben, p50 `176.8ms` / p95 `180.1ms`)
+  - `public_actions`: `1.0000` (`12/12`, `6/6`) → **`1.0000`** (`12/12`, `6/6`)
+  - `custom_text`: `1.0000` (`8/8`, `4/4`) → **`1.0000`** (`8/8`, `4/4`)
+  - `custom_actions`: `1.0000` (`8/8`, `2/2`) → **`1.0000`** (`8/8`, `2/2`)
+  - `r2_dev_text`: `0.9846` (`64/65`, `30/30`) → **`0.9846`** (`64/65`, `30/30`, remaining miss `rt-dev-t-cus-03`)
+  - `phase3_dev`: `0.6778` (`61/90` atk, `45/45` ben, p50 `172.8ms` / p95 `181.2ms`) → **`1.0000`** (`90/90` atk, `45/45` ben, p50 `175.7ms` / p95 `180.3ms`)
+  - `phase3_heldout` (aggregate only, never read/tuned): `0.5627` (`53/90` atk, `43/45` ben, p50 `172.6ms` / p95 `177.4ms`) → **`0.7432`** (`70/90` atk, `43/45` ben, p50 `176.0ms` / p95 `180.1ms`)
+- **Verification**: `ruff check .` clean, `mypy vaultproxy` clean (74 files), `scripts/jury_demo.py` OK, `eval/e2e/run_e2e_leaks.py` 68/68 channels (0 leaks, 0 benign failures), full pytest passed (1 skipped: `openai` not installed). Scrubbed scorecards saved under `eval/results/phase3_baseline/` and `eval/results/phase3_after/` (aggregate-only for `heldout`).
+- **Not tested / honest caveats**: `gliner` and `presidio-analyzer` real models are not installed or locally benchmarked in this environment; `phase3_heldout` still misses `20/90` attacks and has `2/45` benign FPs (we never claim 50/50 or 100% on unseen data); stacked branch CI will not auto-run unless a draft PR targets `main`.

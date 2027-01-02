@@ -50,3 +50,7 @@ eval/redteam/*/cases.jsonl
 
 # Materialized final-round held-out JSONLs (run eval/redteam_final/build_cases.py)
 eval/redteam_final/*/cases.jsonl
+
+# Materialized Phase 3 red-team JSONLs (run eval/phase3_redteam/build_cases.py)
+eval/phase3_redteam/dev.jsonl
+eval/phase3_redteam/heldout.jsonl
