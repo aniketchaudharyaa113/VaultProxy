@@ -4,6 +4,14 @@ All notable changes to VaultProxy will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.1] - 2027-01-02
+
+### Fixed
+- **`vaultproxy wrap codex` routing & fail-closed guards (`vaultproxy/wrap.py`)**: Pass top-level `-c openai_base_url="<proxy_base>"` and `--disable enable_request_compression` (in addition to `OPENAI_BASE_URL`) so `codex-cli` routes plaintext `/v1/responses` traffic through VaultProxy instead of bypassing it or sending zstd-compressed bodies. Refuse to launch Codex when `CODEX_HOME/config.toml` (or `~/.codex/config.toml`) is unreadable or sets a non-`openai` `model_provider`, or when CLI arguments include `--oss`, `--local-provider`, `--remote`, `-p`/`--profile`, or `-c`/`--config` overrides for `openai_base_url`, `model_provider`, or `model_providers.*`.
+
+### Documentation
+- Replaced root `README.md` with the concise layout (no new video/image added), added `docs/EVALUATION.md`, and updated the Codex note with verified test scope.
+
 ## [0.4.0] - 2026-12-31
 
 ### Added

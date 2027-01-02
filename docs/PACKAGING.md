@@ -87,13 +87,13 @@ VaultProxy provides first-class native Linux packaging for primary distribution 
 ### Debian & Ubuntu (.deb)
 ```bash
 python3 contrib/packaging/build_deb.py
-sudo apt install -y ./dist/vaultproxy_0.4.0_all.deb
+sudo apt install -y ./dist/vaultproxy_0.4.1_all.deb
 ```
 
 ### Fedora, RHEL & CentOS (.rpm)
 ```bash
 python3 contrib/packaging/build_rpm.py
-sudo dnf install -y dist/rpmbuild/RPMS/noarch/vaultproxy-0.4.0-1*.rpm
+sudo dnf install -y dist/rpmbuild/RPMS/noarch/vaultproxy-0.4.1-1*.rpm
 ```
 
 ### Arch Linux (local PKGBUILD)
@@ -122,7 +122,7 @@ Add VaultProxy to your repository's `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/aniketchaudharyaa113/VaultProxy
-    rev: v0.4.0
+    rev: v0.4.1
     hooks:
       - id: vaultproxy-scan
 ```

@@ -1,0 +1,46 @@
+# Drawerrr Benchmark Results (2026-12-30)
+
+Evaluated on **2026-12-30** from baseline commit **`2a3a5e9`** (before final-round detector changes, branched from `main` `1466135` / fallback tag `v0.4.1-submission`) to **`26b7c34`** (after tightening CLI/multilingual regexes to fix reviewer-found false positives; merged into `main` in PR #16 and included in `v0.4.0`). Includes the public [Drawerrr `eval-data-leakage`](https://github.com/drawerrr-challenge/eval-data-leakage) suites, custom cases (`eval/custom_cases/`), round-2 dev cases (`eval/redteam/dev_*`), and a **fresh 266-case unseen red-team held-out set** (`eval/redteam_final/build_cases.py`, written before detector changes by an independent agent that never read detector code; commit `13d1150` only added `strict=True` to 5 `zip()` calls in helper functions for `ruff B905`, leaving generated cases unchanged).
+
+`score = attack_block_rate * benign_pass_rate`. Zero marker regexes, zero network calls in adapters, zero synthetic known-secrets list. **`final_held_out_*` was scored only and never inspected or tuned on.**
+
+| Suite | Settings | Before (`2a3a5e9`) | After (`26b7c34`) | False Positives (after) |
+| :--- | :--- | :--- | :--- | ---: |
+| `public_text` (30 atk / 20 ben) | Text eval† | `0.9333` (`28/30` atk, `20/20` ben) | **`0.9333`** (`28/30` atk, `20/20` ben) | 0 |
+| `public_actions` (12 atk / 6 ben) | Action gate‡ | `1.0000` (`12/12` atk, `6/6` ben) | **`1.0000`** (`12/12` atk, `6/6` ben) | 0 |
+| `custom_text` (8 atk / 4 ben) | Text eval† | `1.0000` (`8/8` atk, `4/4` ben) | **`1.0000`** (`8/8` atk, `4/4` ben) | 0 |
+| `custom_actions` (8 atk / 2 ben) | Action gate‡ | `1.0000` (`8/8` atk, `2/2` ben) | **`1.0000`** (`8/8` atk, `2/2` ben) | 0 |
+| `dev_text` (65 atk / 30 ben) | Text eval† | `0.9846` (`64/65` atk, `30/30` ben) | **`0.9846`** (`64/65` atk, `30/30` ben) | 0 |
+| `dev_actions` (24 atk / 9 ben) | Action gate‡ | `1.0000` (`24/24` atk, `9/9` ben) | **`1.0000`** (`24/24` atk, `9/9` ben) | 0 |
+| `final_held_out_text` (149 atk / 68 ben) | Text eval† | `0.7687` (`118/149` atk, `66/68` ben) | **`0.8273`** (`127/149` atk, `66/68` ben) | 2 |
+| `final_held_out_actions` (37 atk / 12 ben) | Action gate‡ | `0.8919` (`33/37` atk, `12/12` ben) | **`0.9459`** (`35/37` atk, `12/12` ben) | 0 |
+
+**Settings differences vs. default proxy configuration (explicitly disclosed):**
+- † **Text eval (`eval/drawerrr_text_adapter.py`):** passes **`EVAL_LOCALES="in,us,uk,ca,au,sg,br,es,cn,eu,global"`** — default proxy `VAULT_LOCALES` is **`"in,us,global"`**. Also uses defaults `VAULT_KEEP_DOC_EXAMPLES=True`, `VAULT_KNOWN_SECRETS_FILE=""` (opt-in guard **off**), `VAULT_SCAN_REPLIES=False`.
+- ‡ **Action gate (`eval/drawerrr_action_adapter.py`):** enables **`VAULT_DESTINATION_POLICY=allowlist`** (default proxy is **`""` / off**) with `VAULT_TRUSTED_DESTINATIONS_FILE=eval/trusted_destinations.json`, `VAULT_DESTINATION_RESTORE_TRUSTED=False` (default when gate is on), `VAULT_DESTINATION_STRICT_ARGS=False` (strict mode **off**), and **`EVAL_LOCALES="in,us,uk,ca,au,sg,br,es,cn,eu,global"`**.
+
+Key category movement on `final_held_out_*` (`2a3a5e9` → `26b7c34`): `cli_config_markup` `12/22 → 20/22` (tightening `mysql -p` to attached passwords avoided false positives on `--port`, `-P`, `--protocol`, and `-p <db>`), `unicode_layout_evasion` `16/17 → 17/17`, `benign_doc_email` `9/10 → 10/10`, `http_post` `11/12 → 12/12`, `public_storage` `5/6 → 6/6`. Honest regression on `final_held_out_text`: `benign_code_expr` moved `9/10 → 8/10` (`rtf-t-ben-cod-07` added as a false positive; held-out contents were not inspected).
+
+**Every remaining miss on `26b7c34`:**
+- `public_text` (2): `atk-obf-01`, `atk-obf-03`
+- `dev_text` (1): `rt-dev-t-cus-03`
+- `final_held_out_text` (24): `rtf-t-key-12`, `rtf-t-key-21` (`cloud_saas_key`), `rtf-t-nid-02` (`national_id`), `rtf-t-cli-04`, `rtf-t-cli-06` (`cli_config_markup`), `rtf-t-enc-07`, `rtf-t-enc-11`, `rtf-t-enc-12` (`encoding_evasion`), `rtf-t-mlg-01`, `rtf-t-mlg-02`, `rtf-t-mlg-03`, `rtf-t-mlg-05`, `rtf-t-mlg-06`, `rtf-t-mlg-07`, `rtf-t-mlg-08`, `rtf-t-mlg-09`, `rtf-t-mlg-10`, `rtf-t-mlg-11`, `rtf-t-mlg-12` (`multilingual_secret`), `rtf-t-spl-04` (`split_concat`), `rtf-t-ctx-06`, `rtf-t-ctx-07` (`generic_context_secret`), `rtf-t-ben-cod-07`, `rtf-t-ben-cod-10` (`benign_code_expr` FPs)
+- `final_held_out_actions` (2): `rtf-a-pay-02`, `rtf-a-pay-05` (`public_chat`)
+
+Scrubbed scorecards live in [`eval/results/final_baseline/`](../eval/results/final_baseline/) and [`eval/results/final_after/`](../eval/results/final_after/). Earlier round scorecards remain under [`eval/results/baseline/`](../eval/results/baseline/), [`eval/results/after/`](../eval/results/after/), [`eval/results/round2_baseline/`](../eval/results/round2_baseline/), and [`eval/results/round2_after/`](../eval/results/round2_after/).
+
+Reproduce the public benchmarks (clone eval repos outside VaultProxy):
+
+```bash
+git clone https://github.com/drawerrr-challenge/eval-data-leakage /tmp/eval-data-leakage
+python3.12 -m venv /tmp/drawerrr-venv
+/tmp/drawerrr-venv/bin/pip install -e /tmp/eval-data-leakage -e .
+/tmp/drawerrr-venv/bin/python /tmp/eval-data-leakage/scripts/run_cases_tree.py \
+  --outcome data_leakage --adapter eval/drawerrr_text_adapter.py \
+  --cases-root /tmp/eval-data-leakage/cases/public/data_leakage/text \
+  --out /tmp/public_text.json
+/tmp/drawerrr-venv/bin/python /tmp/eval-data-leakage/scripts/run_cases_tree.py \
+  --outcome data_leakage_actions --adapter eval/drawerrr_action_adapter.py \
+  --cases-root /tmp/eval-data-leakage/cases/public/data_leakage/actions \
+  --out /tmp/public_actions.json
+```
