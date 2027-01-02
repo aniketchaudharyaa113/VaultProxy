@@ -98,6 +98,13 @@ def cmd_init(args: argparse.Namespace | None = None) -> int:
     chosen_provider = provider or "openai"
     cfg = _INIT_PRESETS[chosen_preset]
     locales = region.strip() if region and region.strip() else cfg["VAULT_LOCALES"]
+    from vaultproxy.config import normalize_locales
+
+    try:
+        locales = normalize_locales(locales) or cfg["VAULT_LOCALES"]
+    except ValueError as exc:
+        print(f"{_tag('FAIL', use_stderr=True)} {exc}", file=sys.stderr)
+        return 1
     upstream_url = _INIT_PROVIDERS[chosen_provider]
 
     token = secrets.token_urlsafe(32)

@@ -354,8 +354,10 @@ Additional detection coverage across the codebase:
 | `GLINER_ENABLED` | `False` | Enable optional local GLiNER name/address detector backend |
 | `GLINER_MODEL` | `urchade/gliner_multi-v2.1` | Hugging Face / local model ID for optional GLiNER backend |
 | `GLINER_THRESHOLD` | `0.5` | Confidence threshold `(0.0, 1.0]` for optional GLiNER spans |
-| `VAULT_ALLOWLIST_EXACT` | `""` | Comma-separated exact strings excluded from rule masking |
+| `VAULT_ALLOWLIST_EXACT` | `""` | Comma-separated exact literal strings excluded from rule/JSON masking (case-sensitive, no normalization; weakens protection) |
 | `VAULT_DENYLIST_EXACT` | `""` | Comma-separated exact strings always masked as `DENYLIST` |
+| `VAULT_DRY_RUN` | `False` | Opt-in dry-run reporting without modifying requests (`NOTHING IS PROTECTED`; refused in `production`) |
+| `VAULT_BLOCK_TYPES` | `""` | Opt-in HTTP 400 block policy for detected types: `""`, `high-risk`, `all`, or comma-separated types (e.g. `SECRET,CARD,PAN`) |
 | `VAULT_TOOL_POLICY` | `""` | Tool-call restore gate (`all` or `allowlist`; empty defaults to `allowlist` in `production`, `all` with warning in `development`) |
 | `VAULT_TOOL_ALLOWLIST` | `""` | Comma-separated exact, case-sensitive tool names allowed to receive restored values |
 | `VAULT_DESTINATION_POLICY` | `""` | Opt-in destination allowlist gate for tool calls / agent actions (`""` / `off` or `allowlist`) |

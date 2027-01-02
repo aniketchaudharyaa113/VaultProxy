@@ -351,18 +351,19 @@ def _resolve_block_policy(args: argparse.Namespace, *, staged: bool) -> tuple[st
     ``high-risk`` blocks everything NOT in ``CONTACT_AND_NETWORK_TYPES`` (fail-closed
     for unknown/plugin types). ``all`` blocks every entity type.
     """
+    from vaultproxy.config import normalize_block_types
+
     raw = getattr(args, "block_types", None)
     if not raw:
         raw = os.getenv("VAULT_SCAN_BLOCK_TYPES", "").strip()
     if not raw:
         return ("high-risk", None) if staged else ("all", None)
-    low = raw.strip().lower()
-    if low == "all":
-        return ("all", None)
-    if low in ("high-risk", "high_risk", "secrets-and-ids"):
-        return ("high-risk", None)
-    parsed = frozenset(item.strip().upper() for item in raw.split(",") if item.strip())
-    return (",".join(sorted(parsed)), parsed)
+    norm = normalize_block_types(raw)
+    if not norm:
+        return ("high-risk", None) if staged else ("all", None)
+    if norm in ("all", "high-risk"):
+        return (norm, None)
+    return (norm, frozenset(norm.split(",")))
 
 
 def _split_findings(
@@ -541,6 +542,10 @@ def _emit_staged_error(args: argparse.Namespace, message: str) -> int:
 
 def _scan_staged(args: argparse.Namespace) -> int:
     """Scan only staged git index blobs; never reads worktree contents or prints secrets."""
+    try:
+        _resolve_block_policy(args, staged=True)
+    except ValueError as exc:
+        return _emit_staged_error(args, str(exc))
     top = _git_output("rev-parse", "--show-toplevel")
     if top.returncode != 0:
         return _emit_staged_error(
@@ -685,7 +690,15 @@ def cmd_hook(args: argparse.Namespace) -> int:
         extra_args = ""
         block_types = getattr(args, "block_types", None)
         if block_types:
-            extra_args = f" --block-types {shlex.quote(block_types)}"
+            from vaultproxy.config import normalize_block_types
+
+            try:
+                norm_bt = normalize_block_types(block_types)
+            except ValueError as exc:
+                print(f"{_tag('FAIL', use_stderr=True)} {exc}", file=sys.stderr)
+                return 2
+            if norm_bt:
+                extra_args = f" --block-types {shlex.quote(norm_bt)}"
         script = (
             "#!/usr/bin/env sh\n"
             f"{_HOOK_MARKER}\n"
@@ -750,6 +763,11 @@ def cmd_hook(args: argparse.Namespace) -> int:
 def cmd_scan(args: argparse.Namespace) -> int:
     if getattr(args, "staged", False):
         return _scan_staged(args)
+    try:
+        _resolve_block_policy(args, staged=False)
+    except ValueError as exc:
+        print(f"{_tag('FAIL', use_stderr=True)} {exc}", file=sys.stderr)
+        return 2
     raw_paths = getattr(args, "paths", None)
     if not raw_paths:
         raw_paths = [getattr(args, "path", ".")]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ipaddress
+import json
 import os
 import shutil
 import socket
@@ -13,6 +15,7 @@ import tomllib
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 
@@ -56,6 +59,68 @@ AGENT_SPECS: dict[str, AgentWrapSpec] = {
         ),
     ),
 }
+
+
+CHATGPT_CODEX_UPSTREAM = "https://chatgpt.com/backend-api/codex"
+
+
+def _codex_auth_path() -> Path:
+    codex_home = os.getenv("CODEX_HOME")
+    base = Path(codex_home) if codex_home else Path.home() / ".codex"
+    return base / "auth.json"
+
+
+def _is_loopback_upstream(url: str) -> bool:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    host = parsed.hostname.strip().strip("[]").lower()
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_allowed_chatgpt_upstream(url: str, *, allow_loopback: bool = False) -> bool:
+    """Allow ChatGPT OAuth tokens strictly to ``https://chatgpt.com/backend-api/codex``."""
+    parsed = urlparse(url.strip())
+    if not parsed.hostname:
+        return False
+    host = parsed.hostname.strip().strip("[]").lower()
+    path = parsed.path or ""
+    if parsed.scheme == "https" and host == "chatgpt.com":
+        return path == "/backend-api/codex" or path.startswith("/backend-api/codex/")
+    if allow_loopback and _is_loopback_upstream(url):
+        return True
+    return False
+
+
+def _detect_codex_login_mode(*, auth_path: Path | None = None) -> str:
+    """Classify Codex login mode without reading, storing, or printing any token value."""
+    if os.getenv("CODEX_API_KEY", "").strip():
+        return "apikey"
+    path = auth_path if auth_path is not None else _codex_auth_path()
+    if path.exists():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return "unknown"
+        if not isinstance(raw, dict):
+            return "unknown"
+        mode = raw.get("auth_mode")
+        del raw
+        if isinstance(mode, str):
+            norm = mode.strip().lower()
+            if norm in ("chatgpt", "chatgpt_auth_tokens"):
+                return "chatgpt"
+            if norm in ("apikey", "api_key"):
+                return "apikey"
+        return "unknown"
+    if os.getenv("OPENAI_API_KEY", "").strip():
+        return "apikey"
+    return "none"
 
 
 def _codex_config_path() -> Path:
@@ -230,6 +295,9 @@ def run_wrapped_agent(
     upstream: str | None = None,
     strict: bool = False,
     protect_env: str | None = None,
+    dry_run: bool = False,
+    allowlist_exact: str = "",
+    block_types: str = "",
     command_override: str | None = None,
 ) -> int:
     """Start a local VaultProxy, run ``agent`` with process-scoped base URL, and clean up."""
@@ -241,6 +309,15 @@ def run_wrapped_agent(
             file=sys.stderr,
         )
         return 2
+
+    if block_types:
+        from vaultproxy.config import normalize_block_types
+
+        try:
+            block_types = normalize_block_types(block_types)
+        except ValueError as exc:
+            print(f"[FAIL] {exc}", file=sys.stderr)
+            return 2
 
     resolved_protect_env: str | None = None
     if protect_env is not None:
@@ -277,24 +354,81 @@ def run_wrapped_agent(
         )
         return 127
 
+    chatgpt_mode = False
+    allow_loopback_upstream = os.getenv("VAULT_ALLOW_LOOPBACK_UPSTREAM") == "1"
     if spec.name == "codex":
         validation_err = _validate_codex_wrap(agent_args)
         if validation_err is not None:
             print(f"[FAIL] {validation_err}", file=sys.stderr)
             return 2
+        login_mode = _detect_codex_login_mode()
+        if login_mode == "unknown":
+            print(
+                "[FAIL] Could not reliably determine Codex login mode from auth.json. "
+                "Refusing to risk forwarding an unknown token to the wrong host. "
+                "(Fix: use an OpenAI API key via OPENAI_API_KEY or CODEX_API_KEY instead of ChatGPT login.)",
+                file=sys.stderr,
+            )
+            return 2
+        if login_mode == "chatgpt":
+            chatgpt_mode = True
+            candidate_upstream = upstream or os.getenv("UPSTREAM_BASE_URL") or CHATGPT_CODEX_UPSTREAM
+            if not _is_allowed_chatgpt_upstream(
+                candidate_upstream, allow_loopback=allow_loopback_upstream
+            ):
+                print(
+                    f"[FAIL] Codex is using ChatGPT login; ChatGPT tokens may only be forwarded to "
+                    f"{CHATGPT_CODEX_UPSTREAM} (refusing '{candidate_upstream}'). "
+                    "(Fix: omit --upstream to use chatgpt.com, or switch to an API key via OPENAI_API_KEY / CODEX_API_KEY.)",
+                    file=sys.stderr,
+                )
+                return 2
+            if allow_loopback_upstream and _is_loopback_upstream(candidate_upstream):
+                print(
+                    "[WARN] VAULT_ALLOW_LOOPBACK_UPSTREAM=1 is active: forwarding ChatGPT-mode Codex traffic to loopback only.",
+                    file=sys.stderr,
+                )
 
     chosen_port = find_free_port(host) if port == 0 else port
-    target_upstream = upstream or os.getenv("UPSTREAM_BASE_URL") or spec.default_upstream
+    default_up = CHATGPT_CODEX_UPSTREAM if chatgpt_mode else spec.default_upstream
+    target_upstream = upstream or os.getenv("UPSTREAM_BASE_URL") or default_up
     proxy_base = f"http://{host}:{chosen_port}" + ("/v1" if spec.include_v1_suffix else "")
 
     proxy_env = os.environ.copy()
     proxy_env["UPSTREAM_BASE_URL"] = target_upstream
+    proxy_env["VAULT_SERVER_BIND_HOST"] = host
     if not proxy_env.get("UPSTREAM_API_KEY"):
         proxy_env["PASS_THROUGH_CLIENT_AUTH"] = "true"
     if strict:
         proxy_env["STRICT_MODE"] = "true"
+    proxy_env["VAULT_DRY_RUN"] = "true" if dry_run else "false"
+    proxy_env["VAULT_ALLOWLIST_EXACT"] = allowlist_exact
+    proxy_env["VAULT_BLOCK_TYPES"] = block_types
+    if chatgpt_mode:
+        proxy_env["VAULT_CHATGPT_HOST_ONLY"] = "1"
+        if allow_loopback_upstream:
+            proxy_env["VAULT_ALLOW_LOOPBACK_UPSTREAM"] = "1"
+    else:
+        proxy_env.pop("VAULT_CHATGPT_HOST_ONLY", None)
     if resolved_protect_env is not None:
         proxy_env["VAULT_KNOWN_SECRETS_FILE"] = resolved_protect_env
+
+    if dry_run:
+        print(
+            "[WARN] DRY-RUN MODE ACTIVE — NOTHING IS PROTECTED. Outbound requests are sent unmasked.",
+            file=sys.stderr,
+        )
+    if allowlist_exact:
+        al_count = len([x for x in allowlist_exact.split(",") if x.strip()])
+        print(
+            f"[WARN] Allowlist active: {al_count} exact value(s) will NOT be masked (weakens protection).",
+            file=sys.stderr,
+        )
+    if block_types:
+        print(
+            f"[INFO] Block mode active: requests containing {block_types} return HTTP 400.",
+            file=sys.stderr,
+        )
 
     proxy_cmd = [
         sys.executable,
@@ -349,7 +483,15 @@ def run_wrapped_agent(
         )
 
         child_env = os.environ.copy()
-        child_env.pop("VAULT_KNOWN_SECRETS_FILE", None)
+        for internal_key in (
+            "VAULT_KNOWN_SECRETS_FILE",
+            "VAULT_DRY_RUN",
+            "VAULT_ALLOWLIST_EXACT",
+            "VAULT_BLOCK_TYPES",
+            "VAULT_CHATGPT_HOST_ONLY",
+            "VAULT_ALLOW_LOOPBACK_UPSTREAM",
+        ):
+            child_env.pop(internal_key, None)
         child_env[spec.base_url_env] = proxy_base
 
         cmd = build_agent_command(spec, resolved, proxy_base, agent_args)

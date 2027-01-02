@@ -112,6 +112,10 @@ CONTAINER_PART_TYPES = frozenset(
 RESPONSES_INPUT_ITEM_TYPES = frozenset(
     {
         "message",
+        "additional_tools",
+        "agent_message",
+        "apply_patch_call",
+        "apply_patch_call_output",
         "function_call",
         "function_call_output",
         "reasoning",
@@ -245,6 +249,7 @@ def _handle_uninspectable(
     result: InspectionResult,
     *,
     block_detail: str | None = None,
+    as_responses_item: bool = False,
 ) -> dict[str, Any]:
     detail = block_detail or (
         f"Uninspectable content part ({label}) cannot be verified for sensitive data in this profile."
@@ -267,7 +272,14 @@ def _handle_uninspectable(
         raise UninspectableContentError(f"VaultProxy fail-closed: {detail}", status_code=503)
     result.degraded = True
     result.warning_parts.append(f"Uninspectable content omitted ({label})")
-    return _text_part_for_route(route_style, f"[{label} omitted: uninspectable content]")
+    text = f"[{label} omitted: uninspectable content]"
+    if as_responses_item and route_style == "responses":
+        return {
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": text}],
+        }
+    return _text_part_for_route(route_style, text)
 
 
 def _extract_inline_image_bytes(part: dict[str, Any]) -> tuple[bytes | None, bool, str | None]:
@@ -646,7 +658,14 @@ async def _inspect_content_part(
 
     ptype = part.get("type")
     if not isinstance(ptype, str) or not ptype:
-        return [_handle_uninspectable("unknown_type", route_style, result)]
+        return [
+            _handle_uninspectable(
+                "unknown_type",
+                route_style,
+                result,
+                as_responses_item=allow_responses_item_wrappers,
+            )
+        ]
 
     # Top-level Responses API wrapper items (message, function_call_output, etc.)
     if allow_responses_item_wrappers and ptype in RESPONSES_INPUT_ITEM_TYPES:
@@ -733,6 +752,7 @@ async def _inspect_content_part(
             route_style,
             result,
             block_detail=f"Unknown content part type '{ptype}' cannot be inspected for sensitive data in this profile.",
+            as_responses_item=allow_responses_item_wrappers,
         )
     ]
 
@@ -776,7 +796,19 @@ async def _inspect_content_list(
                 msg_role=msg_role,
             )
             if isinstance(replaced, list):
-                out.extend(replaced)
+                if allow_responses_item_wrappers and route_style == "responses":
+                    out.extend(
+                        {
+                            "type": "message",
+                            "role": "user",
+                            "content": [entry],
+                        }
+                        if isinstance(entry, dict) and entry.get("type") == "input_text"
+                        else entry
+                        for entry in replaced
+                    )
+                else:
+                    out.extend(replaced)
             else:
                 out.append(replaced)
         else:
