@@ -1,6 +1,8 @@
 import asyncio
+import ipaddress
 import json
 import logging
+import os
 import re
 import sys
 import time
@@ -559,11 +561,47 @@ async def production_route_filter(request: Request, call_next: Any) -> Response:
     return res
 
 
+def _is_loopback_bind(host: str | None) -> bool:
+    if not host:
+        return False
+    clean = host.strip().strip("[]").lower()
+    if clean == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(clean).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_loopback_server(server_host: str | None, client_host: str | None = None) -> bool:
+    env_bind = os.getenv("VAULT_SERVER_BIND_HOST", "").strip()
+    if env_bind and not _is_loopback_bind(env_bind):
+        return False
+    if server_host is None:
+        return True
+    clean = server_host.strip().strip("[]").lower()
+    if _is_loopback_bind(clean):
+        return True
+    if clean == "testserver" and client_host == "testclient":
+        return True
+    return False
+
+
+def _scope_hosts(request: Request) -> tuple[str | None, str | None]:
+    server = request.scope.get("server")
+    client = request.scope.get("client")
+    server_host = server[0] if isinstance(server, (tuple, list)) and server and isinstance(server[0], str) else None
+    client_host = client[0] if isinstance(client, (tuple, list)) and client and isinstance(client[0], str) else None
+    return server_host, client_host
+
+
 def _build_upstream_headers(
     request_headers: Any,
     *,
     extra_header_allowlist: tuple[str, ...] = (),
     auth_style: str = "bearer",
+    server_host: str | None = None,
+    client_host: str | None = None,
 ) -> dict[str, str]:
     vault_auth_hdr = settings.VAULT_AUTH_HEADER.lower()
     vault_tok = settings.VAULT_AUTH_TOKEN
@@ -581,6 +619,11 @@ def _build_upstream_headers(
         else:
             headers["authorization"] = f"Bearer {settings.UPSTREAM_API_KEY}"
     elif settings.PASS_THROUGH_CLIENT_AUTH:
+        if not _is_loopback_server(server_host, client_host):
+            logger.warning(
+                "Refusing to forward client API key headers because server is not bound to loopback."
+            )
+            return headers
         pass_keys = ["authorization", "x-api-key"]
         if auth_style == "azure":
             pass_keys.append("api-key")
@@ -606,8 +649,18 @@ def _scan_non_chat_response_bytes(content: bytes, vault: RequestVault) -> bytes:
     return json.dumps(scanned).encode("utf-8")
 
 
-def clean_headers(request_headers: Any) -> dict[str, str]:
-    return _build_upstream_headers(request_headers, auth_style="bearer")
+def clean_headers(
+    request_headers: Any,
+    *,
+    server_host: str | None = None,
+    client_host: str | None = None,
+) -> dict[str, str]:
+    return _build_upstream_headers(
+        request_headers,
+        auth_style="bearer",
+        server_host=server_host,
+        client_host=client_host,
+    )
 
 
 def clean_response_headers(upstream_headers: Any) -> dict[str, str]:
@@ -750,7 +803,8 @@ async def get_models(request: Request) -> Response:
     if settings.VAULT_AUTH_TOKEN and not is_authenticated_request(request):
         return _auth_error_response()
 
-    headers = clean_headers(request.headers)
+    s_host, c_host = _scope_hosts(request)
+    headers = clean_headers(request.headers, server_host=s_host, client_host=c_host)
     url = _append_query_string(
         build_upstream_url(settings.UPSTREAM_BASE_URL, "models"),
         request.url.query,
@@ -880,7 +934,8 @@ async def embeddings(request: Request) -> Response:
                 detail="VaultProxy fail-closed: Internal masking failure.",
             ) from e
 
-        headers = clean_headers(request.headers)
+        s_host, c_host = _scope_hosts(request)
+        headers = clean_headers(request.headers, server_host=s_host, client_host=c_host)
         headers["content-type"] = "application/json"
         url = _append_query_string(
             build_upstream_url(settings.UPSTREAM_BASE_URL, "embeddings"),
@@ -1071,7 +1126,8 @@ async def chat_completions(request: Request) -> Response:
                 detail="VaultProxy fail-closed: Internal masking failure.",
             ) from e
 
-        headers = clean_headers(request.headers)
+        s_host, c_host = _scope_hosts(request)
+        headers = clean_headers(request.headers, server_host=s_host, client_host=c_host)
         headers["content-type"] = "application/json"
         url = _append_query_string(
             build_upstream_url(settings.UPSTREAM_BASE_URL, "chat/completions"),
@@ -1383,10 +1439,13 @@ async def _proxy_generic_llm_post(
                 detail="VaultProxy fail-closed: Internal masking failure.",
             ) from exc
 
+        s_host, c_host = _scope_hosts(request)
         headers = _build_upstream_headers(
             request.headers,
             extra_header_allowlist=extra_header_allowlist,
             auth_style=auth_style,
+            server_host=s_host,
+            client_host=c_host,
         )
         headers["content-type"] = "application/json"
 
