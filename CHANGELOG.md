@@ -5,6 +5,10 @@ All notable changes to VaultProxy will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Phase 4: `--protect-env` and staged git pre-commit hook (`vaultproxy/known_secrets.py`, `vaultproxy/cli.py`, `vaultproxy/wrap.py`, `vaultproxy/cli_scan.py`, `.pre-commit-hooks.yaml`)**:
+  - `--protect-env <file>` for `vaultproxy run` and `vaultproxy wrap` (accepted before or after the agent name before `--`): validates the file in memory via `validate_protect_env_file()`, fails closed if missing/unreadable/non-file, logs only eligible value counts (never raw values), and passes `VAULT_KNOWN_SECRETS_FILE` strictly to the proxy process (never to the wrapped agent env).
+  - `vaultproxy scan --staged` inspects only stage-0 git index blobs (`git diff --cached --name-only -z --diff-filter=ACMR` + `git show :0:<path>`), skips binaries/oversized/ignored paths (honoring repo-root and nested `.vaultproxyignore`), scans extensionless and unusual staged files too, and never prints raw secret values.
+  - `vaultproxy hook install [--force]` / `vaultproxy hook uninstall` manages a `# vaultproxy-managed-hook` `pre-commit` script invoking `python -m vaultproxy scan --staged --fail-on-secrets` and refuses to overwrite or delete foreign hooks without `--force`. Added `vaultproxy-scan-staged` to `.pre-commit-hooks.yaml` (keeping existing entries intact).
 - **Phase 3 red-team benchmark & detection improvements (`eval/phase3_redteam/`, `vaultproxy/detectors/secrets.py`, `vaultproxy/detectors/encoded.py`, `vaultproxy/server.py`)**:
   - Independent synthetic red-team suite (`eval/phase3_redteam/build_cases.py`) generating disjoint `dev.jsonl` and `heldout.jsonl` (90 attacks + 45 benign each across 13 languages/scripts); `heldout.jsonl` was scored as aggregates only and never inspected or tuned on.
   - **Split/concatenated secrets**: Added multiline `+` concatenations, dict/env subscript keys (`headers['X-API-Key']`, `os.environ["AWS_ACCESS_KEY_ID"]`), Go `:=`, and unquoted `+`-joined fragments after split/part labels or with secret-like characters (while leaving ordinary `prefix + suffix` and call/attribute expressions alone).

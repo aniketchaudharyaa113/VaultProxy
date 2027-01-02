@@ -199,6 +199,7 @@ def run_wrapped_agent(
     port: int = 0,
     upstream: str | None = None,
     strict: bool = False,
+    protect_env: str | None = None,
     command_override: str | None = None,
 ) -> int:
     """Start a local VaultProxy, run ``agent`` with process-scoped base URL, and clean up."""
@@ -210,6 +211,29 @@ def run_wrapped_agent(
             file=sys.stderr,
         )
         return 2
+
+    resolved_protect_env: str | None = None
+    if protect_env is not None:
+        from vaultproxy.config import settings
+        from vaultproxy.known_secrets import validate_protect_env_file
+
+        resolved_env, env_count, env_err = validate_protect_env_file(protect_env)
+        if env_err is not None or resolved_env is None:
+            print(f"[FAIL] {env_err}", file=sys.stderr)
+            return 1
+        resolved_protect_env = resolved_env
+        if env_count == 0:
+            print(
+                f"[WARN] --protect-env loaded 0 eligible secret(s) from {protect_env} "
+                f"(check VAULT_KNOWN_SECRETS_MIN_LEN={settings.VAULT_KNOWN_SECRETS_MIN_LEN}).",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"[INFO] Protecting {env_count} value(s) in memory from {protect_env} "
+                "(never logged or persisted).",
+                file=sys.stderr,
+            )
 
     executable = command_override or spec.binary
     resolved = shutil.which(executable)
@@ -239,6 +263,8 @@ def run_wrapped_agent(
         proxy_env["PASS_THROUGH_CLIENT_AUTH"] = "true"
     if strict:
         proxy_env["STRICT_MODE"] = "true"
+    if resolved_protect_env is not None:
+        proxy_env["VAULT_KNOWN_SECRETS_FILE"] = resolved_protect_env
 
     proxy_cmd = [
         sys.executable,

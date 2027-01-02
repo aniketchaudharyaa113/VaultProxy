@@ -82,6 +82,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Allow binding to a non-loopback host without VAULT_AUTH_TOKEN even when UPSTREAM_API_KEY is set",
     )
+    run_parser.add_argument(
+        "--protect-env",
+        metavar="FILE",
+        default=None,
+        help="Load secret values from FILE into the in-memory known-secrets guard (never logged or persisted)",
+    )
 
     # 2. init
     init_parser = subparsers.add_parser(
@@ -170,6 +176,28 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument(
         "--json", action="store_true", help="Output results in JSON format"
     )
+    scan_parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="Scan only staged git index blobs (never prints secret values)",
+    )
+
+    # 5b. hook
+    hook_parser = subparsers.add_parser(
+        "hook", help="Install or remove the VaultProxy staged git pre-commit hook"
+    )
+    hook_sub = hook_parser.add_subparsers(dest="hook_action", required=True)
+    hook_install = hook_sub.add_parser(
+        "install", help="Install a pre-commit hook that scans only staged git content"
+    )
+    hook_install.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite an existing non-VaultProxy pre-commit hook",
+    )
+    hook_sub.add_parser(
+        "uninstall", help="Remove a VaultProxy-managed pre-commit hook"
+    )
 
     # 6. wrap
     wrap_parser = subparsers.add_parser(
@@ -196,6 +224,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--strict",
         action="store_true",
         help="Enable STRICT_MODE for the wrapped session",
+    )
+    wrap_parser.add_argument(
+        "--protect-env",
+        metavar="FILE",
+        default=None,
+        help="Load secret values from FILE into the proxy's in-memory known-secrets guard",
     )
     wrap_parser.add_argument(
         "agent_args",
@@ -305,6 +339,31 @@ def cmd_run(args: argparse.Namespace) -> int:
         os.environ["UPSTREAM_BASE_URL"] = args.upstream
     if args.strict:
         os.environ["STRICT_MODE"] = "true"
+    protect_env = getattr(args, "protect_env", None)
+    if protect_env is not None:
+        from vaultproxy.known_secrets import (
+            clear_known_secrets_cache,
+            validate_protect_env_file,
+        )
+
+        resolved_env, env_count, env_err = validate_protect_env_file(protect_env)
+        if env_err is not None or resolved_env is None:
+            print(f"{_tag('FAIL', use_stderr=True)} {env_err}", file=sys.stderr)
+            return 1
+        os.environ["VAULT_KNOWN_SECRETS_FILE"] = resolved_env
+        clear_known_secrets_cache()
+        if env_count == 0:
+            print(
+                f"{_tag('WARN', use_stderr=True)} --protect-env loaded 0 eligible secret(s) "
+                f"from {protect_env} (check VAULT_KNOWN_SECRETS_MIN_LEN={settings.VAULT_KNOWN_SECRETS_MIN_LEN}).",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"{_tag('INFO', use_stderr=True)} Protecting {env_count} value(s) in memory "
+                f"from {protect_env} (never logged or persisted).",
+                file=sys.stderr,
+            )
     if args.workers < 1:
         print(
             f"{_tag('FAIL', use_stderr=True)} --workers must be >= 1 (got {args.workers}).",
@@ -312,7 +371,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         )
         return 1
 
-    if args.upstream or args.strict:
+    if args.upstream or args.strict or protect_env is not None:
         try:
             reload_settings()
         except ValueError as exc:
@@ -378,20 +437,47 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_check(args)
     elif args.command == "scan":
         return cmd_scan(args)
+    elif args.command == "hook":
+        from vaultproxy.cli_scan import cmd_hook
+
+        return cmd_hook(args)
     elif args.command == "doctor":
         return cmd_doctor(args)
     elif args.command == "wrap":
         from vaultproxy.wrap import run_wrapped_agent
 
-        passthrough = list(args.agent_args or [])
-        if passthrough and passthrough[0] == "--":
-            passthrough = passthrough[1:]
+        raw_passthrough = list(args.agent_args or [])
+        protect_env = args.protect_env
+        passthrough: list[str] = []
+        i = 0
+        while i < len(raw_passthrough):
+            tok = raw_passthrough[i]
+            if tok == "--":
+                passthrough.extend(raw_passthrough[i + 1 :])
+                break
+            if tok == "--protect-env":
+                if i + 1 >= len(raw_passthrough):
+                    print(
+                        f"{_tag('FAIL', use_stderr=True)} --protect-env requires a file path.",
+                        file=sys.stderr,
+                    )
+                    return 2
+                protect_env = raw_passthrough[i + 1]
+                i += 2
+                continue
+            if tok.startswith("--protect-env="):
+                protect_env = tok.split("=", 1)[1]
+                i += 1
+                continue
+            passthrough.append(tok)
+            i += 1
         return run_wrapped_agent(
             args.agent,
             passthrough,
             port=args.port,
             upstream=args.upstream,
             strict=args.strict,
+            protect_env=protect_env,
         )
     elif args.command == "stats":
         return cmd_stats(args)
