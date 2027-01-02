@@ -107,6 +107,10 @@ class Handler(BaseHTTPRequestHandler):
         global vault
         # The custom header means another website cannot call this without a CORS preflight.
         if not self.local() or self.headers.get("X-Paste-Safe") != "1":
+            # Read the body first: closing with unread data aborts the connection on Windows.
+            length = self.headers.get("Content-Length", "")
+            if length.isdigit():
+                self.rfile.read(min(int(length), MAX_BODY))
             return self.send(403, b'{"error":"forbidden"}')
         try:
             try:
