@@ -4,6 +4,12 @@ All notable changes to VaultProxy will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Local "Paste Safe" example (`examples/paste_safe.py`, `examples/README.md`, `tests/test_paste_safe.py`)**: Localhost-only (`127.0.0.1:8765`) browser page to mask pasted text, UTF-8 text files, images, and PDFs (with `[vision,pdf]`) before pasting into any AI chat, restore text replies, and clear the in-memory vault with "Forget everything". Enforces `Host` and `X-Paste-Safe` header checks, logs nothing, and fails closed without returning original input on errors.
+
+### Fixed
+- **`examples/paste_safe.py`**: Return HTTP 404 on unknown POST paths instead of clearing the vault, reject negative or non-integer `Content-Length` values before reading the body (without echoing header values), and catch `/restore` errors in the UI while clearing any stale output.
+
 ## [0.4.1] - 2027-01-02
 
 ### Fixed

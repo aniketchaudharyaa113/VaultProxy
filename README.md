@@ -96,6 +96,22 @@ vaultproxy run --port 8000
 
 Presets: `developer`, `india`, `us`, `gdpr`, `agent-safe`. A preset does not make anyone compliant.
 
+## Paste Safe: use with any AI chat
+
+Hide secrets before you paste into ChatGPT, Claude or any other chat. It runs only on your computer.
+
+```bash
+git clone https://github.com/aniketchaudharyaa113/VaultProxy.git
+cd VaultProxy
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -e ".[vision,pdf]"    # "pip install -e ." is enough for text only
+python examples/paste_safe.py     # open http://127.0.0.1:8765
+```
+
+Paste text or upload a text file, image or PDF, then copy the safe result into your chat. Paste the reply back to restore text values.
+
+It does **not** catch names or addresses and can miss other things. Images and scanned PDFs come out as images: check them by eye. PDFs with selectable text come out as masked text, and pictures inside them are left out.
+
 ## Add it to your project
 
 Point your SDK at the proxy. The `api_key` here is your local `VAULT_AUTH_TOKEN`; the provider key stays in `.env`.
